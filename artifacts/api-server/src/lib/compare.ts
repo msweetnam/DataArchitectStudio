@@ -960,9 +960,64 @@ export async function backfillConstraintLineage() {
 
 // ---------------- out-of-sync count ----------------
 
+/**
+ * Cache of out-of-sync counts per physical diagram, keyed by a fingerprint of everything the count depends on:
+ * the physical row's sync settings (baseline, sync state with marks/pairs/ignored), both sides' change logs
+ * (including undo flips), the object ids and lineage links on both sides, the model's domains and the target's
+ * type mappings. The fingerprint is a single aggregate query, so model and workbench pages only pay for a full
+ * compare when something relevant actually changed.
+ */
+const syncCountCache = new Map<number, { fp: string; count: number | null }>();
+const SYNC_COUNT_CACHE_MAX = 1000;
+
+async function syncFingerprint(d: DiagramRow): Promise<string> {
+  const L = d.sourceDiagramId!;
+  const P = d.id;
+  const res = await db.execute<{ fp: string | null }>(sql`
+    select md5(concat_ws('|',
+      (select count(*) || ':' || coalesce(max(id), 0) || ':' || count(*) filter (where undone)
+         from diagram_changes where diagram_id in (${L}, ${P})),
+      (select status || ':' || coalesce(model_id, 0) from diagrams where id = ${L}),
+      (select string_agg(id || ':' || coalesce(source_entity_id, 0), ',' order by id)
+         from diagram_entities where diagram_id in (${L}, ${P})),
+      (select string_agg(a.id || ':' || coalesce(a.source_attribute_id, 0) || ':' || coalesce(a.domain_id, 0), ',' order by a.id)
+         from diagram_attributes a join diagram_entities e on e.id = a.entity_id where e.diagram_id in (${L}, ${P})),
+      (select string_agg(c.id || ':' || coalesce(c.source_constraint_id, 0), ',' order by c.id)
+         from diagram_constraints c join diagram_entities e on e.id = c.entity_id where e.diagram_id in (${L}, ${P})),
+      (select string_agg(id::text, ',' order by id) from diagram_relationships where diagram_id in (${L}, ${P})),
+      (select md5(coalesce(jsonb_agg(to_jsonb(m) order by m.id)::text, '')) from model_domains m where m.model_id = ${d.modelId}),
+      (select family || ':' || md5(type_mappings::text) from targets where id = ${d.targetId ?? ""})
+    )) as fp
+  `);
+  const own = JSON.stringify([d.status, d.sourceDiagramId, d.targetId, d.outputFormat, d.lastSyncedAt ?? d.createdAt, d.syncState ?? {}]);
+  return `${res.rows[0]?.fp ?? ""}:${own}`;
+}
+
+/** Drop cached counts (all, or one physical diagram). Fingerprints already catch changes; this is for tests and resets. */
+export function clearOutOfSyncCache(physicalDiagramId?: number) {
+  if (physicalDiagramId == null) syncCountCache.clear();
+  else syncCountCache.delete(physicalDiagramId);
+}
+
 /** Number of real, non-ignored differences that come from logical-side changes since the last conversion or sync. */
 export async function outOfSyncCount(d: DiagramRow): Promise<number | null> {
   if (d.kind !== "physical" || d.status !== "ready" || !d.sourceDiagramId) return null;
+  let fp: string;
+  try {
+    fp = await syncFingerprint(d);
+  } catch {
+    return computeOutOfSyncCount(d);
+  }
+  const hit = syncCountCache.get(d.id);
+  if (hit && hit.fp === fp) return hit.count;
+  const count = await computeOutOfSyncCount(d);
+  syncCountCache.delete(d.id);
+  syncCountCache.set(d.id, { fp, count });
+  if (syncCountCache.size > SYNC_COUNT_CACHE_MAX) syncCountCache.delete(syncCountCache.keys().next().value!);
+  return count;
+}
+
+async function computeOutOfSyncCount(d: DiagramRow): Promise<number | null> {
   try {
     const { items } = await compareDiagrams(d.id);
     return items.filter((i) => !i.expected && !i.ignored && (i.origin === "logical" || i.origin === "both")).length;
