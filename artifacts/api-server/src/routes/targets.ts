@@ -11,7 +11,7 @@ import {
   UpdatePracticeBody,
   UpdatePracticeResponse,
 } from "@workspace/api-zod";
-import { formatsForFamily } from "../lib/targetPacks";
+import { formatsForFamily, supportsMedallion } from "../lib/targetPacks";
 import { body, fail, intParam, strParam } from "./util";
 
 const router: IRouter = Router();
@@ -31,6 +31,7 @@ async function summary(t: TargetRow) {
     practiceCount: practices.length,
     enabledPracticeCount: practices.filter((p) => p.enabled).length,
     diagramCount: count,
+    supportsMedallion: supportsMedallion(t.family),
   };
 }
 

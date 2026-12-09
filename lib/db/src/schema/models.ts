@@ -44,6 +44,8 @@ export const diagramsTable = pgTable("diagrams", {
   status: text("status").notNull().default("ready"), // ready | converting | failed
   statusMessage: text("status_message"),
   outputFormat: text("output_format"),
+  /** Physical diagrams: "single" (one consumption model) or "medallion" (bronze/silver/gold layers with tracked transformations). */
+  architecture: text("architecture").notNull().default("single"),
   /** Physical diagrams: when the last conversion finished. Compare treats changes after this (or a per-object sync mark) as drift. */
   lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
   /** Physical diagrams: compare/merge state against the logical source (ignored differences, manual pairings, per-object sync marks). */
@@ -127,6 +129,8 @@ export const submodelsTable = pgTable("diagram_submodels", {
   name: text("name").notNull(),
   definition: text("definition").notNull().default(""),
   sourceSubmodelId: integer("source_submodel_id"),
+  /** Medallion diagrams: the layer this submodel shows (bronze | silver | gold). */
+  layer: text("layer"),
 });
 
 export const submodelMembersTable = pgTable("diagram_submodel_members", {
@@ -139,6 +143,34 @@ export const submodelMembersTable = pgTable("diagram_submodel_members", {
     .references(() => entitiesTable.id, { onDelete: "cascade" }),
   x: doublePrecision("x").notNull().default(0),
   y: doublePrecision("y").notNull().default(0),
+});
+
+export type ColumnMappingRow = { column: string; expression: string };
+
+/**
+ * Medallion diagrams: how data moves into a table from the layer before it (source -> bronze -> silver -> gold).
+ * Kept as design metadata for now; later iterations generate dbt or pipeline code from it.
+ */
+export const transformationsTable = pgTable("diagram_transformations", {
+  id: serial("id").primaryKey(),
+  diagramId: integer("diagram_id")
+    .notNull()
+    .references(() => diagramsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  fromLayer: text("from_layer").notNull(), // source | bronze | silver
+  toLayer: text("to_layer").notNull(), // bronze | silver | gold
+  targetEntityId: integer("target_entity_id").references(() => entitiesTable.id, { onDelete: "set null" }),
+  sourceEntityIds: jsonb("source_entity_ids").$type<number[]>().notNull().default([]),
+  /** Free text for upstream systems when fromLayer is "source" (e.g. "CRM.customers API"). */
+  sourceSystem: text("source_system"),
+  loadPattern: text("load_pattern").notNull().default("merge"), // append | overwrite | merge | scd2 | incremental
+  logic: text("logic").notNull().default(""),
+  columnMappings: jsonb("column_mappings").$type<ColumnMappingRow[]>().notNull().default([]),
+  ordinal: integer("ordinal").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
 });
 
 export type ColumnPairRow = { parentAttributeId: number; childAttributeId: number };
@@ -189,3 +221,4 @@ export type ConstraintRow = typeof constraintsTable.$inferSelect;
 export type DomainRow = typeof domainsTable.$inferSelect;
 export type SubmodelRow = typeof submodelsTable.$inferSelect;
 export type SubmodelMemberRow = typeof submodelMembersTable.$inferSelect;
+export type TransformationRow = typeof transformationsTable.$inferSelect;

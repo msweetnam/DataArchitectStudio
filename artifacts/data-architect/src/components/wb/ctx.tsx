@@ -25,6 +25,7 @@ import {
   getListDiagramFindingsQueryKey,
   getListArchitectMessagesQueryKey,
   getListDiagramDecisionsQueryKey,
+  getListTransformationsQueryKey,
   getGetModelQueryKey,
 } from "@workspace/api-client-react";
 import type {
@@ -89,6 +90,7 @@ export function useInvalidateDiagram(diagramId: number, modelId?: number) {
     qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
     qc.invalidateQueries({ queryKey: getListDiagramChangesQueryKey(diagramId) });
     qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
+    qc.invalidateQueries({ queryKey: getListTransformationsQueryKey(diagramId) });
     qc.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && (q.queryKey[0] as string).startsWith(`/api/diagrams/${diagramId}/output`) });
     if (modelId) qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
   }, [qc, diagramId, modelId]);

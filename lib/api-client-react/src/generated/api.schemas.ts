@@ -65,6 +65,17 @@ export const DiagramSummaryStatus = {
   failed: 'failed',
 } as const;
 
+/**
+ * Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.
+ */
+export type DiagramSummaryArchitecture = typeof DiagramSummaryArchitecture[keyof typeof DiagramSummaryArchitecture];
+
+
+export const DiagramSummaryArchitecture = {
+  single: 'single',
+  medallion: 'medallion',
+} as const;
+
 export interface DiagramSummary {
   id: number;
   modelId: number;
@@ -82,6 +93,8 @@ export interface DiagramSummary {
   entityCount: number;
   relationshipCount: number;
   openFindingCount: number;
+  /** Physical diagrams. "medallion" has bronze/silver/gold layers and transformations. */
+  architecture?: DiagramSummaryArchitecture;
   /**
      * Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
      * @nullable
@@ -255,6 +268,15 @@ export interface Relationship {
   columnPairs: ColumnPair[];
 }
 
+export type MedallionLayer = typeof MedallionLayer[keyof typeof MedallionLayer];
+
+
+export const MedallionLayer = {
+  bronze: 'bronze',
+  silver: 'silver',
+  gold: 'gold',
+} as const;
+
 export interface SubmodelMember {
   entityId: number;
   x: number;
@@ -266,6 +288,8 @@ export interface Submodel {
   diagramId: number;
   name: string;
   definition: string;
+  /** Medallion diagrams only. The layer this submodel shows. */
+  layer?: MedallionLayer | null;
   members: SubmodelMember[];
 }
 
@@ -501,6 +525,124 @@ export interface DomainUpdate {
   checkExpression?: string | null;
   allowedValues?: string[];
   definition?: string;
+}
+
+export interface ColumnMapping {
+  /** Target column name */
+  column: string;
+  /** SQL expression over the source table(s) */
+  expression: string;
+}
+
+export type TransformationFromLayer = typeof TransformationFromLayer[keyof typeof TransformationFromLayer];
+
+
+export const TransformationFromLayer = {
+  source: 'source',
+  bronze: 'bronze',
+  silver: 'silver',
+} as const;
+
+export type TransformationLoadPattern = typeof TransformationLoadPattern[keyof typeof TransformationLoadPattern];
+
+
+export const TransformationLoadPattern = {
+  append: 'append',
+  overwrite: 'overwrite',
+  merge: 'merge',
+  scd2: 'scd2',
+  incremental: 'incremental',
+} as const;
+
+export interface Transformation {
+  id: number;
+  diagramId: number;
+  name: string;
+  fromLayer: TransformationFromLayer;
+  toLayer: MedallionLayer;
+  /** @nullable */
+  targetEntityId: number | null;
+  sourceEntityIds: number[];
+  /**
+     * Upstream system when fromLayer is source
+     * @nullable
+     */
+  sourceSystem: string | null;
+  loadPattern: TransformationLoadPattern;
+  /** Markdown: filters, joins, dedupe, conformance and data quality rules */
+  logic: string;
+  columnMappings: ColumnMapping[];
+  updatedAt: string;
+}
+
+export type TransformationInputFromLayer = typeof TransformationInputFromLayer[keyof typeof TransformationInputFromLayer];
+
+
+export const TransformationInputFromLayer = {
+  source: 'source',
+  bronze: 'bronze',
+  silver: 'silver',
+} as const;
+
+export type TransformationInputLoadPattern = typeof TransformationInputLoadPattern[keyof typeof TransformationInputLoadPattern];
+
+
+export const TransformationInputLoadPattern = {
+  append: 'append',
+  overwrite: 'overwrite',
+  merge: 'merge',
+  scd2: 'scd2',
+  incremental: 'incremental',
+} as const;
+
+export interface TransformationInput {
+  /** @minLength 1 */
+  name: string;
+  fromLayer: TransformationInputFromLayer;
+  toLayer: MedallionLayer;
+  /** @nullable */
+  targetEntityId?: number | null;
+  sourceEntityIds?: number[];
+  /** @nullable */
+  sourceSystem?: string | null;
+  loadPattern?: TransformationInputLoadPattern;
+  logic?: string;
+  columnMappings?: ColumnMapping[];
+}
+
+export type TransformationUpdateFromLayer = typeof TransformationUpdateFromLayer[keyof typeof TransformationUpdateFromLayer];
+
+
+export const TransformationUpdateFromLayer = {
+  source: 'source',
+  bronze: 'bronze',
+  silver: 'silver',
+} as const;
+
+export type TransformationUpdateLoadPattern = typeof TransformationUpdateLoadPattern[keyof typeof TransformationUpdateLoadPattern];
+
+
+export const TransformationUpdateLoadPattern = {
+  append: 'append',
+  overwrite: 'overwrite',
+  merge: 'merge',
+  scd2: 'scd2',
+  incremental: 'incremental',
+} as const;
+
+export interface TransformationUpdate {
+  /** @minLength 1 */
+  name?: string;
+  fromLayer?: TransformationUpdateFromLayer;
+  toLayer?: MedallionLayer;
+  /** @nullable */
+  targetEntityId?: number | null;
+  sourceEntityIds?: number[];
+  /** @nullable */
+  sourceSystem?: string | null;
+  loadPattern?: TransformationUpdateLoadPattern;
+  logic?: string;
+  columnMappings?: ColumnMapping[];
 }
 
 export interface SubmodelInput {
@@ -836,12 +978,25 @@ export interface UndoBatchInput {
   changeIds: number[];
 }
 
+/**
+ * Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them.
+ */
+export type PhysicalConversionInputArchitecture = typeof PhysicalConversionInputArchitecture[keyof typeof PhysicalConversionInputArchitecture];
+
+
+export const PhysicalConversionInputArchitecture = {
+  single: 'single',
+  medallion: 'medallion',
+} as const;
+
 export interface PhysicalConversionInput {
   targetId: string;
   name?: string;
   outputFormat?: string;
   /** Ask the architect to apply Kimball dimensional modeling where appropriate */
   applyKimball?: boolean;
+  /** Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them. */
+  architecture?: PhysicalConversionInputArchitecture;
   /** Extra guidance for the architect */
   instructions?: string;
 }
@@ -871,6 +1026,8 @@ export interface Target {
   practiceCount: number;
   enabledPracticeCount: number;
   diagramCount: number;
+  /** Lake-style target: conversions can build a bronze/silver/gold medallion design */
+  supportsMedallion?: boolean;
 }
 
 export interface TypeMapping {

@@ -114,9 +114,10 @@ export async function persistGraph(
   diagramId: number,
   tables: GraphTableSpec[],
   rels: GraphRelSpec[],
+  presetPositions?: { x: number; y: number }[],
 ): Promise<{ entityCount: number; relationshipCount: number; warnings: string[] }> {
   const warnings: string[] = [];
-  const positions = autoLayout(tables, rels);
+  const positions = presetPositions ?? autoLayout(tables, rels);
   const entityByKey = new Map<string, number>();
   const attrByEntity = new Map<
     number,

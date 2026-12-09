@@ -5,6 +5,7 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+import type { DiagramSummaryArchitecture } from './diagramSummaryArchitecture';
 import type { DiagramSummaryKind } from './diagramSummaryKind';
 import type { DiagramSummaryStatus } from './diagramSummaryStatus';
 
@@ -25,6 +26,8 @@ export interface DiagramSummary {
   entityCount: number;
   relationshipCount: number;
   openFindingCount: number;
+  /** Physical diagrams. "medallion" has bronze/silver/gold layers and transformations. */
+  architecture?: DiagramSummaryArchitecture;
   /**
      * Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
      * @nullable

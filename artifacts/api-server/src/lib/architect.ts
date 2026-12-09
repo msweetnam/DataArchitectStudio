@@ -43,6 +43,20 @@ import { relinkConstraints } from "./compare";
 import { formatsForFamily } from "./targetPacks";
 import { runLint } from "./lint";
 import { logger } from "./logger";
+import {
+  MEDALLION_GUIDE,
+  TRANSFORMATION_OPS_SPEC,
+  asLayer,
+  addToLayerSubmodel,
+  createLayerSubmodels,
+  describeTransformations,
+  insertTransformations,
+  listTransformations,
+  medallionPositions,
+  resolveAiTransformation,
+  type AiTransformation,
+} from "./medallion";
+import { transformationsTable } from "@workspace/db";
 
 type Graph = { entities: EntityRow[]; attributes: AttributeRow[]; relationships: RelationshipRow[]; constraints?: ConstraintRow[] };
 
@@ -273,7 +287,10 @@ export type AiOp =
   | { op: "add_check"; table: string; name?: string; expression: string; source?: string | null }
   | { op: "drop_constraint"; table: string; name: string }
   | { op: "set_column_rules"; table: string; column: string; check?: string | null; allowedValues?: string[] }
-  | { op: "bind_domain"; table: string; column: string; domain: string | null };
+  | { op: "bind_domain"; table: string; column: string; domain: string | null }
+  | ({ op: "add_transformation" } & AiTransformation)
+  | { op: "update_transformation"; name: string; set: AiTransformation }
+  | { op: "drop_transformation"; name: string };
 
 const ROLES = ["entity", "fact", "dimension", "bridge", "reference", "staging", "associative"];
 const CARDS = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
@@ -286,9 +303,19 @@ export async function applyOperations(
   diagramId: number,
   ops: AiOp[],
   opts: { lineage?: Graph | null; actor?: "architect" | "user" } = {},
-): Promise<{ changes: ChangeRow[]; errors: string[] }> {
+): Promise<{ changes: ChangeRow[]; errors: string[]; notes: string[] }> {
   const changes: ChangeRow[] = [];
   const errors: string[] = [];
+  /** Transformation edits are design metadata outside the change log; report them so the user sees them. */
+  const notes: string[] = [];
+  const diagram = await getDiagramRow(diagramId);
+  const medallion = diagram?.architecture === "medallion";
+  const findTransformation = async (name: string) => {
+    const rows = await listTransformations(diagramId);
+    const t = rows.find((x) => x.name.trim().toLowerCase() === String(name ?? "").trim().toLowerCase());
+    if (!t) throw new Error(`transformation "${name}" not found`);
+    return t;
+  };
   const actor = opts.actor ?? "architect";
   const src = (ref: string | null | undefined) => resolveSource(opts.lineage, ref);
   for (const op of ops) {
@@ -304,12 +331,17 @@ export async function applyOperations(
               schemaName: op.schema ?? null,
               role: ROLES.includes(op.role ?? "") ? op.role : "entity",
               definition: op.definition ?? "",
-              options: stringOptions(op.options),
+              options: (() => {
+                const o = stringOptions(op.options);
+                const layer = asLayer(o.layer) ?? asLayer(op.schema);
+                return medallion && layer ? { ...o, layer } : o;
+              })(),
               sourceEntityId: src(op.source).entityId,
             },
             actor,
           );
           changes.push(r.change);
+          if (medallion) await addToLayerSubmodel(diagramId, r.entity);
           for (const c of op.columns ?? []) {
             const ar = await createAttribute(
               r.entity.id,
@@ -525,6 +557,54 @@ export async function applyOperations(
           if (r?.change) changes.push(r.change);
           break;
         }
+        case "add_transformation": {
+          if (!medallion) throw new Error("transformations are only tracked on medallion diagrams");
+          const warn: string[] = [];
+          const row = resolveAiTransformation(op, (ref) => findEntity(g, ref), warn);
+          const existing = await listTransformations(diagramId);
+          if (existing.some((x) => x.name.toLowerCase() === row.name.toLowerCase())) throw new Error(`transformation "${row.name}" already exists`);
+          await db.insert(transformationsTable).values({ ...row, diagramId, ordinal: existing.length });
+          notes.push(`Added transformation ${row.name}`);
+          errors.push(...warn);
+          break;
+        }
+        case "update_transformation": {
+          const t = await findTransformation(op.name);
+          const s2 = op.set ?? {};
+          const warn: string[] = [];
+          const merged = resolveAiTransformation(
+            {
+              name: s2.name ?? t.name,
+              from: s2.from ?? t.fromLayer,
+              to: s2.to ?? t.toLayer,
+              target: s2.target,
+              sources: s2.sources,
+              sourceSystem: s2.sourceSystem !== undefined ? s2.sourceSystem : t.sourceSystem,
+              loadPattern: s2.loadPattern ?? t.loadPattern,
+              logic: s2.logic ?? t.logic,
+              columns: s2.columns ?? t.columnMappings,
+            },
+            (ref) => findEntity(g, ref),
+            warn,
+          );
+          await db
+            .update(transformationsTable)
+            .set({
+              ...merged,
+              targetEntityId: s2.target !== undefined ? merged.targetEntityId : t.targetEntityId,
+              sourceEntityIds: s2.sources !== undefined ? merged.sourceEntityIds : t.sourceEntityIds,
+            })
+            .where(eq(transformationsTable.id, t.id));
+          notes.push(`Updated transformation ${merged.name}`);
+          errors.push(...warn);
+          break;
+        }
+        case "drop_transformation": {
+          const t = await findTransformation(op.name);
+          await db.delete(transformationsTable).where(eq(transformationsTable.id, t.id));
+          notes.push(`Removed transformation ${t.name}`);
+          break;
+        }
         default:
           throw new Error(`unknown operation ${(op as { op: string }).op}`);
       }
@@ -532,7 +612,7 @@ export async function applyOperations(
       errors.push(err instanceof Error ? err.message : String(err));
     }
   }
-  return { changes, errors };
+  return { changes, errors, notes };
 }
 
 export const OPS_SPEC = `Operations you may return (applied in order; reference tables by name, columns by name):
@@ -552,6 +632,17 @@ export const OPS_SPEC = `Operations you may return (applied in order; reference 
 - {"op":"set_column_rules","table":"name","column":"name","check":"SQL boolean expression or null","allowedValues":["A","B"]}  (column-level check / allowed values)
 - {"op":"bind_domain","table":"name","column":"name","domain":"domain name or null to unbind"}`;
 
+/** Operations the architect may use on this diagram (medallion diagrams also edit transformations). */
+export function opsSpecFor(d: DiagramRow) {
+  return d.architecture === "medallion" ? `${OPS_SPEC}\n${TRANSFORMATION_OPS_SPEC}` : OPS_SPEC;
+}
+
+/** Prompt section with the diagram's transformations (medallion only). */
+export async function transformationContext(d: DiagramRow, g: Graph): Promise<string> {
+  if (d.architecture !== "medallion") return "";
+  return `\nTRANSFORMATIONS (how data moves between layers):\n${describeTransformations(await listTransformations(d.id), g.entities)}\n`;
+}
+
 export function architectSystem(target: TargetRow, pack: string, d: DiagramRow) {
   const fmt = formatsForFamily(target.family).find((f) => f.id === d.outputFormat);
   return `${target.persona}
@@ -560,7 +651,7 @@ You are the target architect for "${target.name}" inside Data Architect Studio, 
 ${fmt ? `This physical model will be generated as: ${fmt.label}.` : ""}
 
 ${pack}
-
+${d.architecture === "medallion" ? `\n${MEDALLION_GUIDE}\n` : ""}
 Rules:
 - Ground every recommendation in the target's best practices above. Cite the practice title when relevant.
 - Be concise and specific. Use Markdown. Refer to columns as table.column in backticks.
@@ -594,6 +685,7 @@ type ConversionResult = {
   }[];
   decisions?: AiDecision[];
   findings?: AiFinding[];
+  transformations?: AiTransformation[];
 };
 
 export async function runConversion(opts: {
@@ -611,9 +703,11 @@ export async function runConversion(opts: {
     if (!logical.entities.length) throw new Error("The logical model is empty. Add entities before converting.");
     const pack = await knowledgePack(target);
     const system = architectSystem(target, pack, d);
+    const medallion = d.architecture === "medallion";
+    const medallionAsk = `Build a MEDALLION design with three layers, following the medallion practices above: a bronze table for every source feed, a silver table for every logical entity, and a gold layer for consumption. ${opts.applyKimball ? "Model gold as Kimball star schemas (facts, conformed dimensions, surrogate keys, SCD2 where history matters, a date dimension)." : "Model gold as wide, consumption-ready tables; use a star schema only where it clearly helps reporting."} Give every table "layer" and use the layer as its schema. Record a transformation for every table.`;
     const prompt = `Convert this LOGICAL model into a PHYSICAL model for ${target.name}.
 
-${opts.applyKimball ? "The user asked you to apply Kimball dimensional modeling where appropriate: identify facts and dimensions, declare fact grain in the table definition, add surrogate keys, SCD columns and a date dimension as your practices describe." : "Decide based on the practices whether dimensional modeling fits. If the model is transactional, keep it normalized and only apply physical best practices."}
+${medallion ? medallionAsk : opts.applyKimball ? "The user asked you to apply Kimball dimensional modeling where appropriate: identify facts and dimensions, declare fact grain in the table definition, add surrogate keys, SCD columns and a date dimension as your practices describe." : "Decide based on the practices whether dimensional modeling fits. If the model is transactional, keep it normalized and only apply physical best practices."}
 ${opts.instructions ? `\nAdditional instructions from the user:\n${opts.instructions}\n` : ""}
 LOGICAL MODEL:
 ${describeGraph(logical)}
@@ -622,14 +716,15 @@ Return JSON with this shape:
 {
   "approach": "one sentence: normalized vs dimensional and why",
   "summary": "Markdown message to the user (5-12 lines): what you built, the key decisions, and anything they should look at",
-  "tables": [{"name":"physical_name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}],"keys":[{"name":"physical name","kind":"ak|ie|check","columns":["physical_col"],"expression":"for check only","source":"LogicalEntity.LogicalKeyName or null if new"}]}],
+  "tables": [{"name":"physical_name",${medallion ? `"layer":"bronze|silver|gold","schema":"bronze|silver|gold",` : `"schema":"schema or null",`}"role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}],"keys":[{"name":"physical name","kind":"ak|ie|check","columns":["physical_col"],"expression":"for check only","source":"LogicalEntity.LogicalKeyName or null if new"}]}],
   "relationships": [{"parent":"physical_parent","child":"physical_child","identifying":false,"cardinality":"zero-or-more","parentOptional":false,"columns":[["parent_col","child_col"]]}],
   "decisions": [{"object":"table or table.column","title":"short decision","rationale":"why, 1-2 sentences","practice":"practice title or null"}],
-  "findings": [{"object":"table or table.column","severity":"info|warning|critical","message":"open question or risk for the user","suggestion":"..."}]
+  "findings": [{"object":"table or table.column","severity":"info|warning|critical","message":"open question or risk for the user","suggestion":"..."}]${medallion ? `,
+  "transformations": [{"name":"short name","from":"source|bronze|silver","to":"bronze|silver|gold","target":"layer.table","sources":["layer.table"],"sourceSystem":"upstream system, source -> bronze only","loadPattern":"append|overwrite|merge|scd2|incremental","logic":"Markdown: filters, joins, dedupe, conformance, key generation, data quality","columns":[{"column":"target_col","expression":"Spark SQL expression over the sources"}]}]` : ""}
 }
-Every column must be listed (including foreign key columns). Carry logical alternate keys (AK), indexes (IE) and table checks into "keys" using physical column names, adapting them to what ${target.name} supports, and add indexes your practices call for. Column-level allowed values and checks are copied from the source attribute automatically. Record 6-25 decisions covering the important choices (type mappings with precision implications, keys, naming changes, SCD, partitioning, denormalization). Only add findings for genuine open questions.`;
+Every column must be listed (including foreign key columns). Carry logical alternate keys (AK), indexes (IE) and table checks into "keys" using physical column names, adapting them to what ${target.name} supports, and add indexes your practices call for. Column-level allowed values and checks are copied from the source attribute automatically. Record 6-25 decisions covering the important choices (type mappings with precision implications, keys, naming changes, SCD, partitioning, denormalization). Only add findings for genuine open questions.${medallion ? " Bronze tables have no relationships. Relationships stay within one layer (silver entity relationships, gold fact -> dimension). Keep the summary focused on the layer design and the key transformations." : ""}`;
 
-    const text = await complete({ system, prompt, maxOutputTokens: 32000 });
+    const text = await complete({ system, prompt, maxOutputTokens: medallion ? 64000 : 32000 });
     const parsed = extractJson<ConversionResult>(text);
     if (!parsed?.tables?.length) {
       log.warn({ preview: text.slice(0, 400) }, "Architect returned no usable tables");
@@ -639,12 +734,15 @@ Every column must be listed (including foreign key columns). Carry logical alter
     const logicalByName = new Map(logical.entities.map((e) => [e.name.toLowerCase(), e]));
     const tables: GraphTableSpec[] = parsed.tables.map((t) => {
       const src = t.source ? logicalByName.get(t.source.toLowerCase()) : undefined;
+      const options = stringOptions(t.options);
+      const layer = medallion ? (asLayer((t as { layer?: string }).layer) ?? asLayer(options.layer) ?? asLayer(t.schema)) : null;
+      if (layer) options.layer = layer;
       return {
         name: t.name,
-        schemaName: t.schema ?? null,
+        schemaName: t.schema ?? layer ?? null,
         definition: t.definition ?? "",
         role: ROLES.includes(t.role ?? "") ? t.role : "entity",
-        options: stringOptions(t.options),
+        options,
         sourceEntityId: src?.id ?? null,
         columns: (t.columns ?? []).map((c) => {
           let sourceAttributeId: number | null = null;
@@ -695,8 +793,27 @@ Every column must be listed (including foreign key columns). Carry logical alter
       parentOptional: r.parentOptional,
     }));
 
-    const res = await persistGraph(physicalDiagramId, tables, rels);
+    const layout = medallion ? medallionPositions(tables, rels) : null;
+    const res = await persistGraph(physicalDiagramId, tables, rels, layout?.main);
     const g = await loadDiagramGraph(physicalDiagramId);
+    let transformCount = 0;
+    if (medallion && layout) {
+      // persistGraph inserts in table order, so entity ids follow the same order as the specs
+      const ordered = [...g.entities].sort((a, b) => a.id - b.id);
+      const byEntity = new Map<number, { x: number; y: number }>();
+      ordered.forEach((e, i) => {
+        const p = layout.perLayer.get(i);
+        if (p) byEntity.set(e.id, p);
+      });
+      await createLayerSubmodels(physicalDiagramId, g.entities, byEntity);
+      const warn: string[] = [];
+      const rows = (parsed.transformations ?? [])
+        .filter((t) => t && typeof t === "object")
+        .map((t) => resolveAiTransformation(t, (ref) => findEntity(g, ref), warn));
+      await insertTransformations(physicalDiagramId, rows);
+      transformCount = rows.length;
+      res.warnings.push(...warn);
+    }
     await copySubmodels(logicalDiagramId, physicalDiagramId, g.entities);
     await saveDecisions(physicalDiagramId, g, parsed.decisions);
     await saveArchitectFindings(physicalDiagramId, g, parsed.findings);
@@ -707,6 +824,7 @@ Every column must be listed (including foreign key columns). Carry logical alter
     await addMessage(physicalDiagramId, "assistant", summary, [
       `Created ${res.entityCount} tables and ${res.relationshipCount} relationships`,
       `Recorded ${(parsed.decisions ?? []).length} design decisions`,
+      ...(medallion ? [`Recorded ${transformCount} layer-to-layer transformations`] : []),
     ]);
     await db
       .update(diagramsTable)
@@ -782,9 +900,9 @@ export async function chat(diagramId: number, content: string, focusEntityId: nu
   const focus = focusEntityId ? g.entities.find((e) => e.id === focusEntityId) : undefined;
 
   const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : logicalSystem();
-  const prompt = `CURRENT MODEL (${d.kind}):
+  const prompt = `CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
 ${describeGraph(g)}
-
+${await transformationContext(d, g)}
 ${decisions.length ? `DECISIONS YOU RECORDED EARLIER:\n${decisions.map((x) => `- ${x.objectName}: ${x.title}`).join("\n")}\n` : ""}
 CONVERSATION SO FAR:
 ${history.map((m) => `[${m.role}] ${m.content}`).join("\n\n") || "(none)"}
@@ -792,7 +910,7 @@ ${focus ? `\nThe user currently has table ${focus.name} selected.` : ""}
 
 USER: ${content}
 
-${OPS_SPEC}
+${opsSpecFor(d)}
 
 Return JSON:
 {"reply":"Markdown answer to the user","operations":[...],"decisions":[{"object":"table.column","title":"...","rationale":"...","practice":"... or null"}],"findings":[{"object":"...","severity":"info|warning|critical","message":"...","suggestion":"..."}]}
@@ -800,14 +918,14 @@ Only include operations when the user asked for a change (or clearly agreed to y
 
   const text = await complete({ system, prompt, maxOutputTokens: 16000 });
   const parsed = extractJson<ChatResult>(text) ?? { reply: text };
-  const { changes, errors } = await applyOperations(diagramId, parsed.operations ?? []);
+  const { changes, errors, notes } = await applyOperations(diagramId, parsed.operations ?? []);
   const g2 = await loadDiagramGraph(diagramId);
   await saveDecisions(diagramId, g2, parsed.decisions);
   await saveArchitectFindings(diagramId, g2, parsed.findings);
   if (changes.length) await runLint((await getDiagramRow(diagramId))!, ctx?.target.family ?? null);
   const reply =
     (parsed.reply ?? "Done.") + (errors.length ? `\n\n_Some changes could not be applied: ${errors.join("; ")}_` : "");
-  const assistant = await addMessage(diagramId, "assistant", reply, changes.map((c) => c.summary));
+  const assistant = await addMessage(diagramId, "assistant", reply, [...changes.map((c) => c.summary), ...notes]);
   return { messages: [userMsg, assistant], changes };
 }
 

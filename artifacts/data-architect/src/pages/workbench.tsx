@@ -119,6 +119,17 @@ function Workbench() {
   const relationships = useMemo(() => d?.relationships ?? [], [d]);
   const domains = useMemo(() => d?.domains ?? [], [d]);
   const submodels = useMemo(() => d?.submodels ?? [], [d]);
+  const medallion = d?.diagram.architecture === "medallion";
+  const layerSubs = useMemo(() => (["bronze", "silver", "gold"] as const).map((l) => submodels.find((x) => x.layer === l)).filter((x): x is NonNullable<typeof x> => !!x), [submodels]);
+  // Medallion diagrams open on the gold layer view; the full diagram stays one click away.
+  const openedLayer = useRef<number | null>(null);
+  useEffect(() => {
+    if (!medallion || status !== "ready" || openedLayer.current === diagramId) return;
+    const gold = layerSubs.find((x) => x.layer === "gold");
+    if (!gold) return;
+    openedLayer.current = diagramId;
+    setActiveSubId(gold.id);
+  }, [medallion, status, layerSubs, diagramId]);
   const activeSubmodel = useMemo(() => submodels.find((x) => x.id === activeSubId) ?? null, [submodels, activeSubId]);
   const subId = activeSubmodel?.id ?? null;
   // The canvas shows either the whole diagram or one submodel, each with its own layout.
@@ -444,7 +455,18 @@ function Workbench() {
                       </div>
                     ) : (
                       <>
-                        {activeSubmodel && (
+                        {medallion && layerSubs.length > 0 && (
+                          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 flex items-stretch h-6 border border-foreground/80 rounded-sm overflow-hidden bg-card text-[11.5px] shadow-sm" data-testid="layer-switcher">
+                            <button onClick={() => setActiveSubmodel(null)} className={`px-2.5 ${!activeSubmodel ? "bg-foreground text-background font-semibold" : "hover:bg-secondary"}`} data-testid="button-layer-all">All layers</button>
+                            {layerSubs.map((x) => (
+                              <button key={x.id} onClick={() => setActiveSubmodel(x.id)} className={`px-2.5 border-l border-foreground/30 flex items-center gap-1.5 ${activeSubmodel?.id === x.id ? "bg-foreground text-background font-semibold" : "hover:bg-secondary"}`} data-testid={`button-layer-${x.layer}`}>
+                                <span className={`w-2 h-2 rounded-full ${x.layer === "bronze" ? "bg-[hsl(24_60%_45%)]" : x.layer === "silver" ? "bg-[hsl(220_8%_62%)]" : "bg-[hsl(42_85%_50%)]"}`} />
+                                {x.name}<span className="font-mono text-[10px] opacity-60">{x.members.length}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {activeSubmodel && !activeSubmodel.layer && (
                           <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5 bg-foreground text-background text-[11.5px] pl-2 pr-1 h-6 rounded-sm" data-testid="banner-submodel">
                             <Layers className="w-3 h-3" />
                             <span>Submodel <b className="font-semibold">{activeSubmodel.name}</b></span>
@@ -503,7 +525,7 @@ function Workbench() {
                 </ResizablePanel>
                 <ResizableHandle />
                 <ResizablePanel defaultSize={30} minSize={8} className="border-t">
-                  <BottomPanel ready={status === "ready"} onUndo={doUndo} undoing={undo.isPending} />
+                  <BottomPanel ready={status === "ready"} onUndo={doUndo} undoing={undo.isPending} medallion={medallion} entities={entities} />
                 </ResizablePanel>
               </ResizablePanelGroup>
             </ResizablePanel>

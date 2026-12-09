@@ -33,6 +33,7 @@ An ER/Studio-style data modeling tool: import a logical model (DDL or Excel), ed
 - Domains are model-level. Editing a domain pushes nullability/default/check/allowed values to every bound attribute, but data type only to logical attributes (physical columns keep their mapped type). Domain changes are logged on the logical diagram.
 - Compare/merge: physical objects carry lineage (`sourceEntityId` / `sourceAttributeId` / `sourceConstraintId`) to logical ids. Matching is manual pair → lineage → normalized name (keys also by column set). A difference is "by design" when neither side changed that property since `diagrams.lastSyncedAt` (set when a conversion finishes) or the object's sync mark, or when it is only a naming/type-mapping difference. Ignores, pairs, marks and undo batches live in `diagrams.syncState`; ignore keys include a hash of the values so they lapse when values change.
 - Push goes through the target architect (preview, then apply with decisions/findings); pull is deterministic (logical naming style and types inferred from the logical model) and logged as actor `system`.
+- Medallion (lake targets, `supportsMedallion` by family): `diagrams.architecture = medallion`. Each table's layer is `options.layer` plus the layer as schema; Bronze/Silver/Gold submodels carry `layer`. Transformations (`diagram_transformations`) record each hop (source→bronze→silver→gold) with load pattern, logic and column mappings; they are design metadata outside the change log/undo (future: dbt generation). Medallion guidance lives in code (`medallion.ts`), not the editable target pack. Compare/sync matches the logical model against the silver layer only.
 - Submodels are view-only subsets of a diagram with their own member positions; they are not in the change log or undo. Conversion copies submodels to the physical diagram.
 
 ## Product
@@ -41,6 +42,7 @@ An ER/Studio-style data modeling tool: import a logical model (DDL or Excel), ed
 - ER workbench: crow's-foot notation, key migration on relationship create, findings overlay, history/undo, output panel.
 - Alternate keys (AK), inversion entries (IE), check constraints and allowed-value lists; reusable domains; submodels (subject-area views with their own layout).
 - Compare & merge (`/models/:id/compare/:physicalId`): push logical changes to physical through the architect, pull physical changes to logical, ignore, pair/unpair, undo a batch. Physical tabs show an out-of-sync count.
+- Medallion option for OneLake conversions: bronze/silver/gold layers, layer switcher on the canvas, Transformations tab (editable; architect chat keeps them in step).
 - Targets: PostgreSQL DDL; OneLake → Lakehouse Spark SQL, Lakehouse PySpark notebook, Warehouse T-SQL.
 - Settings: built-in Replit AI (Anthropic, billed to Replit credits), or own Anthropic/OpenAI keys, or AWS Bedrock.
 

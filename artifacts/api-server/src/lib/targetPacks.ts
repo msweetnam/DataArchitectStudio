@@ -263,6 +263,11 @@ export async function seedTargets(): Promise<void> {
   }
 }
 
+/** Lake-style families can be converted as a bronze/silver/gold medallion design. */
+export function supportsMedallion(family: string): boolean {
+  return family === "fabric";
+}
+
 export function formatsForFamily(family: string): OutputFormatDef[] {
   return FAMILY_FORMATS[family] ?? [{ id: "generic-ddl", label: "ANSI SQL DDL", language: "sql" }];
 }

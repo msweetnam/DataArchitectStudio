@@ -41,10 +41,13 @@ export function GenerateDialog({ modelId, open, onOpenChange }: { modelId: numbe
   const [name, setName] = useState("");
   const [kimball, setKimball] = useState(true);
   const [instructions, setInstructions] = useState("");
+  const [architecture, setArchitecture] = useState<"single" | "medallion">("single");
   const tid = targetId || targets.data?.[0]?.id || "";
+  const lake = !!targets.data?.find((t) => t.id === tid)?.supportsMedallion;
+  const arch = lake ? architecture : "single";
   const go = () =>
     create.mutate(
-      { modelId, data: { targetId: tid, name: name || undefined, applyKimball: kimball, instructions: instructions || undefined } },
+      { modelId, data: { targetId: tid, name: name || undefined, applyKimball: kimball, architecture: arch, instructions: instructions || undefined } },
       {
         onSuccess: (d) => {
           qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
@@ -71,9 +74,25 @@ export function GenerateDialog({ modelId, open, onOpenChange }: { modelId: numbe
               ))}
             </div>
           </div>
+          {lake && (
+            <div>
+              <div className="eyebrow mb-1">Lake architecture</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {([
+                  ["single", "Single model", "One consumption-ready (gold) schema, as today."],
+                  ["medallion", "Medallion", "Bronze, silver and gold layers, each in its own submodel, with the transformations between them."],
+                ] as const).map(([v, l, desc]) => (
+                  <button key={v} onClick={() => setArchitecture(v)} data-testid={`button-arch-${v}`} className={`text-left border rounded-sm px-3 py-2 ${arch === v ? "border-foreground shadow-[inset_3px_0_0_hsl(var(--vermilion))] bg-card" : "hover:bg-secondary"}`}>
+                    <div className="font-medium">{l}</div>
+                    <div className="text-[11.5px] text-muted-foreground leading-snug">{desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <label className="block"><span className="eyebrow">Diagram name</span><Input className="mt-1 h-8" placeholder="Defaults to model + target" value={name} onChange={(e) => setName(e.target.value)} data-testid="input-physical-name" /></label>
           <label className="flex items-center justify-between border rounded-sm px-3 py-2">
-            <span><span className="font-medium">Apply Kimball dimensional modeling</span><span className="block text-[11.5px] text-muted-foreground">Facts, conformed dimensions, surrogate keys where appropriate</span></span>
+            <span><span className="font-medium">{arch === "medallion" ? "Kimball star schemas in gold" : "Apply Kimball dimensional modeling"}</span><span className="block text-[11.5px] text-muted-foreground">Facts, conformed dimensions, surrogate keys where appropriate</span></span>
             <Switch checked={kimball} onCheckedChange={setKimball} data-testid="switch-kimball" />
           </label>
           <label className="block"><span className="eyebrow">Extra instructions</span><Textarea className="mt-1 text-[12.5px]" rows={3} placeholder="e.g. partition order facts by month; keep audit columns" value={instructions} onChange={(e) => setInstructions(e.target.value)} data-testid="input-instructions" /></label>

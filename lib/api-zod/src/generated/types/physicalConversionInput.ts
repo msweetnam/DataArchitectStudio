@@ -5,6 +5,7 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+import type { PhysicalConversionInputArchitecture } from './physicalConversionInputArchitecture';
 
 export interface PhysicalConversionInput {
   targetId: string;
@@ -12,6 +13,8 @@ export interface PhysicalConversionInput {
   outputFormat?: string;
   /** Ask the architect to apply Kimball dimensional modeling where appropriate */
   applyKimball?: boolean;
+  /** Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them. */
+  architecture?: PhysicalConversionInputArchitecture;
   /** Extra guidance for the architect */
   instructions?: string;
 }

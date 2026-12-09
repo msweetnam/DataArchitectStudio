@@ -48,7 +48,8 @@ import {
   saveDecisions,
   saveArchitectFindings,
   addMessage,
-  OPS_SPEC,
+  opsSpecFor,
+  transformationContext,
   type AiOp,
   type AiDecision,
   type AiFinding,
@@ -211,6 +212,12 @@ export function describeOp(op: AiOp): string {
       return `Set check / allowed values on ${op.table}.${op.column}`;
     case "bind_domain":
       return op.domain ? `Bind ${op.table}.${op.column} to domain ${op.domain}` : `Unbind domain from ${op.table}.${op.column}`;
+    case "add_transformation":
+      return `Add transformation ${op.name ?? ""} (${op.from ?? "?"} → ${op.to ?? "?"})`;
+    case "update_transformation":
+      return `Update transformation ${op.name}: ${Object.keys(op.set ?? {}).join(", ")}`;
+    case "drop_transformation":
+      return `Remove transformation ${op.name}`;
     default:
       return JSON.stringify(op);
   }
@@ -246,15 +253,17 @@ LOGICAL MODEL (source of truth for the selected differences):
 ${describeGraph(ctx.L)}
 
 CURRENT PHYSICAL MODEL:
-${describeGraph(ctx.P)}
-
+${describeGraph(ctx.physicalRow.architecture === "medallion" ? await loadDiagramGraph(ctx.physicalRow.id) : ctx.P)}
+${ctx.physicalRow.architecture === "medallion" ? `${await transformationContext(ctx.physicalRow, await loadDiagramGraph(ctx.physicalRow.id))}
+This is a medallion design. The differences were found against the SILVER layer. Apply them to the silver tables, then carry them through: add or adjust the bronze feed columns that supply them, the gold tables that consume them, and the transformations between the layers.
+` : ""}
 SELECTED DIFFERENCES TO PUSH:
 ${rest.map(describeItem).join("\n")}
 
 Apply each difference the way you would have at conversion: physical naming, mapped types for ${target.name}, your earlier modeling approach (dimensional or normalized), and the target's best practices. If a difference should not be carried over as-is (for example the platform does not support it), adapt it and explain why in a decision. Only touch what the selected differences need.
 On add_table, add_column columns and add_key/add_index/add_check set "source" to the logical object it comes from ("LogicalEntity", "LogicalEntity.LogicalAttribute" or "LogicalEntity.LogicalKeyName") so lineage is kept.
 
-${OPS_SPEC}
+${opsSpecFor(ctx.physicalRow)}
 
 Return JSON:
 {"reply":"short Markdown summary for the user of what you will change and why","operations":[...],"decisions":[{"object":"table.column","title":"...","rationale":"...","practice":"... or null"}],"findings":[{"object":"...","severity":"info|warning|critical","message":"...","suggestion":"..."}]}`;

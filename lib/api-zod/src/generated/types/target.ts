@@ -16,4 +16,6 @@ export interface Target {
   practiceCount: number;
   enabledPracticeCount: number;
   diagramCount: number;
+  /** Lake-style target: conversions can build a bronze/silver/gold medallion design */
+  supportsMedallion?: boolean;
 }

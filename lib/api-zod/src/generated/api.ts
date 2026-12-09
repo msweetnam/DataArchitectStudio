@@ -99,6 +99,7 @@ export const CreateModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
@@ -138,6 +139,7 @@ export const ImportModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
@@ -178,6 +180,7 @@ export const GetModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
@@ -217,6 +220,7 @@ export const UpdateModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
@@ -244,6 +248,7 @@ export const CreatePhysicalDiagramBody = zod.object({
   "name": zod.string().optional(),
   "outputFormat": zod.string().optional(),
   "applyKimball": zod.boolean().optional().describe('Ask the architect to apply Kimball dimensional modeling where appropriate'),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them.'),
   "instructions": zod.string().optional().describe('Extra guidance for the architect')
 })
 
@@ -260,6 +265,7 @@ export const CreatePhysicalDiagramResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })
@@ -283,6 +289,7 @@ export const GetDiagramResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 }),
@@ -343,6 +350,7 @@ export const GetDiagramResponse = zod.object({
   "diagramId": zod.int(),
   "name": zod.string(),
   "definition": zod.string(),
+  "layer": zod.union([zod.enum(['bronze', 'silver', 'gold']),zod.null()]).optional().describe('Medallion diagrams only. The layer this submodel shows.'),
   "members": zod.array(zod.object({
   "entityId": zod.int(),
   "x": zod.number(),
@@ -389,6 +397,7 @@ export const UpdateDiagramResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })
@@ -808,6 +817,7 @@ export const CreateSubmodelResponse = zod.object({
   "diagramId": zod.int(),
   "name": zod.string(),
   "definition": zod.string(),
+  "layer": zod.union([zod.enum(['bronze', 'silver', 'gold']),zod.null()]).optional().describe('Medallion diagrams only. The layer this submodel shows.'),
   "members": zod.array(zod.object({
   "entityId": zod.int(),
   "x": zod.number(),
@@ -836,6 +846,7 @@ export const UpdateSubmodelResponse = zod.object({
   "diagramId": zod.int(),
   "name": zod.string(),
   "definition": zod.string(),
+  "layer": zod.union([zod.enum(['bronze', 'silver', 'gold']),zod.null()]).optional().describe('Medallion diagrams only. The layer this submodel shows.'),
   "members": zod.array(zod.object({
   "entityId": zod.int(),
   "x": zod.number(),
@@ -852,6 +863,124 @@ export const DeleteSubmodelParams = zod.object({
 })
 
 export const DeleteSubmodelResponse = zod.void()
+
+
+/**
+ * @summary Medallion diagrams. Transformations that move data into each table from the layer before it.
+ */
+export const ListTransformationsParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const ListTransformationsResponseItem = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "fromLayer": zod.enum(['source', 'bronze', 'silver']),
+  "toLayer": zod.enum(['bronze', 'silver', 'gold']),
+  "targetEntityId": zod.int().nullable(),
+  "sourceEntityIds": zod.array(zod.int()),
+  "sourceSystem": zod.string().nullable().describe('Upstream system when fromLayer is source'),
+  "loadPattern": zod.enum(['append', 'overwrite', 'merge', 'scd2', 'incremental']),
+  "logic": zod.string().describe('Markdown: filters, joins, dedupe, conformance and data quality rules'),
+  "columnMappings": zod.array(zod.object({
+  "column": zod.string().describe('Target column name'),
+  "expression": zod.string().describe('SQL expression over the source table(s)')
+})),
+  "updatedAt": zod.coerce.date()
+})
+export const ListTransformationsResponse = zod.array(ListTransformationsResponseItem)
+
+
+export const CreateTransformationParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const createTransformationBodyNameMin = 1;
+
+
+
+export const CreateTransformationBody = zod.object({
+  "name": zod.string().min(createTransformationBodyNameMin),
+  "fromLayer": zod.enum(['source', 'bronze', 'silver']),
+  "toLayer": zod.enum(['bronze', 'silver', 'gold']),
+  "targetEntityId": zod.int().nullish(),
+  "sourceEntityIds": zod.array(zod.int()).optional(),
+  "sourceSystem": zod.string().nullish(),
+  "loadPattern": zod.enum(['append', 'overwrite', 'merge', 'scd2', 'incremental']).optional(),
+  "logic": zod.string().optional(),
+  "columnMappings": zod.array(zod.object({
+  "column": zod.string().describe('Target column name'),
+  "expression": zod.string().describe('SQL expression over the source table(s)')
+})).optional()
+})
+
+export const CreateTransformationResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "fromLayer": zod.enum(['source', 'bronze', 'silver']),
+  "toLayer": zod.enum(['bronze', 'silver', 'gold']),
+  "targetEntityId": zod.int().nullable(),
+  "sourceEntityIds": zod.array(zod.int()),
+  "sourceSystem": zod.string().nullable().describe('Upstream system when fromLayer is source'),
+  "loadPattern": zod.enum(['append', 'overwrite', 'merge', 'scd2', 'incremental']),
+  "logic": zod.string().describe('Markdown: filters, joins, dedupe, conformance and data quality rules'),
+  "columnMappings": zod.array(zod.object({
+  "column": zod.string().describe('Target column name'),
+  "expression": zod.string().describe('SQL expression over the source table(s)')
+})),
+  "updatedAt": zod.coerce.date()
+})
+
+
+export const UpdateTransformationParams = zod.object({
+  "transformationId": zod.coerce.number().int()
+})
+
+export const updateTransformationBodyNameMin = 1;
+
+
+
+export const UpdateTransformationBody = zod.object({
+  "name": zod.string().min(updateTransformationBodyNameMin).optional(),
+  "fromLayer": zod.enum(['source', 'bronze', 'silver']).optional(),
+  "toLayer": zod.enum(['bronze', 'silver', 'gold']).optional(),
+  "targetEntityId": zod.int().nullish(),
+  "sourceEntityIds": zod.array(zod.int()).optional(),
+  "sourceSystem": zod.string().nullish(),
+  "loadPattern": zod.enum(['append', 'overwrite', 'merge', 'scd2', 'incremental']).optional(),
+  "logic": zod.string().optional(),
+  "columnMappings": zod.array(zod.object({
+  "column": zod.string().describe('Target column name'),
+  "expression": zod.string().describe('SQL expression over the source table(s)')
+})).optional()
+})
+
+export const UpdateTransformationResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "fromLayer": zod.enum(['source', 'bronze', 'silver']),
+  "toLayer": zod.enum(['bronze', 'silver', 'gold']),
+  "targetEntityId": zod.int().nullable(),
+  "sourceEntityIds": zod.array(zod.int()),
+  "sourceSystem": zod.string().nullable().describe('Upstream system when fromLayer is source'),
+  "loadPattern": zod.enum(['append', 'overwrite', 'merge', 'scd2', 'incremental']),
+  "logic": zod.string().describe('Markdown: filters, joins, dedupe, conformance and data quality rules'),
+  "columnMappings": zod.array(zod.object({
+  "column": zod.string().describe('Target column name'),
+  "expression": zod.string().describe('SQL expression over the source table(s)')
+})),
+  "updatedAt": zod.coerce.date()
+})
+
+
+export const DeleteTransformationParams = zod.object({
+  "transformationId": zod.coerce.number().int()
+})
+
+export const DeleteTransformationResponse = zod.void()
 
 
 /**
@@ -1451,7 +1580,8 @@ export const ListTargetsResponseItem = zod.object({
 })),
   "practiceCount": zod.int(),
   "enabledPracticeCount": zod.int(),
-  "diagramCount": zod.int()
+  "diagramCount": zod.int(),
+  "supportsMedallion": zod.boolean().optional().describe('Lake-style target: conversions can build a bronze/silver/gold medallion design')
 })
 export const ListTargetsResponse = zod.array(ListTargetsResponseItem)
 

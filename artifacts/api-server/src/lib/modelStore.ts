@@ -189,6 +189,7 @@ export async function summarizeDiagram(d: DiagramRow, names?: Map<string, string
     entityCount,
     relationshipCount,
     openFindingCount,
+    architecture: d.architecture as "single" | "medallion",
     outOfSyncCount: await outOfSyncCount(d),
     updatedAt: d.updatedAt,
   };
@@ -1120,6 +1121,7 @@ export async function listSubmodels(diagramId: number) {
     diagramId: s.diagramId,
     name: s.name,
     definition: s.definition,
+    layer: (s.layer ?? null) as "bronze" | "silver" | "gold" | null,
     members: members.filter((m) => m.submodelId === s.id).map((m) => ({ entityId: m.entityId, x: m.x, y: m.y })),
   }));
 }

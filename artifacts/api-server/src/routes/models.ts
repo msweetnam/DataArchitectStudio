@@ -46,7 +46,7 @@ import { parseExcel, buildExcelTemplate } from "../lib/importers/excel";
 import { persistGraph } from "../lib/persist";
 import { runLint } from "../lib/lint";
 import { isConfigured, loadAiSettings } from "../lib/ai";
-import { formatsForFamily } from "../lib/targetPacks";
+import { formatsForFamily, supportsMedallion } from "../lib/targetPacks";
 import { loadTarget, runConversion } from "../lib/architect";
 import { body, fail, intParam } from "./util";
 
@@ -245,6 +245,7 @@ router.post("/models/:modelId/physical", async (req, res): Promise<void> => {
       status: "converting",
       statusMessage: `The ${target.name} architect is designing the physical model...`,
       outputFormat,
+      architecture: input.architecture === "medallion" && supportsMedallion(target.family) ? "medallion" : "single",
     })
     .returning();
   void runConversion({

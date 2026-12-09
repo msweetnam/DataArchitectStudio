@@ -13,3 +13,7 @@ description: How logical↔physical compare decides real drift vs by-design diff
 - Tests run against a separate `<db>_test` database; fixtures write the seeded model straight to the tables (no change-log rows), so only edits made after seeding count as drift.
   **Why:** a seed that goes through modelStore would log `user` changes and make everything look like drift.
   **How to apply:** sync marks have millisecond resolution; wait a few ms before an edit that has to land after a mark.
+
+## Medallion diagrams
+Compare/sync only looks at the silver layer (silver mirrors the logical model; bronze/gold derive via transformations). Push prompts show the full model and ask the architect to carry changes through bronze/gold and transformations.
+**Why:** comparing all layers would flag every bronze/gold copy as drift.

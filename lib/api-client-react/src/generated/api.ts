@@ -83,6 +83,9 @@ import type {
   Target,
   TargetDetail,
   TargetUpdate,
+  Transformation,
+  TransformationInput,
+  TransformationUpdate,
   UndoBatchInput
 } from './api.schemas';
 
@@ -2502,6 +2505,313 @@ export const useDeleteSubmodel = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getDeleteSubmodelMutationOptions(options), queryClient);
+    }
+
+export const getListTransformationsUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/transformations`
+}
+
+/**
+ * @summary Medallion diagrams. Transformations that move data into each table from the layer before it.
+ */
+export const listTransformations = async (diagramId: number, options?: Parameters<typeof customFetch>[1]): Promise<Transformation[]> => {
+
+  return customFetch<Transformation[]>(getListTransformationsUrl(diagramId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListTransformationsQueryKey = (diagramId: number,) => {
+    return [
+    `/api/diagrams/${diagramId}/transformations`
+    ] as const;
+    }
+
+
+export const getListTransformationsQueryOptions = <TData = Awaited<ReturnType<typeof listTransformations>>, TError = ErrorType<unknown>>(diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTransformations>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListTransformationsQueryKey(diagramId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listTransformations>>> = ({ signal }) => listTransformations(diagramId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: diagramId !== null && diagramId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listTransformations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListTransformationsQueryResult = NonNullable<Awaited<ReturnType<typeof listTransformations>>>
+export type ListTransformationsQueryError = ErrorType<unknown>
+
+
+/** @summary Medallion diagrams. Transformations that move data into each table from the layer before it. */
+export function useListTransformations<TData = Awaited<ReturnType<typeof listTransformations>>, TError = ErrorType<unknown>>(
+ diagramId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTransformations>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTransformations>>,
+          TError,
+          Awaited<ReturnType<typeof listTransformations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Medallion diagrams. Transformations that move data into each table from the layer before it. */
+export function useListTransformations<TData = Awaited<ReturnType<typeof listTransformations>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTransformations>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTransformations>>,
+          TError,
+          Awaited<ReturnType<typeof listTransformations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Medallion diagrams. Transformations that move data into each table from the layer before it. */
+export function useListTransformations<TData = Awaited<ReturnType<typeof listTransformations>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTransformations>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Medallion diagrams. Transformations that move data into each table from the layer before it. */
+export function useListTransformations<TData = Awaited<ReturnType<typeof listTransformations>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTransformations>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListTransformationsQueryOptions(diagramId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateTransformationUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/transformations`
+}
+
+export const createTransformation = async (diagramId: number,
+    transformationInput: TransformationInput, options?: Parameters<typeof customFetch>[1]): Promise<Transformation> => {
+
+  return customFetch<Transformation>(getCreateTransformationUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(transformationInput)
+  }
+);}
+
+
+
+
+
+export const getCreateTransformationMutationKey = () => ['createTransformation'] as const;
+
+export const getCreateTransformationMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTransformation>>, TError,CreateTransformationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createTransformation>>, TError,CreateTransformationMutationVariables, TContext> => {
+
+const mutationKey = getCreateTransformationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createTransformation>>, CreateTransformationMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  createTransformation(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateTransformationMutationResult = NonNullable<Awaited<ReturnType<typeof createTransformation>>>
+    export type CreateTransformationMutationBody = BodyType<TransformationInput>
+    export type CreateTransformationMutationError = ErrorType<ErrorResponse>
+    export type CreateTransformationMutationVariables = {diagramId: number;data: BodyType<TransformationInput>}
+
+    export const useCreateTransformation = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createTransformation>>, TError,CreateTransformationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createTransformation>>,
+        TError,
+        CreateTransformationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateTransformationMutationOptions(options), queryClient);
+    }
+
+export const getUpdateTransformationUrl = (transformationId: number,) => {
+
+
+
+
+  return `/api/transformations/${transformationId}`
+}
+
+export const updateTransformation = async (transformationId: number,
+    transformationUpdate: TransformationUpdate, options?: Parameters<typeof customFetch>[1]): Promise<Transformation> => {
+
+  return customFetch<Transformation>(getUpdateTransformationUrl(transformationId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(transformationUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateTransformationMutationKey = () => ['updateTransformation'] as const;
+
+export const getUpdateTransformationMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTransformation>>, TError,UpdateTransformationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateTransformation>>, TError,UpdateTransformationMutationVariables, TContext> => {
+
+const mutationKey = getUpdateTransformationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTransformation>>, UpdateTransformationMutationVariables> = (props) => {
+          const {transformationId,data} = props ?? {};
+
+          return  updateTransformation(transformationId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateTransformationMutationResult = NonNullable<Awaited<ReturnType<typeof updateTransformation>>>
+    export type UpdateTransformationMutationBody = BodyType<TransformationUpdate>
+    export type UpdateTransformationMutationError = ErrorType<ErrorResponse>
+    export type UpdateTransformationMutationVariables = {transformationId: number;data: BodyType<TransformationUpdate>}
+
+    export const useUpdateTransformation = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTransformation>>, TError,UpdateTransformationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateTransformation>>,
+        TError,
+        UpdateTransformationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateTransformationMutationOptions(options), queryClient);
+    }
+
+export const getDeleteTransformationUrl = (transformationId: number,) => {
+
+
+
+
+  return `/api/transformations/${transformationId}`
+}
+
+export const deleteTransformation = async (transformationId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteTransformationUrl(transformationId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteTransformationMutationKey = () => ['deleteTransformation'] as const;
+
+export const getDeleteTransformationMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTransformation>>, TError,DeleteTransformationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteTransformation>>, TError,DeleteTransformationMutationVariables, TContext> => {
+
+const mutationKey = getDeleteTransformationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteTransformation>>, DeleteTransformationMutationVariables> = (props) => {
+          const {transformationId} = props ?? {};
+
+          return  deleteTransformation(transformationId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteTransformationMutationResult = NonNullable<Awaited<ReturnType<typeof deleteTransformation>>>
+
+    export type DeleteTransformationMutationError = ErrorType<unknown>
+    export type DeleteTransformationMutationVariables = {transformationId: number}
+
+    export const useDeleteTransformation = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTransformation>>, TError,DeleteTransformationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteTransformation>>,
+        TError,
+        DeleteTransformationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteTransformationMutationOptions(options), queryClient);
     }
 
 export const getCreateRelationshipUrl = (diagramId: number,) => {

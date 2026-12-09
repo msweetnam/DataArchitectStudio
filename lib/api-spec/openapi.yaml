@@ -503,6 +503,76 @@ paths:
         "204":
           description: Deleted
 
+  /diagrams/{diagramId}/transformations:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listTransformations
+      tags: [diagrams]
+      summary: Medallion diagrams. Transformations that move data into each table from the layer before it.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Transformation" }
+    post:
+      operationId: createTransformation
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransformationInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transformation" }
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /transformations/{transformationId}:
+    parameters:
+      - name: transformationId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateTransformation
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TransformationUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transformation" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    delete:
+      operationId: deleteTransformation
+      tags: [diagrams]
+      responses:
+        "204":
+          description: Deleted
+
   /diagrams/{diagramId}/relationships:
     parameters:
       - name: diagramId
@@ -1175,6 +1245,10 @@ components:
         entityCount: { type: integer }
         relationshipCount: { type: integer }
         openFindingCount: { type: integer }
+        architecture:
+          type: string
+          enum: [single, medallion]
+          description: Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.
         outOfSyncCount:
           type: ["integer", "null"]
           description: Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
@@ -1495,6 +1569,85 @@ components:
         x: { type: number }
         y: { type: number }
 
+    MedallionLayer:
+      type: string
+      enum: [bronze, silver, gold]
+
+    ColumnMapping:
+      type: object
+      required: [column, expression]
+      properties:
+        column: { type: string, description: "Target column name" }
+        expression: { type: string, description: "SQL expression over the source table(s)" }
+
+    Transformation:
+      type: object
+      required: [id, diagramId, name, fromLayer, toLayer, targetEntityId, sourceEntityIds, sourceSystem, loadPattern, logic, columnMappings, updatedAt]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        name: { type: string }
+        fromLayer:
+          type: string
+          enum: [source, bronze, silver]
+        toLayer: { $ref: "#/components/schemas/MedallionLayer" }
+        targetEntityId: { type: ["integer", "null"] }
+        sourceEntityIds:
+          type: array
+          items: { type: integer }
+        sourceSystem: { type: ["string", "null"], description: "Upstream system when fromLayer is source" }
+        loadPattern:
+          type: string
+          enum: [append, overwrite, merge, scd2, incremental]
+        logic: { type: string, description: "Markdown: filters, joins, dedupe, conformance and data quality rules" }
+        columnMappings:
+          type: array
+          items: { $ref: "#/components/schemas/ColumnMapping" }
+        updatedAt: { type: string, format: date-time }
+
+    TransformationInput:
+      type: object
+      required: [name, fromLayer, toLayer]
+      properties:
+        name: { type: string, minLength: 1 }
+        fromLayer:
+          type: string
+          enum: [source, bronze, silver]
+        toLayer: { $ref: "#/components/schemas/MedallionLayer" }
+        targetEntityId: { type: ["integer", "null"] }
+        sourceEntityIds:
+          type: array
+          items: { type: integer }
+        sourceSystem: { type: ["string", "null"] }
+        loadPattern:
+          type: string
+          enum: [append, overwrite, merge, scd2, incremental]
+        logic: { type: string }
+        columnMappings:
+          type: array
+          items: { $ref: "#/components/schemas/ColumnMapping" }
+
+    TransformationUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        fromLayer:
+          type: string
+          enum: [source, bronze, silver]
+        toLayer: { $ref: "#/components/schemas/MedallionLayer" }
+        targetEntityId: { type: ["integer", "null"] }
+        sourceEntityIds:
+          type: array
+          items: { type: integer }
+        sourceSystem: { type: ["string", "null"] }
+        loadPattern:
+          type: string
+          enum: [append, overwrite, merge, scd2, incremental]
+        logic: { type: string }
+        columnMappings:
+          type: array
+          items: { $ref: "#/components/schemas/ColumnMapping" }
+
     Submodel:
       type: object
       required: [id, diagramId, name, definition, members]
@@ -1503,6 +1656,11 @@ components:
         diagramId: { type: integer }
         name: { type: string }
         definition: { type: string }
+        layer:
+          oneOf:
+            - { $ref: "#/components/schemas/MedallionLayer" }
+            - { type: "null" }
+          description: Medallion diagrams only. The layer this submodel shows.
         members:
           type: array
           items: { $ref: "#/components/schemas/SubmodelMember" }
@@ -1800,6 +1958,10 @@ components:
         name: { type: string }
         outputFormat: { type: string }
         applyKimball: { type: boolean, description: "Ask the architect to apply Kimball dimensional modeling where appropriate" }
+        architecture:
+          type: string
+          enum: [single, medallion]
+          description: Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them.
         instructions: { type: string, description: "Extra guidance for the architect" }
 
     GeneratedOutput:
@@ -1837,6 +1999,7 @@ components:
         practiceCount: { type: integer }
         enabledPracticeCount: { type: integer }
         diagramCount: { type: integer }
+        supportsMedallion: { type: boolean, description: "Lake-style target: conversions can build a bronze/silver/gold medallion design" }
 
     TypeMapping:
       type: object

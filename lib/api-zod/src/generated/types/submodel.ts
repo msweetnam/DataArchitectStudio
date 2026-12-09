@@ -5,6 +5,7 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+import type { MedallionLayer } from './medallionLayer';
 import type { SubmodelMember } from './submodelMember';
 
 export interface Submodel {
@@ -12,5 +13,7 @@ export interface Submodel {
   diagramId: number;
   name: string;
   definition: string;
+  /** Medallion diagrams only. The layer this submodel shows. */
+  layer?: MedallionLayer | null;
   members: SubmodelMember[];
 }

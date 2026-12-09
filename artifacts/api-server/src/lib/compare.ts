@@ -29,6 +29,7 @@ import {
   type TypeMappingRow,
 } from "@workspace/db";
 import { loadDiagramGraph, getDiagramRow, listDomains } from "./modelStore";
+import { layerOf, type Layer } from "./medallion";
 
 export type Graph = Awaited<ReturnType<typeof loadDiagramGraph>>;
 export type DiffKind = "entity" | "attribute" | "relationship" | "constraint";
@@ -183,6 +184,18 @@ export function markKey(side: "L" | "P", type: string, id: number) {
   return `${side}:${type}:${id}`;
 }
 
+/** The part of a graph that belongs to one medallion layer (tables, their columns/keys, and relationships inside the layer). */
+export function layerSubgraph(g: Graph, layer: Layer): Graph {
+  const entities = g.entities.filter((e) => layerOf(e) === layer);
+  const ids = new Set(entities.map((e) => e.id));
+  return {
+    entities,
+    attributes: g.attributes.filter((a) => ids.has(a.entityId)),
+    relationships: g.relationships.filter((r) => ids.has(r.parentEntityId) && ids.has(r.childEntityId)),
+    constraints: g.constraints.filter((c) => ids.has(c.entityId)),
+  };
+}
+
 export async function loadCompareContext(physicalDiagramId: number): Promise<CompareContext> {
   const physicalRow = await getDiagramRow(physicalDiagramId);
   if (!physicalRow) throw new CompareError("Diagram not found");
@@ -191,7 +204,9 @@ export async function loadCompareContext(physicalDiagramId: number): Promise<Com
   if (physicalRow.status !== "ready") throw new CompareError("The physical model is not ready yet.");
   const logicalRow = await getDiagramRow(physicalRow.sourceDiagramId);
   if (!logicalRow) throw new CompareError("The logical source diagram no longer exists.");
-  const [L, P] = await Promise.all([loadDiagramGraph(logicalRow.id), loadDiagramGraph(physicalRow.id)]);
+  const [L, fullP] = await Promise.all([loadDiagramGraph(logicalRow.id), loadDiagramGraph(physicalRow.id)]);
+  // Medallion: the silver layer mirrors the logical model; bronze and gold are derived from it through transformations.
+  const P = physicalRow.architecture === "medallion" ? layerSubgraph(fullP, "silver") : fullP;
   const [target] = physicalRow.targetId ? await db.select().from(targetsTable).where(eq(targetsTable.id, physicalRow.targetId)) : [];
   const domains = await listDomains(physicalRow.modelId);
   const state = (physicalRow.syncState ?? {}) as SyncState;

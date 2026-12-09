@@ -16,6 +16,8 @@ import { Highlight, ago } from "@/lib/text";
 import { ActorTag } from "@/pages/home";
 import { useWb, apiError } from "./ctx";
 import { useToast } from "@/hooks/use-toast";
+import type { Entity } from "@workspace/api-client-react";
+import { Transformations } from "./transforms";
 
 const SEVC: Record<string, string> = { critical: "bg-destructive", warning: "bg-[hsl(var(--amber))]", info: "bg-[hsl(var(--teal))]" };
 
@@ -127,20 +129,21 @@ function History({ onUndo, undoing }: { onUndo: () => void; undoing: boolean }) 
   );
 }
 
-export function BottomPanel({ ready, onUndo, undoing }: { ready: boolean; onUndo: () => void; undoing: boolean }) {
+export function BottomPanel({ ready, onUndo, undoing, medallion, entities }: { ready: boolean; onUndo: () => void; undoing: boolean; medallion: boolean; entities: Entity[] }) {
   const { diagramId } = useWb();
-  const [tab, setTab] = useState<"findings" | "output" | "history">("findings");
+  const [tab, setTab] = useState<"findings" | "transforms" | "output" | "history">("findings");
   const findings = useListDiagramFindings(diagramId, { query: { queryKey: getListDiagramFindingsQueryKey(diagramId) } });
   const open = findings.data?.filter((f) => f.status === "open").length ?? 0;
   return (
     <div className="h-full flex flex-col bg-background">
       <div className="h-7 flex items-stretch border-b bg-card/60">
-        {([["findings", `Findings${open ? ` · ${open}` : ""}`], ["output", "Output"], ["history", "History"]] as const).map(([t, l]) => (
+        {([["findings", `Findings${open ? ` · ${open}` : ""}`], ...(medallion ? [["transforms", "Transformations"] as const] : []), ["output", "Output"], ["history", "History"]] as const).map(([t, l]) => (
           <button key={t} onClick={() => setTab(t)} data-testid={`tab-bottom-${t}`} className={`px-3 text-[11.5px] border-r ${tab === t ? "bg-background font-semibold shadow-[inset_0_2px_0_hsl(var(--vermilion))]" : "text-muted-foreground hover:text-foreground"}`}>{l}</button>
         ))}
       </div>
       <div className="flex-1 min-h-0">
         {tab === "findings" && <Findings findings={findings.data ?? []} loading={findings.isLoading} />}
+        {tab === "transforms" && medallion && <Transformations entities={entities} />}
         {tab === "output" && <Output ready={ready} />}
         {tab === "history" && <History onUndo={onUndo} undoing={undoing} />}
       </div>

@@ -7,6 +7,7 @@ import {
   useSendArchitectMessage,
   useListDiagramDecisions,
   getListDiagramDecisionsQueryKey,
+  getListTransformationsQueryKey,
 } from "@workspace/api-client-react";
 import type { Entity } from "@workspace/api-client-react";
 import { Markdown, ago } from "@/lib/text";
@@ -50,6 +51,7 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
           setPendingText(null);
           qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
           qc.invalidateQueries({ queryKey: getListDiagramDecisionsQueryKey(diagramId) });
+          qc.invalidateQueries({ queryKey: getListTransformationsQueryKey(diagramId) });
           onApplied();
         },
       },

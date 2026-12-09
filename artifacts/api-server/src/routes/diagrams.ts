@@ -13,7 +13,16 @@ import {
   targetsTable,
   submodelsTable,
   submodelMembersTable,
+  transformationsTable,
 } from "@workspace/db";
+import {
+  ListTransformationsResponse,
+  CreateTransformationBody,
+  CreateTransformationResponse,
+  UpdateTransformationBody,
+  UpdateTransformationResponse,
+} from "@workspace/api-zod";
+import { listTransformations, serializeTransformation } from "../lib/medallion";
 import {
   GetDiagramResponse,
   UpdateDiagramBody,
@@ -173,11 +182,16 @@ router.post("/diagrams/:diagramId/entities", async (req, res): Promise<void> => 
   if (!input) return;
   if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
   const { submodelId, ...entityInput } = input;
-  const r = await createEntity(id, entityInput, "user");
-  if (submodelId) {
-    const [sm] = await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, submodelId), eq(submodelsTable.diagramId, id)));
-    if (sm) await addSubmodelMembers(sm.id, id, [r.entity.id]);
+  const [sm] = submodelId
+    ? await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, submodelId), eq(submodelsTable.diagramId, id)))
+    : [];
+  // a table created inside a medallion layer view belongs to that layer
+  if (sm?.layer) {
+    entityInput.options = { ...(entityInput.options ?? {}), layer: sm.layer };
+    entityInput.schemaName = entityInput.schemaName ?? sm.layer;
   }
+  const r = await createEntity(id, entityInput, "user");
+  if (sm) await addSubmodelMembers(sm.id, id, [r.entity.id]);
   await relint(id);
   res.status(201).json(CreateEntityResponse.parse(await entityPayload(r.entity.id)));
 });
@@ -311,6 +325,71 @@ router.delete("/submodels/:submodelId", async (req, res): Promise<void> => {
   const id = intParam(req, "submodelId");
   const [sm] = id ? await db.delete(submodelsTable).where(eq(submodelsTable.id, id)).returning() : [];
   if (!sm) return fail(res, 404, "Submodel not found");
+  res.status(204).end();
+});
+
+// ---------- transformations (medallion) ----------
+
+/** Keep only table ids that belong to this diagram. */
+async function diagramEntityIds(diagramId: number, ids: (number | null | undefined)[]) {
+  const own = new Set((await db.select({ id: entitiesTable.id }).from(entitiesTable).where(eq(entitiesTable.diagramId, diagramId))).map((e) => e.id));
+  return ids.filter((x): x is number => typeof x === "number" && own.has(x));
+}
+
+router.get("/diagrams/:diagramId/transformations", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
+  res.json(ListTransformationsResponse.parse((await listTransformations(id)).map(serializeTransformation)));
+});
+
+router.post("/diagrams/:diagramId/transformations", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(CreateTransformationBody, req, res);
+  if (!input) return;
+  const d = id ? await getDiagramRow(id) : null;
+  if (!d) return fail(res, 404, "Diagram not found");
+  if (d.architecture !== "medallion") return fail(res, 400, "Transformations are only tracked on medallion diagrams.");
+  const [target] = input.targetEntityId ? await diagramEntityIds(d.id, [input.targetEntityId]) : [];
+  const existing = await listTransformations(d.id);
+  const [t] = await db
+    .insert(transformationsTable)
+    .values({
+      diagramId: d.id,
+      name: input.name.trim(),
+      fromLayer: input.fromLayer,
+      toLayer: input.toLayer,
+      targetEntityId: target ?? null,
+      sourceEntityIds: await diagramEntityIds(d.id, input.sourceEntityIds ?? []),
+      sourceSystem: input.sourceSystem ?? null,
+      loadPattern: input.loadPattern ?? (input.toLayer === "bronze" ? "append" : "merge"),
+      logic: input.logic ?? "",
+      columnMappings: input.columnMappings ?? [],
+      ordinal: existing.length,
+    })
+    .returning();
+  res.status(201).json(CreateTransformationResponse.parse(serializeTransformation(t!)));
+});
+
+router.patch("/transformations/:transformationId", async (req, res): Promise<void> => {
+  const id = intParam(req, "transformationId");
+  const input = body(UpdateTransformationBody, req, res);
+  if (!input) return;
+  const [t] = id ? await db.select().from(transformationsTable).where(eq(transformationsTable.id, id)) : [];
+  if (!t) return fail(res, 404, "Transformation not found");
+  const { targetEntityId, sourceEntityIds, name, ...rest } = input;
+  const patch: Partial<typeof transformationsTable.$inferInsert> = { ...rest };
+  if (name !== undefined) patch.name = name.trim();
+  if (targetEntityId !== undefined)
+    patch.targetEntityId = targetEntityId === null ? null : ((await diagramEntityIds(t.diagramId, [targetEntityId]))[0] ?? null);
+  if (sourceEntityIds !== undefined) patch.sourceEntityIds = await diagramEntityIds(t.diagramId, sourceEntityIds);
+  const [u] = await db.update(transformationsTable).set(patch).where(eq(transformationsTable.id, t.id)).returning();
+  res.json(UpdateTransformationResponse.parse(serializeTransformation(u!)));
+});
+
+router.delete("/transformations/:transformationId", async (req, res): Promise<void> => {
+  const id = intParam(req, "transformationId");
+  const [t] = id ? await db.delete(transformationsTable).where(eq(transformationsTable.id, id)).returning() : [];
+  if (!t) return fail(res, 404, "Transformation not found");
   res.status(204).end();
 });
 
