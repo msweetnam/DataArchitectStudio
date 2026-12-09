@@ -8,6 +8,7 @@ An ER/Studio-style data modeling tool: import a logical model (DDL or Excel), ed
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
+- `pnpm --filter @workspace/api-server test` — compare/sync tests (node:test + tsx) against a separate `<db>_test` database the runner creates and schema-pushes; seed fixtures in `artifacts/api-server/test/fixtures.ts`
 - Required env: `DATABASE_URL`, `SESSION_SECRET` (encrypts stored AI keys), `AI_INTEGRATIONS_ANTHROPIC_*` (built-in AI provider)
 
 ## Stack

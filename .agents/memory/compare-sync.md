@@ -8,3 +8,6 @@ description: How logical↔physical compare decides real drift vs by-design diff
 - Undoing a push/pull batch must restore the sync marks AND any lineage links the pull set directly (they aren't in the change log); both are stored per batch in syncState.batches.
   **Why:** without it, an undone pull left dangling lineage that showed as "deleted from logical".
 - summarizeDiagram computes outOfSyncCount by running a full compare per physical diagram; fine at current sizes, cache it if models get big.
+- Tests run against a separate `<db>_test` database; fixtures write the seeded model straight to the tables (no change-log rows), so only edits made after seeding count as drift.
+  **Why:** a seed that goes through modelStore would log `user` changes and make everything look like drift.
+  **How to apply:** sync marks have millisecond resolution; wait a few ms before an edit that has to land after a mark.
