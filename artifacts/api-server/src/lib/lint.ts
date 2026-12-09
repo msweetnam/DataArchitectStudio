@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, findingsTable, domainsTable, type DiagramRow, type FindingRow } from "@workspace/db";
 import { loadDiagramGraph } from "./modelStore";
 import { isPgReserved, toSparkType } from "./generators";
+import { layerOf, listTransformations } from "./medallion";
 
 type Issue = {
   entityId: number | null;
@@ -240,6 +241,68 @@ export async function computeIssues(d: DiagramRow, family: string | null): Promi
           ruleId: "fk-type-mismatch",
           message: `Foreign key ${ca.name} (${ca.dataType}) does not match its parent key ${pa.name} (${pa.dataType}).`,
           suggestion: `Change ${ca.name} to ${pa.dataType.replace(/\s+generated.*$/i, "")}.`,
+        });
+      }
+    }
+  }
+  if (d.architecture === "medallion") issues.push(...(await medallionIssues(d.id, entities, attributes)));
+  return issues;
+}
+
+/** Medallion consistency: every table is loaded by a transformation whose mappings match its columns. */
+async function medallionIssues(
+  diagramId: number,
+  entities: Awaited<ReturnType<typeof loadDiagramGraph>>["entities"],
+  attributes: Awaited<ReturnType<typeof loadDiagramGraph>>["attributes"],
+): Promise<Issue[]> {
+  const issues: Issue[] = [];
+  const transforms = await listTransformations(diagramId);
+  const wordIn = (name: string, text: string) =>
+    new RegExp(`(^|[^A-Za-z0-9_])${name.replace(/[^A-Za-z0-9_]/g, "\\$&")}([^A-Za-z0-9_]|$)`, "i").test(text);
+  for (const e of entities) {
+    const layer = layerOf(e);
+    if (!layer) continue;
+    const cols = attributes.filter((a) => a.entityId === e.id);
+    const loaders = transforms.filter((t) => t.targetEntityId === e.id);
+    if (!loaders.length) {
+      issues.push({
+        entityId: e.id, attributeId: null, severity: "warning", ruleId: "medallion-no-transformation",
+        message: `${layer}.${e.name} has no transformation that loads it.`,
+        suggestion: layer === "bronze" ? "Add an ingest transformation from the source system." : `Add a transformation that builds it from the ${layer === "silver" ? "bronze" : "silver"} layer.`,
+      });
+    } else {
+      const mapped = new Set(loaders.flatMap((t) => t.columnMappings.map((m) => m.column.toLowerCase())));
+      if (mapped.size) {
+        for (const a of cols) {
+          if (mapped.has(a.name.toLowerCase())) continue;
+          issues.push({
+            entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "medallion-unmapped-column",
+            message: `${layer}.${e.name}.${a.name} is not populated by "${loaders[0]!.name}".`,
+            suggestion: `Add a column mapping for ${a.name}, and add the column upstream if the source layer does not have it yet.`,
+          });
+        }
+        const names = new Set(cols.map((a) => a.name.toLowerCase()));
+        const stale = [...new Set(loaders.flatMap((t) => t.columnMappings.map((m) => m.column)))].filter((c) => !names.has(c.toLowerCase()));
+        if (stale.length) {
+          issues.push({
+            entityId: e.id, attributeId: null, severity: "warning", ruleId: "medallion-stale-mapping",
+            message: `"${loaders[0]!.name}" maps ${stale.join(", ")}, which ${stale.length === 1 ? "is" : "are"} not on ${layer}.${e.name}.`,
+            suggestion: "Rename or remove the mapping, or add the column if it was dropped by mistake. Check downstream transformations that read it.",
+          });
+        }
+      }
+    }
+    // Bronze business columns should reach silver unless they are dropped on purpose.
+    if (layer === "bronze") {
+      const downstream = transforms.filter((t) => t.sourceEntityIds.includes(e.id));
+      if (!downstream.length) continue;
+      const text = downstream.map((t) => `${t.logic}\n${t.columnMappings.map((m) => m.expression).join("\n")}`).join("\n");
+      for (const a of cols) {
+        if (a.name.startsWith("_") || wordIn(a.name, text)) continue;
+        issues.push({
+          entityId: e.id, attributeId: a.id, severity: "info", ruleId: "medallion-not-carried",
+          message: `bronze.${e.name}.${a.name} is not used by ${downstream.map((t) => `"${t.name}"`).join(", ")}, so it never reaches silver or gold.`,
+          suggestion: "Carry it into the silver table (and gold where it belongs), or note in the transformation logic why it is dropped.",
         });
       }
     }

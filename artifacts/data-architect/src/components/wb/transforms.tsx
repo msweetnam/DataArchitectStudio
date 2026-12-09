@@ -4,6 +4,8 @@ import { ArrowRight, ChevronRight, Plus, Trash2, X } from "lucide-react";
 import {
   useListTransformations,
   getListTransformationsQueryKey,
+  getListDiagramFindingsQueryKey,
+  getGetDiagramQueryKey,
   useCreateTransformation,
   useUpdateTransformation,
   useDeleteTransformation,
@@ -53,7 +55,12 @@ export function Transformations({ entities }: { entities: Entity[] }) {
   const byId = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities]);
   const rows = list.data ?? [];
   const shown = scope === "layer" && activeLayer ? rows.filter((t) => t.toLayer === activeLayer) : rows;
-  const refresh = () => qc.invalidateQueries({ queryKey: getListTransformationsQueryKey(diagramId) });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: getListTransformationsQueryKey(diagramId) });
+    // transformation edits re-run the layer consistency checks
+    qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
+    qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
+  };
   const tablesWithout = entities.filter((e) => layerOfEntity(e) && !rows.some((t) => t.targetEntityId === e.id));
 
   const add = (to: Layer) =>

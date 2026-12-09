@@ -6,6 +6,7 @@ import { getDiagramRow, loadDiagramGraph, listSubmodels } from "../src/lib/model
 import { outOfSyncCount } from "../src/lib/compare";
 import { applyOperations } from "../src/lib/architect";
 import { createLayerSubmodels, listTransformations } from "../src/lib/medallion";
+import { computeIssues } from "../src/lib/lint";
 import { seedPair, resetDb, closeDb, itemsOf, real } from "./fixtures";
 
 before(resetDb);
@@ -75,6 +76,33 @@ describe("medallion", () => {
     const r = await applyOperations(s.physicalId, [{ op: "drop_transformation", name: "Conform customer" }]);
     assert.deepEqual(r.errors, []);
     assert.equal((await listTransformations(s.physicalId)).length, 0);
+  });
+
+  test("lint flags layer changes that the transformations do not carry downstream", async () => {
+    const s = await seedMedallion();
+    const issuesOf = async () =>
+      (await computeIssues((await getDiagramRow(s.physicalId))!, "fabric")).filter((i) => i.ruleId.startsWith("medallion-"));
+    // no transformations yet: every layered table is reported
+    assert.equal((await issuesOf()).filter((i) => i.ruleId === "medallion-no-transformation").length, 3);
+
+    const t = (o: object) => ({ op: "add_transformation" as const, ...o });
+    const r = await applyOperations(s.physicalId, [
+      t({ name: "Ingest customers", from: "source", to: "bronze", target: "customer_raw", sourceSystem: "crm", columns: [{ column: "customer_id", expression: "CustomerId" }, { column: "_ingested_at", expression: "current_timestamp()" }] }),
+      t({ name: "Conform customer", from: "bronze", to: "silver", target: "customer", sources: ["customer_raw"], columns: [{ column: "customer_id", expression: "CAST(customer_id AS INT)" }, { column: "name", expression: "NULL" }] }),
+      t({ name: "Build dim_customer", from: "silver", to: "gold", target: "dim_customer", sources: ["customer"], columns: [{ column: "customer_key", expression: "xxhash64(customer_id)" }, { column: "customer_id", expression: "customer_id" }] }),
+    ]);
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(await issuesOf(), []);
+
+    // a new bronze column is neither ingested nor carried into silver
+    await applyOperations(s.physicalId, [{ op: "add_column", table: "customer_raw", column: { name: "segment", type: "STRING", nullable: true } }], { actor: "user" });
+    const rules = (await issuesOf()).map((i) => i.ruleId).sort();
+    assert.deepEqual(rules, ["medallion-not-carried", "medallion-unmapped-column"]);
+
+    // a renamed silver column leaves a stale mapping and an unmapped column
+    await applyOperations(s.physicalId, [{ op: "update_column", table: "customer", column: "name", set: { name: "full_name" } }], { actor: "user" });
+    const after = (await issuesOf()).filter((i) => i.entityId === s.P.entity("customer").id).map((i) => i.ruleId).sort();
+    assert.deepEqual(after, ["medallion-stale-mapping", "medallion-unmapped-column"]);
   });
 
   test("transformation ops are rejected on single-model diagrams", async () => {

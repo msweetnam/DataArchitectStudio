@@ -657,6 +657,7 @@ Rules:
 - Be concise and specific. Use Markdown. Refer to columns as table.column in backticks.
 - When the user asks for a change, make it with operations. When a requested change conflicts with best practice, you may still make it if the user insists, but say what the trade-off is.
 - Never invent tables or columns that you are not adding with an operation.
+- Placeholder names (e.g. new_column, new_table, test_table, column1, temp) say nothing about the data. Do not build keys, grains, dedupe rules or derived columns on them; ask the user what the object holds and what it should be called, and propose a proper name.
 - Respond with a single JSON object only, no prose outside JSON.`;
 }
 
@@ -922,7 +923,7 @@ Only include operations when the user asked for a change (or clearly agreed to y
   const g2 = await loadDiagramGraph(diagramId);
   await saveDecisions(diagramId, g2, parsed.decisions);
   await saveArchitectFindings(diagramId, g2, parsed.findings);
-  if (changes.length) await runLint((await getDiagramRow(diagramId))!, ctx?.target.family ?? null);
+  if (changes.length || notes.length) await runLint((await getDiagramRow(diagramId))!, ctx?.target.family ?? null);
   const reply =
     (parsed.reply ?? "Done.") + (errors.length ? `\n\n_Some changes could not be applied: ${errors.join("; ")}_` : "");
   const assistant = await addMessage(diagramId, "assistant", reply, [...changes.map((c) => c.summary), ...notes]);
@@ -947,10 +948,11 @@ export async function review(diagramId: number) {
   const prompt = `The user just edited the model directly in the diagram. Their edits:
 ${summaries.map((s) => `- ${s}`).join("\n")}
 
-CURRENT MODEL (${d.kind}):
+CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
 ${describeGraph(g)}
-
-Review ONLY these edits against the best practices. If an edit is fine, stay silent about it. If an edit is questionable (wrong type for the data, lost precision, naming convention break, missing key/index, nullability that contradicts the relationship, Kimball violation), push back briefly: say what concerns you, why, and propose the alternative as a question. Do NOT change the model yourself.
+${await transformationContext(d, g)}
+Review ONLY these edits against the best practices. If an edit is fine, stay silent about it.${d.architecture === "medallion" ? `
+This is a medallion model: for every edit, also check what it means for the transformations and the other layers ("Changes ripple through the layers"). If an edit needs follow-up elsewhere (e.g. a new bronze column that silver and gold do not carry yet, a renamed column that a mapping still uses), say exactly what should change in each layer and add one finding per follow-up on the object that needs it, with the change as the suggestion, so the user can resolve it.` : ""} If an edit is questionable (wrong type for the data, lost precision, naming convention break, missing key/index, nullability that contradicts the relationship, Kimball violation), push back briefly: say what concerns you, why, and propose the alternative as a question. Do NOT change the model yourself.
 
 Return JSON:
 {"reply": "short Markdown message to the user, or null if every edit is fine", "findings":[{"object":"table.column","severity":"info|warning|critical","message":"...","suggestion":"..."}]}`;

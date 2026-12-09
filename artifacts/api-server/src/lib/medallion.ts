@@ -64,7 +64,16 @@ Every table belongs to exactly one layer. Put the layer in the table's schema ("
 - "target": the table it loads; "sources": the upstream tables (empty for source -> bronze, use "sourceSystem" instead).
 - "loadPattern": append | overwrite | merge | scd2 | incremental.
 - "logic": Markdown describing filters, joins, dedupe rule, conformance, surrogate key generation and data quality rules.
-- "columns": a mapping for every target column: {"column":"target_col","expression":"SQL expression over the sources (Spark SQL)"}.`;
+- "columns": a mapping for every target column: {"column":"target_col","expression":"SQL expression over the sources (Spark SQL)"}.
+
+### Changes ripple through the layers
+A change in one layer is not finished until the layers it feeds (and the transformations between them) agree with it. Use the TRANSFORMATIONS list to trace the chain: source -> bronze -> silver -> gold.
+- Bronze column added: update the ingest transformation that loads the bronze table, then decide whether silver carries it. If it is business data, add the silver column with a physical type and the conform mapping (cast, trim, DQ rule), then do the same for every gold table built from that silver table where it belongs (e.g. a dimension attribute). If it should stop at bronze, say why.
+- Column renamed, retyped or dropped (any layer): update the mapping that loads it AND every downstream mapping or logic that reads it, and the downstream columns derived from it. Never leave a mapping pointing at a column that no longer exists.
+- Silver or gold column added: make sure every upstream layer supplies it (bronze column + ingest mapping when it comes from the source), or derive it in the transformation.
+- Keys and grain: a new or changed key in silver changes the dedupe and MERGE keys in its transformation and the surrogate/natural keys in gold.
+- Tables added or dropped: add or drop the transformation that loads them, and fix transformations that list them as a source.
+- In your reply, list what you changed per layer (bronze, transformations, silver, gold). If a downstream change needs a business decision, make the safe upstream part and ask about the rest.`;
 
 export type AiTransformation = {
   name?: string;
@@ -81,7 +90,7 @@ export type AiTransformation = {
 export const TRANSFORMATION_OPS_SPEC = `- {"op":"add_transformation","name":"...","from":"source|bronze|silver","to":"bronze|silver|gold","target":"table","sources":["table"],"sourceSystem":"for source -> bronze only","loadPattern":"append|overwrite|merge|scd2|incremental","logic":"Markdown","columns":[{"column":"target_col","expression":"SQL"}]}
 - {"op":"update_transformation","name":"existing name","set":{"name?":"...","target?":"table","sources?":["table"],"loadPattern?":"...","logic?":"...","columns?":[...]}}
 - {"op":"drop_transformation","name":"existing name"}
-When you add, rename or drop a table or column in a medallion diagram, also keep the transformations that load it (and those it feeds) in step. New tables need options.layer and the layer as schema.`;
+When you add, rename, retype or drop a table or column in a medallion diagram, follow "Changes ripple through the layers": update the transformation that loads it, every downstream transformation that reads it, and the downstream tables. New tables need options.layer and the layer as schema.`;
 
 export function serializeTransformation(t: TransformationRow) {
   return {
@@ -163,7 +172,8 @@ export function describeTransformations(rows: TransformationRow[], entities: Ent
     .map((t) => {
       const src = t.fromLayer === "source" ? t.sourceSystem || "source system" : t.sourceEntityIds.map(name).join(", ") || "(none)";
       const cols = t.columnMappings.map((c) => `${c.column} = ${c.expression}`).join("; ");
-      return `TRANSFORM "${t.name}" ${t.fromLayer} -> ${t.toLayer}: ${src} => ${name(t.targetEntityId)} [${t.loadPattern}]${t.logic ? `\n    logic: ${t.logic.replace(/\s+/g, " ").slice(0, 400)}` : ""}${cols ? `\n    columns: ${cols.slice(0, 800)}` : ""}`;
+      // full mappings: the architect has to see every column to keep downstream layers in step
+      return `TRANSFORM "${t.name}" ${t.fromLayer} -> ${t.toLayer}: ${src} => ${name(t.targetEntityId)} [${t.loadPattern}]${t.logic ? `\n    logic: ${t.logic.replace(/\s+/g, " ").slice(0, 1200)}` : ""}${cols ? `\n    columns: ${cols.slice(0, 4000)}` : ""}`;
     })
     .join("\n");
 }

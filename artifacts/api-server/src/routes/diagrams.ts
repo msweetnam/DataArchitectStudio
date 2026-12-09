@@ -367,6 +367,7 @@ router.post("/diagrams/:diagramId/transformations", async (req, res): Promise<vo
       ordinal: existing.length,
     })
     .returning();
+  await relint(d.id);
   res.status(201).json(CreateTransformationResponse.parse(serializeTransformation(t!)));
 });
 
@@ -383,6 +384,7 @@ router.patch("/transformations/:transformationId", async (req, res): Promise<voi
     patch.targetEntityId = targetEntityId === null ? null : ((await diagramEntityIds(t.diagramId, [targetEntityId]))[0] ?? null);
   if (sourceEntityIds !== undefined) patch.sourceEntityIds = await diagramEntityIds(t.diagramId, sourceEntityIds);
   const [u] = await db.update(transformationsTable).set(patch).where(eq(transformationsTable.id, t.id)).returning();
+  await relint(t.diagramId);
   res.json(UpdateTransformationResponse.parse(serializeTransformation(u!)));
 });
 
@@ -390,6 +392,7 @@ router.delete("/transformations/:transformationId", async (req, res): Promise<vo
   const id = intParam(req, "transformationId");
   const [t] = id ? await db.delete(transformationsTable).where(eq(transformationsTable.id, id)).returning() : [];
   if (!t) return fail(res, 404, "Transformation not found");
+  await relint(t.diagramId);
   res.status(204).end();
 });
 
