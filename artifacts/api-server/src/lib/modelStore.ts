@@ -30,6 +30,20 @@ export type Actor = "user" | "architect" | "import" | "system";
 
 // ---------- serialization ----------
 
+/**
+ * Table options are a string map. The AI sometimes sends numbers or booleans (e.g. scdType: 2),
+ * which would break the API response, so values are converted to text (null/undefined dropped).
+ */
+export function stringOptions(o: unknown): Record<string, string> {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+    if (v === null || v === undefined) continue;
+    out[k] = typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
+  }
+  return out;
+}
+
 export function serializeAttribute(a: AttributeRow, fkIds: Set<number>) {
   return {
     id: a.id,
@@ -73,7 +87,7 @@ export function serializeEntity(e: EntityRow, attrs: AttributeRow[], fkIds: Set<
     y: e.y,
     color: e.color,
     sourceEntityId: e.sourceEntityId,
-    options: e.options ?? {},
+    options: stringOptions(e.options),
     attributes: attrs
       .filter((a) => a.entityId === e.id)
       .sort((a, b) => a.ordinal - b.ordinal || a.id - b.id)
@@ -305,7 +319,7 @@ export async function createEntity(diagramId: number, input: EntityPatch & { nam
       definition: input.definition ?? "",
       role: input.role ?? "entity",
       color: input.color ?? null,
-      options: input.options ?? {},
+      options: stringOptions(input.options),
       sourceEntityId: input.sourceEntityId ?? null,
       ...pos,
     })
@@ -326,7 +340,11 @@ export async function createEntity(diagramId: number, input: EntityPatch & { nam
 export async function updateEntity(entityId: number, patch: EntityPatch, actor: Actor) {
   const [before] = await db.select().from(entitiesTable).where(eq(entitiesTable.id, entityId));
   if (!before) return null;
-  const [after] = await db.update(entitiesTable).set(patch).where(eq(entitiesTable.id, entityId)).returning();
+  const [after] = await db
+    .update(entitiesTable)
+    .set(patch.options ? { ...patch, options: stringOptions(patch.options) } : patch)
+    .where(eq(entitiesTable.id, entityId))
+    .returning();
   const diffs = describeDiff(before, after!, ["name", "schemaName", "role", "definition", "color", "options"]);
   let change: ChangeRow | null = null;
   if (diffs.length) {

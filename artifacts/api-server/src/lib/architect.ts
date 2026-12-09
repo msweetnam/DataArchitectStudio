@@ -36,6 +36,7 @@ import {
   deleteConstraint,
   listSubmodels,
   listDomains,
+  stringOptions,
 } from "./modelStore";
 import { persistGraph, type GraphTableSpec, type GraphRelSpec } from "./persist";
 import { relinkConstraints } from "./compare";
@@ -303,7 +304,7 @@ export async function applyOperations(
               schemaName: op.schema ?? null,
               role: ROLES.includes(op.role ?? "") ? op.role : "entity",
               definition: op.definition ?? "",
-              options: op.options ?? {},
+              options: stringOptions(op.options),
               sourceEntityId: src(op.source).entityId,
             },
             actor,
@@ -339,7 +340,7 @@ export async function applyOperations(
               ...(s.schema !== undefined ? { schemaName: s.schema } : {}),
               ...(s.role && ROLES.includes(s.role) ? { role: s.role } : {}),
               ...(s.definition !== undefined ? { definition: s.definition } : {}),
-              ...(s.options ? { options: { ...(e.options ?? {}), ...s.options } } : {}),
+              ...(s.options ? { options: { ...stringOptions(e.options), ...stringOptions(s.options) } } : {}),
             },
             actor,
           );
@@ -643,7 +644,7 @@ Every column must be listed (including foreign key columns). Carry logical alter
         schemaName: t.schema ?? null,
         definition: t.definition ?? "",
         role: ROLES.includes(t.role ?? "") ? t.role : "entity",
-        options: t.options ?? {},
+        options: stringOptions(t.options),
         sourceEntityId: src?.id ?? null,
         columns: (t.columns ?? []).map((c) => {
           let sourceAttributeId: number | null = null;

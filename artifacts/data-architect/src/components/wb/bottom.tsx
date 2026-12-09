@@ -14,7 +14,8 @@ import {
 import type { Finding } from "@workspace/api-client-react";
 import { Highlight, ago } from "@/lib/text";
 import { ActorTag } from "@/pages/home";
-import { useWb } from "./ctx";
+import { useWb, apiError } from "./ctx";
+import { useToast } from "@/hooks/use-toast";
 
 const SEVC: Record<string, string> = { critical: "bg-destructive", warning: "bg-[hsl(var(--amber))]", info: "bg-[hsl(var(--teal))]" };
 
@@ -22,10 +23,12 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
   const { diagramId, select } = useWb();
   const qc = useQueryClient();
   const upd = useUpdateFinding();
+  const { toast } = useToast();
   const [show, setShow] = useState<"open" | "all">("open");
   const list = findings.filter((f) => show === "all" || f.status === "open");
   const set = (findingId: number, status: "open" | "resolved" | "dismissed") =>
-    upd.mutate({ findingId, data: { status } }, { onSuccess: () => { qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) }); qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) }); } });
+    upd.mutate({ findingId, data: { status } }, { onSuccess: () => { qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) }); qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) }); },
+      onError: (e) => toast({ title: "Could not update the finding", description: apiError(e), variant: "destructive" }) });
   return (
     <div className="h-full flex flex-col">
       <div className="flex gap-1 px-2 py-1 border-b">
@@ -45,8 +48,8 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
             <span className="flex gap-1">
               {f.status === "open" ? (
                 <>
-                  <button title="Resolve" onClick={() => set(f.id, "resolved")} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5" data-testid={`button-resolve-${f.id}`}><Check className="w-3 h-3" />Resolve</button>
-                  <button title="Dismiss" onClick={() => set(f.id, "dismissed")} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5" data-testid={`button-dismiss-${f.id}`}><X className="w-3 h-3" />Dismiss</button>
+                  <button title="Resolve" onClick={() => set(f.id, "resolved")} disabled={upd.isPending} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5" data-testid={`button-resolve-${f.id}`}><Check className="w-3 h-3" />Resolve</button>
+                  <button title="Dismiss" onClick={() => set(f.id, "dismissed")} disabled={upd.isPending} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5" data-testid={`button-dismiss-${f.id}`}><X className="w-3 h-3" />Dismiss</button>
                 </>
               ) : (
                 <button onClick={() => set(f.id, "open")} className="h-5 px-1 border rounded-[2px] text-[10.5px] flex items-center gap-0.5" data-testid={`button-reopen-${f.id}`}><RotateCcw className="w-3 h-3" />{f.status}</button>

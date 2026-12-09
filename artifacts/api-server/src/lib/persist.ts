@@ -1,4 +1,5 @@
 import { db, entitiesTable, attributesTable, relationshipsTable, constraintsTable, type ColumnPairRow } from "@workspace/db";
+import { stringOptions } from "./modelStore";
 
 export type GraphTableSpec = {
   name: string;
@@ -131,7 +132,7 @@ export async function persistGraph(
         schemaName: t.schemaName,
         definition: t.definition,
         role: t.role ?? "entity",
-        options: t.options ?? {},
+        options: stringOptions(t.options),
         sourceEntityId: t.sourceEntityId ?? null,
         x: positions[i]!.x,
         y: positions[i]!.y,
