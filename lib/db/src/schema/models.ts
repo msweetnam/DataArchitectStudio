@@ -1,0 +1,118 @@
+import {
+  pgTable,
+  serial,
+  text,
+  integer,
+  boolean,
+  doublePrecision,
+  timestamp,
+  jsonb,
+} from "drizzle-orm/pg-core";
+
+export const modelsTable = pgTable("models", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  sourceType: text("source_type"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export const diagramsTable = pgTable("diagrams", {
+  id: serial("id").primaryKey(),
+  modelId: integer("model_id")
+    .notNull()
+    .references(() => modelsTable.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(), // logical | physical
+  targetId: text("target_id"),
+  sourceDiagramId: integer("source_diagram_id"),
+  name: text("name").notNull(),
+  status: text("status").notNull().default("ready"), // ready | converting | failed
+  statusMessage: text("status_message"),
+  outputFormat: text("output_format"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export const entitiesTable = pgTable("diagram_entities", {
+  id: serial("id").primaryKey(),
+  diagramId: integer("diagram_id")
+    .notNull()
+    .references(() => diagramsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  schemaName: text("schema_name"),
+  definition: text("definition").notNull().default(""),
+  role: text("role").notNull().default("entity"),
+  x: doublePrecision("x").notNull().default(0),
+  y: doublePrecision("y").notNull().default(0),
+  color: text("color"),
+  sourceEntityId: integer("source_entity_id"),
+  options: jsonb("options").$type<Record<string, string>>().notNull().default({}),
+});
+
+export const attributesTable = pgTable("diagram_attributes", {
+  id: serial("id").primaryKey(),
+  entityId: integer("entity_id")
+    .notNull()
+    .references(() => entitiesTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  dataType: text("data_type").notNull(),
+  nullable: boolean("nullable").notNull().default(true),
+  isPrimaryKey: boolean("is_primary_key").notNull().default(false),
+  isUnique: boolean("is_unique").notNull().default(false),
+  defaultValue: text("default_value"),
+  definition: text("definition").notNull().default(""),
+  ordinal: integer("ordinal").notNull().default(0),
+  sourceAttributeId: integer("source_attribute_id"),
+});
+
+export type ColumnPairRow = { parentAttributeId: number; childAttributeId: number };
+
+export const relationshipsTable = pgTable("diagram_relationships", {
+  id: serial("id").primaryKey(),
+  diagramId: integer("diagram_id")
+    .notNull()
+    .references(() => diagramsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull().default(""),
+  parentEntityId: integer("parent_entity_id")
+    .notNull()
+    .references(() => entitiesTable.id, { onDelete: "cascade" }),
+  childEntityId: integer("child_entity_id")
+    .notNull()
+    .references(() => entitiesTable.id, { onDelete: "cascade" }),
+  identifying: boolean("identifying").notNull().default(false),
+  cardinality: text("cardinality").notNull().default("zero-or-more"),
+  parentOptional: boolean("parent_optional").notNull().default(false),
+  columnPairs: jsonb("column_pairs").$type<ColumnPairRow[]>().notNull().default([]),
+});
+
+export const changesTable = pgTable("diagram_changes", {
+  id: serial("id").primaryKey(),
+  diagramId: integer("diagram_id")
+    .notNull()
+    .references(() => diagramsTable.id, { onDelete: "cascade" }),
+  actor: text("actor").notNull(), // user | architect | import | system
+  action: text("action").notNull(), // create | update | delete | undo
+  objectType: text("object_type").notNull(),
+  objectId: integer("object_id"),
+  objectName: text("object_name").notNull(),
+  summary: text("summary").notNull(),
+  before: jsonb("before"),
+  after: jsonb("after"),
+  reviewed: boolean("reviewed").notNull().default(false),
+  undone: boolean("undone").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type Model = typeof modelsTable.$inferSelect;
+export type DiagramRow = typeof diagramsTable.$inferSelect;
+export type EntityRow = typeof entitiesTable.$inferSelect;
+export type AttributeRow = typeof attributesTable.$inferSelect;
+export type RelationshipRow = typeof relationshipsTable.$inferSelect;
+export type ChangeRow = typeof changesTable.$inferSelect;

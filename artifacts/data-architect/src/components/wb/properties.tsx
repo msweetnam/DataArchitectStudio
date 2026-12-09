@@ -1,0 +1,162 @@
+import { useState } from "react";
+import { Trash2, Plus, X, AlertTriangle } from "lucide-react";
+import type { Entity, Relationship, Cardinality, EntityRole } from "@workspace/api-client-react";
+import { useWb } from "./ctx";
+import { Switch } from "@/components/ui/switch";
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="grid grid-cols-[86px_1fr] items-center gap-2 min-h-[26px]">
+      <span className="text-[11px] text-muted-foreground">{label}</span>
+      <div className="min-w-0">{children}</div>
+    </label>
+  );
+}
+
+function Commit({ value, onCommit, mono, multiline, list, testId, placeholder }: { value: string; onCommit: (v: string) => void; mono?: boolean; multiline?: boolean; list?: string; testId: string; placeholder?: string }) {
+  const [v, setV] = useState(value);
+  const cls = `w-full bg-card border rounded-[2px] px-1.5 text-[12px] outline-none focus:border-primary ${mono ? "font-mono" : ""}`;
+  const commit = () => { if (v !== value) onCommit(v); };
+  if (multiline) return <textarea data-testid={testId} value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={commit} rows={3} className={`${cls} py-1 resize-y`} />;
+  return (
+    <input data-testid={testId} value={v} list={list} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setV(value); }} className={`${cls} h-6`} />
+  );
+}
+
+const ROLES: EntityRole[] = ["entity", "fact", "dimension", "bridge", "reference", "staging", "associative"];
+const CARDS: Cardinality[] = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
+
+function Seg<T extends string>({ value, options, onChange, testId }: { value: T; options: T[]; onChange: (v: T) => void; testId: string }) {
+  return (
+    <div className="flex flex-wrap gap-px bg-border p-px rounded-[2px]">
+      {options.map((o) => (
+        <button key={o} type="button" data-testid={`${testId}-${o}`} onClick={() => onChange(o)} className={`flex-1 px-1 h-5 text-[10.5px] font-mono ${value === o ? "bg-foreground text-background" : "bg-card hover:bg-secondary"}`}>{o}</button>
+      ))}
+    </div>
+  );
+}
+
+function EntityProps({ e }: { e: Entity }) {
+  const { ops, confirm, select, findingsByEntity, isPhysical } = useWb();
+  const [k, setK] = useState("");
+  const [v, setV] = useState("");
+  const opts = e.options ?? {};
+  const setOpt = (next: Record<string, string>) => ops.updateEntity(e.id, { options: next });
+  const fs = findingsByEntity.get(e.id) ?? [];
+  return (
+    <div className="space-y-1">
+      <Field label="Name"><Commit key={`n${e.id}${e.name}`} value={e.name} testId="input-prop-entity-name" mono onCommit={(x) => x.trim() && ops.updateEntity(e.id, { name: x.trim() })} /></Field>
+      <Field label="Schema"><Commit key={`s${e.id}${e.schemaName}`} value={e.schemaName ?? ""} testId="input-prop-entity-schema" mono placeholder={isPhysical ? "public" : "-"} onCommit={(x) => ops.updateEntity(e.id, { schemaName: x || null })} /></Field>
+      <Field label="Role"><select data-testid="select-prop-entity-role" value={e.role} onChange={(x) => ops.updateEntity(e.id, { role: x.target.value as EntityRole })} className="w-full h-6 bg-card border rounded-[2px] text-[12px] px-1">{ROLES.map((r) => <option key={r} value={r}>{r}</option>)}</select></Field>
+      <Field label="Definition"><Commit key={`d${e.id}${e.definition}`} value={e.definition} multiline testId="input-prop-entity-definition" onCommit={(x) => ops.updateEntity(e.id, { definition: x })} /></Field>
+      <div className="pt-2">
+        <div className="eyebrow mb-1">Physical options</div>
+        <div className="border rounded-[2px] bg-card">
+          {Object.entries(opts).map(([key, val]) => (
+            <div key={key} className="grid grid-cols-[1fr_1.3fr_18px] gap-1 items-center px-1 border-b last:border-0 h-6">
+              <span className="font-mono text-[11px] truncate">{key}</span>
+              <Commit key={`o${key}${val}`} value={val} mono testId={`input-prop-option-${key}`} onCommit={(x) => setOpt({ ...opts, [key]: x })} />
+              <button onClick={() => { const n = { ...opts }; delete n[key]; setOpt(n); }} className="text-muted-foreground hover:text-destructive" data-testid={`button-remove-option-${key}`}><X className="w-3 h-3" /></button>
+            </div>
+          ))}
+          <form className="grid grid-cols-[1fr_1.3fr_18px] gap-1 items-center px-1 h-7" onSubmit={(x) => { x.preventDefault(); if (k.trim()) { setOpt({ ...opts, [k.trim()]: v }); setK(""); setV(""); } }}>
+            <input value={k} onChange={(x) => setK(x.target.value)} placeholder="partitionBy" list="opt-keys" className="h-5 bg-transparent font-mono text-[11px] outline-none" data-testid="input-new-option-key" />
+            <input value={v} onChange={(x) => setV(x.target.value)} placeholder="value" className="h-5 bg-transparent font-mono text-[11px] outline-none" data-testid="input-new-option-value" />
+            <button type="submit" className="text-muted-foreground hover:text-primary" data-testid="button-add-option"><Plus className="w-3 h-3" /></button>
+          </form>
+          <datalist id="opt-keys">{["partitionBy", "clusterBy", "distribution", "tablespace", "scdType", "fillfactor", "zorderBy", "storage"].map((o) => <option key={o} value={o} />)}</datalist>
+        </div>
+      </div>
+      {fs.length > 0 && <div className="pt-2 space-y-1">{fs.map((f) => <div key={f.id} className="flex gap-1.5 text-[11.5px]"><AlertTriangle className="w-3 h-3 mt-0.5 text-primary shrink-0" />{f.message}</div>)}</div>}
+      <div className="flex gap-1 pt-3">
+        <button className="flex-1 h-6 border rounded-[2px] text-[11.5px] hover:bg-secondary flex items-center justify-center gap-1" data-testid="button-prop-add-attr" onClick={() => ops.createAttribute(e.id, { name: `new_column_${e.attributes.length + 1}`, dataType: isPhysical ? "varchar(100)" : "String(100)", nullable: true, ordinal: e.attributes.length + 1 }, (id) => select({ type: "attribute", id, entityId: e.id }))}><Plus className="w-3 h-3" /> Attribute</button>
+        <button className="h-6 px-2 border border-destructive/40 text-destructive rounded-[2px] hover:bg-destructive hover:text-destructive-foreground" data-testid="button-prop-delete-entity" onClick={() => confirm(`Delete ${e.name}?`, () => ops.deleteEntity(e.id, () => select(null)))}><Trash2 className="w-3 h-3" /></button>
+      </div>
+    </div>
+  );
+}
+
+function AttrProps({ e, id }: { e: Entity; id: number }) {
+  const { ops, confirm, select, typeSuggestions, findingsByAttr } = useWb();
+  const a = e.attributes.find((x) => x.id === id);
+  if (!a) return <div className="text-muted-foreground">Attribute no longer exists.</div>;
+  const fs = findingsByAttr.get(a.id) ?? [];
+  const toggles: [string, boolean, (v: boolean) => void][] = [
+    ["Primary key", a.isPrimaryKey, (v) => ops.updateAttribute(a.id, { isPrimaryKey: v, ...(v ? { nullable: false } : {}) })],
+    ["Nullable", a.nullable, (v) => ops.updateAttribute(a.id, { nullable: v })],
+    ["Unique", a.isUnique, (v) => ops.updateAttribute(a.id, { isUnique: v })],
+  ];
+  return (
+    <div className="space-y-1">
+      <div className="font-mono text-[10.5px] text-muted-foreground pb-1">{e.name}.{a.name}{a.isForeignKey && <span className="ml-1 text-[hsl(var(--teal))]">FK (migrated)</span>}</div>
+      <Field label="Name"><Commit key={`n${a.id}${a.name}`} value={a.name} mono testId="input-prop-attr-name" onCommit={(x) => x.trim() && ops.updateAttribute(a.id, { name: x.trim() })} /></Field>
+      <Field label="Data type"><Commit key={`t${a.id}${a.dataType}`} value={a.dataType} mono list="type-sugg" testId="input-prop-attr-type" onCommit={(x) => x.trim() && ops.updateAttribute(a.id, { dataType: x.trim() })} /></Field>
+      <datalist id="type-sugg">{typeSuggestions.map((t) => <option key={t} value={t} />)}</datalist>
+      {toggles.map(([l, val, fn]) => (
+        <Field key={l} label={l}><Switch checked={val} onCheckedChange={fn} data-testid={`switch-prop-${l.toLowerCase().replace(" ", "-")}`} className="scale-75 origin-left" /></Field>
+      ))}
+      <Field label="Default"><Commit key={`d${a.id}${a.defaultValue}`} value={a.defaultValue ?? ""} mono testId="input-prop-attr-default" placeholder="none" onCommit={(x) => ops.updateAttribute(a.id, { defaultValue: x || null })} /></Field>
+      <Field label="Definition"><Commit key={`def${a.id}${a.definition}`} value={a.definition} multiline testId="input-prop-attr-definition" onCommit={(x) => ops.updateAttribute(a.id, { definition: x })} /></Field>
+      {fs.length > 0 && <div className="pt-2 space-y-1">{fs.map((f) => <div key={f.id} className="flex gap-1.5 text-[11.5px]"><AlertTriangle className="w-3 h-3 mt-0.5 text-primary shrink-0" /><span>{f.message}{f.suggestion && <span className="block text-muted-foreground">{f.suggestion}</span>}</span></div>)}</div>}
+      <div className="flex gap-1 pt-3">
+        <button className="flex-1 h-6 border rounded-[2px] text-[11.5px] hover:bg-secondary" onClick={() => select({ type: "entity", id: e.id })}>Back to {e.name}</button>
+        <button className="h-6 px-2 border border-destructive/40 text-destructive rounded-[2px] hover:bg-destructive hover:text-destructive-foreground" data-testid="button-prop-delete-attr" onClick={() => confirm(`Delete ${e.name}.${a.name}?`, () => ops.deleteAttribute(a.id, () => select({ type: "entity", id: e.id })))}><Trash2 className="w-3 h-3" /></button>
+      </div>
+    </div>
+  );
+}
+
+function RelProps({ r, entities }: { r: Relationship; entities: Entity[] }) {
+  const { ops, confirm, select } = useWb();
+  const p = entities.find((e) => e.id === r.parentEntityId);
+  const c = entities.find((e) => e.id === r.childEntityId);
+  const attrName = (ent: Entity | undefined, id: number) => ent?.attributes.find((a) => a.id === id)?.name ?? `#${id}`;
+  return (
+    <div className="space-y-1">
+      <div className="font-mono text-[11px] pb-1"><span className="text-primary">{p?.name}</span> <span className="text-muted-foreground">parent to child</span> <span className="text-primary">{c?.name}</span></div>
+      <Field label="Name"><Commit key={`n${r.id}${r.name}`} value={r.name} mono testId="input-prop-rel-name" onCommit={(x) => ops.updateRelationship(r.id, { name: x })} /></Field>
+      <Field label="Type"><Seg value={r.identifying ? "identifying" : "non-identifying"} options={["identifying", "non-identifying"]} testId="seg-rel-type" onChange={(v) => ops.updateRelationship(r.id, { identifying: v === "identifying" })} /></Field>
+      <Field label="Cardinality"><Seg value={r.cardinality} options={CARDS} testId="seg-rel-card" onChange={(v) => ops.updateRelationship(r.id, { cardinality: v })} /></Field>
+      <Field label="Parent optional"><Switch checked={r.parentOptional} onCheckedChange={(v) => ops.updateRelationship(r.id, { parentOptional: v })} className="scale-75 origin-left" data-testid="switch-rel-parent-optional" /></Field>
+      <div className="pt-2">
+        <div className="eyebrow mb-1">Key migration</div>
+        <div className="border rounded-[2px] bg-card font-mono text-[11px]">
+          {r.columnPairs.map((cp, i) => <div key={i} className="px-1.5 h-5 flex items-center border-b last:border-0">{attrName(p, cp.parentAttributeId)} <span className="mx-1 text-muted-foreground">to</span> {attrName(c, cp.childAttributeId)}</div>)}
+          {r.columnPairs.length === 0 && <div className="px-1.5 h-5 text-muted-foreground">No column pairs</div>}
+        </div>
+      </div>
+      <button className="mt-3 h-6 px-2 border border-destructive/40 text-destructive rounded-[2px] hover:bg-destructive hover:text-destructive-foreground text-[11.5px] flex items-center gap-1" data-testid="button-prop-delete-rel" onClick={() => confirm(`Delete relationship ${p?.name} to ${c?.name}?`, () => ops.deleteRelationship(r.id, () => select(null)))}><Trash2 className="w-3 h-3" /> Delete relationship</button>
+    </div>
+  );
+}
+
+export function Properties({ entities, relationships }: { entities: Entity[]; relationships: Relationship[] }) {
+  const { selection } = useWb();
+  let body: React.ReactNode = (
+    <div className="text-muted-foreground text-[12px] leading-relaxed">
+      Select an entity, attribute or relationship.
+      <div className="mt-3 font-mono text-[10.5px] space-y-0.5">
+        {[["N", "new entity"], ["R", "new relationship"], ["L", "auto layout"], ["F", "fit to screen"], ["Del", "delete selection"], ["Ctrl Z", "undo"], ["Shift drag", "box select"]].map(([k, d]) => (
+          <div key={k}><kbd className="inline-block min-w-[52px] border rounded-[2px] px-1 bg-card text-foreground">{k}</kbd> {d}</div>
+        ))}
+      </div>
+    </div>
+  );
+  let title = "Properties";
+  if (selection?.type === "entity") {
+    const e = entities.find((x) => x.id === selection.id);
+    if (e) { title = "Entity"; body = <EntityProps key={e.id} e={e} />; }
+  } else if (selection?.type === "attribute") {
+    const e = entities.find((x) => x.id === selection.entityId);
+    if (e) { title = "Attribute"; body = <AttrProps key={selection.id} e={e} id={selection.id} />; }
+  } else if (selection?.type === "relationship") {
+    const r = relationships.find((x) => x.id === selection.id);
+    if (r) { title = "Relationship"; body = <RelProps key={r.id} r={r} entities={entities} />; }
+  }
+  return (
+    <div className="h-full flex flex-col">
+      <div className="h-7 px-2 border-b flex items-center"><span className="eyebrow">{title}</span></div>
+      <div className="flex-1 overflow-y-auto scroll-thin p-2">{body}</div>
+    </div>
+  );
+}

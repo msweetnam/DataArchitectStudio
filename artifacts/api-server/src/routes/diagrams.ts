@@ -1,0 +1,360 @@
+import { Router, type IRouter } from "express";
+import { and, asc, desc, eq } from "drizzle-orm";
+import {
+  db,
+  diagramsTable,
+  entitiesTable,
+  attributesTable,
+  relationshipsTable,
+  changesTable,
+  findingsTable,
+  architectMessagesTable,
+  decisionsTable,
+  targetsTable,
+} from "@workspace/db";
+import {
+  GetDiagramResponse,
+  UpdateDiagramBody,
+  UpdateDiagramResponse,
+  SaveDiagramLayoutBody,
+  CreateEntityBody,
+  CreateEntityResponse,
+  UpdateEntityBody,
+  UpdateEntityResponse,
+  CreateAttributeBody,
+  CreateAttributeResponse,
+  UpdateAttributeBody,
+  UpdateAttributeResponse,
+  CreateRelationshipBody,
+  CreateRelationshipResponse,
+  UpdateRelationshipBody,
+  UpdateRelationshipResponse,
+  ListDiagramChangesResponse,
+  UndoLastChangeResponse,
+  ListDiagramFindingsResponse,
+  UpdateFindingBody,
+  UpdateFindingResponse,
+  ListArchitectMessagesResponse,
+  SendArchitectMessageBody,
+  SendArchitectMessageResponse,
+  ReviewDiagramChangesResponse,
+  ListDiagramDecisionsResponse,
+  GenerateDiagramOutputResponse,
+} from "@workspace/api-zod";
+import {
+  getFullDiagram,
+  getDiagramRow,
+  summarizeDiagram,
+  loadDiagramGraph,
+  fkSet,
+  serializeEntity,
+  serializeAttribute,
+  serializeRelationship,
+  serializeChange,
+  createEntity,
+  updateEntity,
+  deleteEntity,
+  createAttribute,
+  updateAttribute,
+  deleteAttribute,
+  createRelationship,
+  updateRelationship,
+  deleteRelationship,
+  undoLast,
+} from "../lib/modelStore";
+import { runLint } from "../lib/lint";
+import { generate } from "../lib/generators";
+import { formatsForFamily } from "../lib/targetPacks";
+import { chat, review } from "../lib/architect";
+import { AiNotConfiguredError, describeAiError } from "../lib/ai";
+import { body, fail, intParam, strParam } from "./util";
+
+const router: IRouter = Router();
+
+async function familyOf(targetId: string | null): Promise<string | null> {
+  if (!targetId) return null;
+  const [t] = await db.select({ family: targetsTable.family }).from(targetsTable).where(eq(targetsTable.id, targetId));
+  return t?.family ?? null;
+}
+
+async function relint(diagramId: number) {
+  const d = await getDiagramRow(diagramId);
+  if (d) await runLint(d, await familyOf(d.targetId));
+}
+
+async function entityPayload(entityId: number) {
+  const [e] = await db.select().from(entitiesTable).where(eq(entitiesTable.id, entityId));
+  if (!e) return null;
+  const g = await loadDiagramGraph(e.diagramId);
+  return serializeEntity(e, g.attributes, fkSet(g.relationships));
+}
+
+async function attributePayload(attributeId: number, diagramId: number) {
+  const [a] = await db.select().from(attributesTable).where(eq(attributesTable.id, attributeId));
+  if (!a) return null;
+  const rels = await db.select().from(relationshipsTable).where(eq(relationshipsTable.diagramId, diagramId));
+  return serializeAttribute(a, fkSet(rels));
+}
+
+// ---------- diagrams ----------
+
+router.get("/diagrams/:diagramId", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const d = id ? await getFullDiagram(id) : null;
+  if (!d) return fail(res, 404, "Diagram not found");
+  res.json(GetDiagramResponse.parse(d));
+});
+
+router.patch("/diagrams/:diagramId", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(UpdateDiagramBody, req, res);
+  if (!input) return;
+  const [d] = id ? await db.update(diagramsTable).set(input).where(eq(diagramsTable.id, id)).returning() : [];
+  if (!d) return fail(res, 404, "Diagram not found");
+  res.json(UpdateDiagramResponse.parse(await summarizeDiagram(d)));
+});
+
+router.delete("/diagrams/:diagramId", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const d = id ? await getDiagramRow(id) : null;
+  if (!d) return fail(res, 404, "Diagram not found");
+  if (d.kind === "logical") return fail(res, 400, "The logical diagram cannot be deleted; delete the model instead.");
+  await db.delete(diagramsTable).where(eq(diagramsTable.id, d.id));
+  res.status(204).end();
+});
+
+router.put("/diagrams/:diagramId/layout", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(SaveDiagramLayoutBody, req, res);
+  if (!input || !id) return;
+  for (const p of input.positions) {
+    await db
+      .update(entitiesTable)
+      .set({ x: p.x, y: p.y })
+      .where(and(eq(entitiesTable.id, p.entityId), eq(entitiesTable.diagramId, id)));
+  }
+  res.status(204).end();
+});
+
+// ---------- entities ----------
+
+router.post("/diagrams/:diagramId/entities", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(CreateEntityBody, req, res);
+  if (!input) return;
+  if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
+  const r = await createEntity(id, input, "user");
+  await relint(id);
+  res.status(201).json(CreateEntityResponse.parse(await entityPayload(r.entity.id)));
+});
+
+router.patch("/entities/:entityId", async (req, res): Promise<void> => {
+  const id = intParam(req, "entityId");
+  const input = body(UpdateEntityBody, req, res);
+  if (!input) return;
+  const r = id ? await updateEntity(id, input, "user") : null;
+  if (!r) return fail(res, 404, "Entity not found");
+  await relint(r.entity.diagramId);
+  res.json(UpdateEntityResponse.parse(await entityPayload(r.entity.id)));
+});
+
+router.delete("/entities/:entityId", async (req, res): Promise<void> => {
+  const id = intParam(req, "entityId");
+  const [e] = id ? await db.select().from(entitiesTable).where(eq(entitiesTable.id, id)) : [];
+  if (!e) return fail(res, 404, "Entity not found");
+  await deleteEntity(e.id, "user");
+  await relint(e.diagramId);
+  res.status(204).end();
+});
+
+// ---------- attributes ----------
+
+router.post("/entities/:entityId/attributes", async (req, res): Promise<void> => {
+  const id = intParam(req, "entityId");
+  const input = body(CreateAttributeBody, req, res);
+  if (!input) return;
+  const r = id ? await createAttribute(id, input, "user") : null;
+  if (!r) return fail(res, 404, "Entity not found");
+  await relint(r.entity.diagramId);
+  res.status(201).json(CreateAttributeResponse.parse(await attributePayload(r.attribute.id, r.entity.diagramId)));
+});
+
+router.patch("/attributes/:attributeId", async (req, res): Promise<void> => {
+  const id = intParam(req, "attributeId");
+  const input = body(UpdateAttributeBody, req, res);
+  if (!input) return;
+  const r = id ? await updateAttribute(id, input, "user") : null;
+  if (!r) return fail(res, 404, "Attribute not found");
+  await relint(r.entity.diagramId);
+  res.json(UpdateAttributeResponse.parse(await attributePayload(r.attribute.id, r.entity.diagramId)));
+});
+
+router.delete("/attributes/:attributeId", async (req, res): Promise<void> => {
+  const id = intParam(req, "attributeId");
+  const r = id ? await deleteAttribute(id, "user") : null;
+  if (!r) return fail(res, 404, "Attribute not found");
+  await relint(r.change.diagramId);
+  res.status(204).end();
+});
+
+// ---------- relationships ----------
+
+router.post("/diagrams/:diagramId/relationships", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(CreateRelationshipBody, req, res);
+  if (!input) return;
+  if (!id) return fail(res, 404, "Diagram not found");
+  try {
+    const r = await createRelationship(id, input, "user");
+    await relint(id);
+    res.status(201).json(CreateRelationshipResponse.parse(serializeRelationship(r.relationship)));
+  } catch (err) {
+    fail(res, 400, err instanceof Error ? err.message : "Could not create relationship");
+  }
+});
+
+router.patch("/relationships/:relationshipId", async (req, res): Promise<void> => {
+  const id = intParam(req, "relationshipId");
+  const input = body(UpdateRelationshipBody, req, res);
+  if (!input) return;
+  const r = id ? await updateRelationship(id, input, "user") : null;
+  if (!r) return fail(res, 404, "Relationship not found");
+  await relint(r.relationship.diagramId);
+  res.json(UpdateRelationshipResponse.parse(serializeRelationship(r.relationship)));
+});
+
+router.delete("/relationships/:relationshipId", async (req, res): Promise<void> => {
+  const id = intParam(req, "relationshipId");
+  const r = id ? await deleteRelationship(id, "user") : null;
+  if (!r) return fail(res, 404, "Relationship not found");
+  await relint(r.change.diagramId);
+  res.status(204).end();
+});
+
+// ---------- history ----------
+
+router.get("/diagrams/:diagramId/changes", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id) return fail(res, 404, "Diagram not found");
+  const rows = await db
+    .select()
+    .from(changesTable)
+    .where(eq(changesTable.diagramId, id))
+    .orderBy(desc(changesTable.id))
+    .limit(300);
+  res.json(ListDiagramChangesResponse.parse(rows.map((c) => serializeChange(c))));
+});
+
+router.post("/diagrams/:diagramId/undo", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id) return fail(res, 404, "Diagram not found");
+  const c = await undoLast(id);
+  if (!c) return fail(res, 404, "Nothing to undo");
+  await relint(id);
+  res.json(UndoLastChangeResponse.parse(serializeChange(c)));
+});
+
+// ---------- findings ----------
+
+router.get("/diagrams/:diagramId/findings", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id) return fail(res, 404, "Diagram not found");
+  const rows = await db
+    .select()
+    .from(findingsTable)
+    .where(eq(findingsTable.diagramId, id))
+    .orderBy(asc(findingsTable.status), desc(findingsTable.id));
+  res.json(ListDiagramFindingsResponse.parse(rows));
+});
+
+router.patch("/findings/:findingId", async (req, res): Promise<void> => {
+  const id = intParam(req, "findingId");
+  const input = body(UpdateFindingBody, req, res);
+  if (!input) return;
+  const [f] = id ? await db.update(findingsTable).set({ status: input.status }).where(eq(findingsTable.id, id)).returning() : [];
+  if (!f) return fail(res, 404, "Finding not found");
+  res.json(UpdateFindingResponse.parse(f));
+});
+
+// ---------- architect ----------
+
+router.get("/diagrams/:diagramId/messages", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id) return fail(res, 404, "Diagram not found");
+  const rows = await db
+    .select()
+    .from(architectMessagesTable)
+    .where(eq(architectMessagesTable.diagramId, id))
+    .orderBy(asc(architectMessagesTable.id));
+  res.json(ListArchitectMessagesResponse.parse(rows));
+});
+
+router.post("/diagrams/:diagramId/messages", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(SendArchitectMessageBody, req, res);
+  if (!input) return;
+  if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
+  try {
+    const r = await chat(id, input.content, input.focusEntityId ?? null);
+    res.json(
+      SendArchitectMessageResponse.parse({ messages: r.messages, appliedChanges: r.changes.map((c) => serializeChange(c)) }),
+    );
+  } catch (err) {
+    req.log.error({ err }, "Architect chat failed");
+    fail(res, err instanceof AiNotConfiguredError ? 400 : 502, describeAiError(err));
+  }
+});
+
+router.post("/diagrams/:diagramId/review", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
+  try {
+    const r = await review(id);
+    res.json(ReviewDiagramChangesResponse.parse({ messages: r.messages, appliedChanges: [] }));
+  } catch (err) {
+    // Live review is best-effort; never surface as an error to the editor.
+    req.log.warn({ err }, "Architect review failed");
+    res.json(ReviewDiagramChangesResponse.parse({ messages: [], appliedChanges: [] }));
+  }
+});
+
+router.get("/diagrams/:diagramId/decisions", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id) return fail(res, 404, "Diagram not found");
+  const rows = await db
+    .select()
+    .from(decisionsTable)
+    .where(eq(decisionsTable.diagramId, id))
+    .orderBy(desc(decisionsTable.id));
+  res.json(ListDiagramDecisionsResponse.parse(rows));
+});
+
+// ---------- output ----------
+
+router.get("/diagrams/:diagramId/output/:format", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const d = id ? await getDiagramRow(id) : null;
+  if (!d) return fail(res, 404, "Diagram not found");
+  const family = await familyOf(d.targetId);
+  const formats = d.kind === "logical" || !family ? formatsForFamily("generic") : formatsForFamily(family);
+  const requested = strParam(req, "format");
+  const fmt =
+    formats.find((f) => f.id === requested) ??
+    formats.find((f) => f.id === d.outputFormat) ??
+    formats[0]!;
+  const g = await loadDiagramGraph(d.id);
+  const out = generate(fmt.id, g, d.name);
+  const slug = d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "model";
+  res.json(
+    GenerateDiagramOutputResponse.parse({
+      format: fmt.id,
+      label: fmt.label,
+      language: fmt.language,
+      fileName: `${slug}.${out.ext}`,
+      content: out.content,
+      formats,
+    }),
+  );
+});
+
+export default router;

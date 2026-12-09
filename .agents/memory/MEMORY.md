@@ -1,0 +1,1 @@
+- [API server bundling with AI SDK](api-bundling.md) — keep zod external in esbuild; bundling it alongside the AI SDK crashes at startup.

@@ -1,0 +1,514 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useParams } from "wouter";
+import {
+  ReactFlow,
+  ReactFlowProvider,
+  Background,
+  BackgroundVariant,
+  MiniMap,
+  useNodesState,
+  useReactFlow,
+  ConnectionMode,
+} from "@xyflow/react";
+import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye } from "lucide-react";
+import {
+  useGetDiagram,
+  getGetDiagramQueryKey,
+  useGetModel,
+  getGetModelQueryKey,
+  useGetTarget,
+  getGetTargetQueryKey,
+  useListDiagramFindings,
+  getListDiagramFindingsQueryKey,
+  useSaveDiagramLayout,
+  useUndoLastChange,
+  useUpdateDiagram,
+  useDeleteDiagram,
+  getListArchitectMessagesQueryKey,
+} from "@workspace/api-client-react";
+import type { Finding, Cardinality, Entity } from "@workspace/api-client-react";
+import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveReview } from "@/components/wb/ctx";
+import type { Selection, WbCtx } from "@/components/wb/ctx";
+import { EntityNode, RelEdge, autoLayout, NODE_W } from "@/components/wb/er";
+import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
+import { Explorer } from "@/components/wb/explorer";
+import { Properties } from "@/components/wb/properties";
+import { ArchitectPanel } from "@/components/wb/chat";
+import { BottomPanel } from "@/components/wb/bottom";
+import { GenerateDialog } from "@/pages/model-detail";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/hooks/use-toast";
+
+const nodeTypes = { entity: EntityNode };
+const edgeTypes = { rel: RelEdge };
+
+function ToolBtn({ onClick, title, children, testId, disabled }: { onClick: () => void; title: string; children: React.ReactNode; testId: string; disabled?: boolean }) {
+  return (
+    <button onClick={onClick} title={title} disabled={disabled} data-testid={testId} className="h-6 px-1.5 rounded-[2px] flex items-center gap-1 text-[11.5px] text-foreground/80 hover:bg-secondary hover:text-foreground disabled:opacity-35">
+      {children}
+    </button>
+  );
+}
+
+function Workbench() {
+  const params = useParams();
+  const modelId = Number(params.modelId);
+  const diagramId = Number(params.diagramId);
+  const [, nav] = useLocation();
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const rf = useReactFlow();
+
+  const diagramQ = useGetDiagram(diagramId, {
+    query: {
+      enabled: !!diagramId,
+      queryKey: getGetDiagramQueryKey(diagramId),
+      refetchInterval: (q) => (q.state.data?.diagram.status === "converting" ? 2000 : false),
+    },
+  });
+  const modelQ = useGetModel(modelId, { query: { enabled: !!modelId, queryKey: getGetModelQueryKey(modelId) } });
+  const d = diagramQ.data;
+  const isPhysical = d?.diagram.kind === "physical";
+  const status = d?.diagram.status;
+  const targetId = d?.diagram.targetId ?? "";
+  const targetQ = useGetTarget(targetId, { query: { enabled: !!targetId, queryKey: getGetTargetQueryKey(targetId) } });
+  const findingsQ = useListDiagramFindings(diagramId, { query: { enabled: !!diagramId, queryKey: getListDiagramFindingsQueryKey(diagramId) } });
+
+  // status transition: converting -> ready, refresh dependants
+  const prevStatus = useRef(status);
+  useEffect(() => {
+    if (prevStatus.current === "converting" && status && status !== "converting") {
+      qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
+      qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
+      qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
+      setTimeout(() => rf.fitView({ padding: 0.15 }), 80);
+    }
+    prevStatus.current = status;
+  }, [status, qc, modelId, diagramId, rf]);
+
+  const invalidate = useInvalidateDiagram(diagramId, modelId);
+  const review = useLiveReview(diagramId, status === "ready");
+  const ops = useDiagramOps(diagramId, invalidate, review.touch);
+  const saveLayout = useSaveDiagramLayout();
+  const undo = useUndoLastChange();
+  const updateDiagram = useUpdateDiagram();
+  const deleteDiagram = useDeleteDiagram();
+
+  const [selection, setSelection] = useState<Selection>(null);
+  const [confirmState, setConfirmState] = useState<{ message: string; action: () => void } | null>(null);
+  const [relDialog, setRelDialog] = useState(false);
+  const [genOpen, setGenOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [delDiagram, setDelDiagram] = useState(false);
+
+  // reset when switching diagrams
+  useEffect(() => { setSelection(null); localPos.current.clear(); fitted.current = false; }, [diagramId]);
+
+  const entities = useMemo(() => d?.entities ?? [], [d]);
+  const relationships = useMemo(() => d?.relationships ?? [], [d]);
+
+  const findingsByEntity = useMemo(() => {
+    const m = new Map<number, Finding[]>();
+    findingsQ.data?.filter((f) => f.status === "open" && f.entityId && !f.attributeId).forEach((f) => m.set(f.entityId!, [...(m.get(f.entityId!) ?? []), f]));
+    return m;
+  }, [findingsQ.data]);
+  const findingsByAttr = useMemo(() => {
+    const m = new Map<number, Finding[]>();
+    findingsQ.data?.filter((f) => f.status === "open" && f.attributeId).forEach((f) => m.set(f.attributeId!, [...(m.get(f.attributeId!) ?? []), f]));
+    return m;
+  }, [findingsQ.data]);
+
+  // ---- nodes ----
+  const localPos = useRef(new Map<number, { x: number; y: number }>());
+  const [nodes, setNodes, onNodesChange] = useNodesState<EntityNodeT>([]);
+  const fitted = useRef(false);
+  useEffect(() => {
+    setNodes((prev) => {
+      const sel = new Set(prev.filter((n) => n.selected).map((n) => n.id));
+      return entities.map((e) => ({
+        id: String(e.id),
+        type: "entity" as const,
+        position: localPos.current.get(e.id) ?? { x: e.x, y: e.y },
+        data: { entity: e },
+        selected: sel.has(String(e.id)),
+      }));
+    });
+    if (!fitted.current && entities.length) {
+      fitted.current = true;
+      setTimeout(() => rf.fitView({ padding: 0.15, maxZoom: 1 }), 60);
+    }
+  }, [entities, setNodes, rf]);
+
+  const edges: RelEdgeT[] = useMemo(
+    () =>
+      relationships.map((r) => ({
+        id: String(r.id),
+        type: "rel" as const,
+        source: String(r.parentEntityId),
+        target: String(r.childEntityId),
+        data: { rel: r },
+        selected: selection?.type === "relationship" && selection.id === r.id,
+      })),
+    [relationships, selection],
+  );
+
+  // debounced layout save
+  const pending = useRef(new Map<number, { x: number; y: number }>());
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveMutate = useRef(saveLayout.mutate);
+  saveMutate.current = saveLayout.mutate;
+  const flushLayout = useCallback(() => {
+    if (!pending.current.size) return;
+    const positions = [...pending.current.entries()].map(([entityId, p]) => ({ entityId, x: Math.round(p.x), y: Math.round(p.y) }));
+    pending.current.clear();
+    saveMutate.current({ diagramId, data: { positions } });
+  }, [diagramId]);
+  const queuePositions = useCallback((list: { id: number; x: number; y: number }[]) => {
+    list.forEach((p) => { localPos.current.set(p.id, { x: p.x, y: p.y }); pending.current.set(p.id, { x: p.x, y: p.y }); });
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(flushLayout, 700);
+  }, [flushLayout]);
+  useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flushLayout(); }, [flushLayout]);
+
+  const onNodeDragStop = useCallback((_: unknown, __: Node, moved: Node[]) => {
+    queuePositions(moved.map((n) => ({ id: Number(n.id), x: n.position.x, y: n.position.y })));
+  }, [queuePositions]);
+
+  const runAutoLayout = useCallback(() => {
+    const sizes = new Map<string, { w: number; h: number }>();
+    rf.getNodes().forEach((n) => sizes.set(n.id, { w: n.measured?.width ?? NODE_W, h: n.measured?.height ?? 60 }));
+    const pos = autoLayout(entities, relationships, sizes);
+    setNodes((ns) => ns.map((n) => ({ ...n, position: pos.get(Number(n.id)) ?? n.position })));
+    queuePositions([...pos.entries()].map(([id, p]) => ({ id, ...p })));
+    setTimeout(() => rf.fitView({ padding: 0.12, duration: 300 }), 50);
+  }, [entities, relationships, rf, setNodes, queuePositions]);
+
+  const focusEntity = useCallback((id: number) => {
+    const n = rf.getNode(String(id));
+    if (!n) return;
+    rf.setCenter(n.position.x + (n.measured?.width ?? NODE_W) / 2, n.position.y + (n.measured?.height ?? 80) / 2, { zoom: Math.max(rf.getZoom(), 0.9), duration: 300 });
+    setNodes((ns) => ns.map((x) => ({ ...x, selected: x.id === String(id) })));
+  }, [rf, setNodes]);
+
+  const select = useCallback((s: Selection) => {
+    setSelection(s);
+    if (s?.type === "entity") setNodes((ns) => ns.map((x) => ({ ...x, selected: x.id === String(s.id) })));
+  }, [setNodes]);
+
+  const addEntity = useCallback(() => {
+    const vp = rf.getViewport();
+    const el = document.querySelector(".react-flow") as HTMLElement | null;
+    const w = el?.clientWidth ?? 800, h = el?.clientHeight ?? 600;
+    const x = Math.round((w / 2 - vp.x) / vp.zoom - NODE_W / 2), y = Math.round((h / 2 - vp.y) / vp.zoom - 40);
+    const base = isPhysical ? "new_table" : "NewEntity";
+    let i = entities.length + 1;
+    while (entities.some((e) => e.name === `${base}${i}`)) i++;
+    ops.createEntity({ name: `${base}${i}`, x, y, role: "entity" }, (id) => setSelection({ type: "entity", id }));
+  }, [rf, entities, isPhysical, ops]);
+
+  const doUndo = useCallback(() => {
+    undo.mutate({ diagramId }, {
+      onSuccess: () => { invalidate(); localPos.current.clear(); },
+      onError: (e) => toast({ title: "Nothing to undo", description: (e as { data?: { error?: string } }).data?.error }),
+    });
+  }, [undo, diagramId, invalidate, toast]);
+
+  const confirm = useCallback((message: string, action: () => void) => setConfirmState({ message, action }), []);
+
+  const deleteSelection = useCallback(() => {
+    const selNodes = rf.getNodes().filter((n) => n.selected);
+    if (selNodes.length > 1) {
+      confirm(`Delete ${selNodes.length} entities and their relationships?`, () => { selNodes.forEach((n) => ops.deleteEntity(Number(n.id))); setSelection(null); });
+      return;
+    }
+    if (!selection) return;
+    if (selection.type === "entity") { const e = entities.find((x) => x.id === selection.id); confirm(`Delete ${e?.name}?`, () => ops.deleteEntity(selection.id, () => setSelection(null))); }
+    if (selection.type === "attribute") confirm("Delete this attribute?", () => ops.deleteAttribute(selection.id, () => setSelection({ type: "entity", id: selection.entityId })));
+    if (selection.type === "relationship") confirm("Delete this relationship?", () => ops.deleteRelationship(selection.id, () => setSelection(null)));
+  }, [rf, selection, entities, ops, confirm]);
+
+  // keyboard
+  const keyRef = useRef({ addEntity, runAutoLayout, doUndo, deleteSelection, rf });
+  keyRef.current = { addEntity, runAutoLayout, doUndo, deleteSelection, rf };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      const k = keyRef.current;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); k.doUndo(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "n" || e.key === "N") { e.preventDefault(); k.addEntity(); }
+      else if (e.key === "r" || e.key === "R") { e.preventDefault(); setRelDialog(true); }
+      else if (e.key === "l" || e.key === "L") k.runAutoLayout();
+      else if (e.key === "f" || e.key === "F") k.rf.fitView({ padding: 0.12, duration: 250 });
+      else if (e.key === "Delete" || e.key === "Backspace") k.deleteSelection();
+      else if (e.key === "Escape") setSelection(null);
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
+    const from = state.fromNode?.id;
+    const pt = "changedTouches" in event ? event.changedTouches[0] : event;
+    const el = document.elementFromPoint(pt.clientX, pt.clientY)?.closest(".react-flow__node") as HTMLElement | null;
+    const to = state.toNode?.id ?? el?.dataset.id;
+    if (!from || !to) return;
+    ops.createRelationship({ parentEntityId: Number(from), childEntityId: Number(to), identifying: false, cardinality: "zero-or-more", parentOptional: false }, (id) => setSelection({ type: "relationship", id }));
+  }, [ops]);
+
+  const onNodeClick: NodeMouseHandler = useCallback((e, n) => { if (!(e.shiftKey || e.metaKey || e.ctrlKey)) setSelection({ type: "entity", id: Number(n.id) }); }, []);
+  const onEdgeClick: EdgeMouseHandler = useCallback((_, ed) => setSelection({ type: "relationship", id: Number(ed.id) }), []);
+
+  const typeSuggestions = useMemo(() => {
+    const fromTarget = targetQ.data?.typeMappings.map((m) => m.physicalType) ?? [];
+    const fromModel = entities.flatMap((e) => e.attributes.map((a) => a.dataType));
+    const logical = ["Integer", "BigInteger", "String(50)", "String(100)", "String(255)", "Text", "Decimal(12,2)", "Date", "DateTime", "Boolean", "UUID"];
+    return Array.from(new Set([...(isPhysical ? fromTarget : logical), ...fromModel])).slice(0, 80);
+  }, [targetQ.data, entities, isPhysical]);
+
+  const ctx: WbCtx = { diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions };
+  const selectedCount = nodes.filter((n) => n.selected).length;
+
+  if (diagramQ.isLoading) {
+    return <div className="h-full p-3 grid grid-cols-[220px_1fr_300px] gap-3"><Skeleton className="h-full" /><Skeleton className="h-full" /><Skeleton className="h-full" /></div>;
+  }
+  if (!d) {
+    return <div className="p-6">Diagram not available. <button className="text-primary underline" onClick={() => diagramQ.refetch()}>Retry</button> or <Link href={`/models/${modelId}`} className="underline">back to model</Link></div>;
+  }
+
+  const diagrams = modelQ.data?.diagrams ?? [];
+  const openFindings = findingsQ.data?.filter((f) => f.status === "open").length ?? 0;
+
+  return (
+    <WorkbenchContext.Provider value={ctx}>
+      <div className="h-full flex flex-col">
+        {/* title + diagram tabs */}
+        <div className="h-9 flex items-stretch border-b bg-card/70 shrink-0">
+          <div className="flex items-center gap-1 px-3 text-[12px] min-w-0">
+            <Link href={`/models/${modelId}`} className="text-muted-foreground hover:text-foreground truncate max-w-[180px]" data-testid="link-breadcrumb-model">{modelQ.data?.name ?? "Model"}</Link>
+            <ChevronRight className="w-3 h-3 text-muted-foreground" />
+            {renaming ? (
+              <input autoFocus defaultValue={d.diagram.name} className="h-6 px-1 border border-primary bg-card font-cond font-semibold text-[13px] outline-none" data-testid="input-rename-diagram"
+                onBlur={(e) => { const v = e.target.value.trim(); setRenaming(false); if (v && v !== d.diagram.name) updateDiagram.mutate({ diagramId, data: { name: v } }, { onSuccess: invalidate }); }}
+                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setRenaming(false); }} />
+            ) : (
+              <span className="font-cond font-semibold text-[13.5px] truncate cursor-text" onDoubleClick={() => setRenaming(true)} title="Double-click to rename" data-testid="text-diagram-name">{d.diagram.name}</span>
+            )}
+          </div>
+          <div className="flex items-end ml-4 gap-px overflow-x-auto">
+            {diagrams.map((x) => {
+              const active = x.id === diagramId;
+              return (
+                <Link key={x.id} href={`/models/${modelId}/diagrams/${x.id}`} data-testid={`tab-diagram-${x.id}`}
+                  className={`h-7 px-3 flex items-center gap-1.5 text-[11.5px] border border-b-0 rounded-t-[3px] whitespace-nowrap ${active ? "bg-background border-border font-semibold -mb-px" : "border-transparent text-muted-foreground hover:text-foreground hover:bg-secondary/60"}`}>
+                  <span className={`font-mono text-[9px] uppercase tracking-wider ${x.kind === "logical" ? "" : "text-primary"}`}>{x.kind === "logical" ? "Logical" : "Physical"}</span>
+                  {x.kind === "physical" && <span>{x.targetName}</span>}
+                  {x.status === "converting" && <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--amber))] pulse-dot" />}
+                  {x.status === "failed" && <AlertOctagon className="w-3 h-3 text-destructive" />}
+                </Link>
+              );
+            })}
+            <button onClick={() => setGenOpen(true)} className="h-7 px-2 text-muted-foreground hover:text-primary" title="Generate physical model" data-testid="button-tab-generate"><Plus className="w-3.5 h-3.5" /></button>
+          </div>
+          <div className="ml-auto flex items-center gap-2 px-3">
+            {(review.armed || review.reviewing) && (
+              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="status-reviewing">
+                <Eye className={`w-3.5 h-3.5 ${review.reviewing ? "text-primary pulse-dot" : ""}`} />
+                {review.reviewing ? "Architect is reviewing" : "Review queued"}
+              </span>
+            )}
+            {isPhysical && <button onClick={() => setDelDiagram(true)} className="text-muted-foreground hover:text-destructive" title="Delete this physical diagram" data-testid="button-delete-diagram"><Trash2 className="w-3.5 h-3.5" /></button>}
+          </div>
+        </div>
+
+        {/* toolbar */}
+        <div className="h-8 flex items-center gap-0.5 px-2 border-b shrink-0 bg-background">
+          <ToolBtn onClick={addEntity} title="New entity (N)" testId="button-add-entity" disabled={status !== "ready"}><Plus className="w-3.5 h-3.5" />{isPhysical ? "Table" : "Entity"}</ToolBtn>
+          <ToolBtn onClick={() => setRelDialog(true)} title="New relationship (R) or drag from an entity's right edge" testId="button-add-relationship" disabled={entities.length < 1}><GitBranch className="w-3.5 h-3.5" />Relationship</ToolBtn>
+          <span className="w-px h-4 bg-border mx-1" />
+          <ToolBtn onClick={runAutoLayout} title="Auto layout (L)" testId="button-auto-layout"><LayoutGrid className="w-3.5 h-3.5" />Layout</ToolBtn>
+          <ToolBtn onClick={() => rf.fitView({ padding: 0.12, duration: 250 })} title="Fit (F)" testId="button-fit"><Maximize className="w-3.5 h-3.5" /></ToolBtn>
+          <ToolBtn onClick={() => rf.zoomIn({ duration: 150 })} title="Zoom in" testId="button-zoom-in"><ZoomIn className="w-3.5 h-3.5" /></ToolBtn>
+          <ToolBtn onClick={() => rf.zoomOut({ duration: 150 })} title="Zoom out" testId="button-zoom-out"><ZoomOut className="w-3.5 h-3.5" /></ToolBtn>
+          <span className="w-px h-4 bg-border mx-1" />
+          <ToolBtn onClick={doUndo} title="Undo (Ctrl Z)" testId="button-undo" disabled={undo.isPending}><Undo2 className="w-3.5 h-3.5" />Undo</ToolBtn>
+          {selectedCount > 1 && <ToolBtn onClick={deleteSelection} title="Delete selected" testId="button-delete-selected"><Trash2 className="w-3.5 h-3.5" />Delete {selectedCount}</ToolBtn>}
+          {!isPhysical && <ToolBtn onClick={() => setGenOpen(true)} title="Generate physical model" testId="button-toolbar-generate"><Wand2 className="w-3.5 h-3.5 text-primary" />Generate physical</ToolBtn>}
+          <div className="ml-auto flex items-center gap-3 font-mono text-[10.5px] text-muted-foreground">
+            {ops.pending && <span className="pulse-dot">saving</span>}
+            <span>{isPhysical ? `${d.diagram.targetName ?? "physical"}` : "logical"}</span>
+            <span>{entities.length} {isPhysical ? "tables" : "entities"}</span>
+            <span>{relationships.length} rels</span>
+            <span className={openFindings ? "text-primary" : ""}>{openFindings} findings</span>
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0">
+          <ResizablePanelGroup direction="horizontal" autoSaveId="da-wb-h">
+            <ResizablePanel defaultSize={17} minSize={11} className="border-r">
+              <Explorer entities={entities} relationships={relationships} onAddEntity={addEntity} />
+            </ResizablePanel>
+            <ResizableHandle />
+            <ResizablePanel defaultSize={56} minSize={30}>
+              <ResizablePanelGroup direction="vertical" autoSaveId="da-wb-v">
+                <ResizablePanel defaultSize={70} minSize={25}>
+                  <div className="relative h-full" style={{ background: "hsl(42 30% 96%)" }}>
+                    {status === "converting" ? (
+                      <div className="absolute inset-0 grid place-items-center" data-testid="status-converting">
+                        <div className="w-[380px]">
+                          <div className="eyebrow mb-2">{d.diagram.targetName} architect</div>
+                          <div className="font-cond text-[22px] font-semibold leading-tight">Designing the physical model</div>
+                          <p className="text-muted-foreground text-[12.5px] mt-1">Mapping types, choosing keys, applying platform practices{d.diagram.statusMessage ? `. ${d.diagram.statusMessage}` : "."} This usually takes under a minute.</p>
+                          <div className="relative h-[2px] bg-border overflow-hidden mt-4"><div className="scanbar absolute inset-y-0 w-1/3 bg-primary" /></div>
+                          <div className="mt-2 font-mono text-[10.5px] text-muted-foreground">{entities.length} tables drafted so far</div>
+                        </div>
+                      </div>
+                    ) : status === "failed" && entities.length === 0 ? (
+                      <div className="absolute inset-0 grid place-items-center" data-testid="status-failed">
+                        <div className="w-[400px]">
+                          <AlertOctagon className="w-5 h-5 text-destructive mb-2" />
+                          <div className="font-cond text-[20px] font-semibold">Conversion failed</div>
+                          <p className="text-[12.5px] text-muted-foreground mt-1 whitespace-pre-wrap">{d.diagram.statusMessage ?? "The architect could not complete the design."}</p>
+                          <div className="flex gap-2 mt-3">
+                            <button className="h-7 px-3 rounded-sm bg-primary text-primary-foreground text-[12px]" onClick={() => setGenOpen(true)} data-testid="button-retry-convert">Try again</button>
+                            <Link href="/settings" className="h-7 px-3 rounded-sm border text-[12px] flex items-center">Check AI settings</Link>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {status === "failed" && <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 bg-destructive text-destructive-foreground text-[11.5px] px-3 py-1 rounded-sm">{d.diagram.statusMessage ?? "Conversion failed"}</div>}
+                        <ReactFlow
+                          nodes={nodes}
+                          edges={edges}
+                          nodeTypes={nodeTypes}
+                          edgeTypes={edgeTypes}
+                          onNodesChange={onNodesChange}
+                          onNodeDragStop={onNodeDragStop}
+                          onNodeClick={onNodeClick}
+                          onEdgeClick={onEdgeClick}
+                          onPaneClick={() => setSelection(null)}
+                          onConnectEnd={onConnectEnd}
+                          connectionMode={ConnectionMode.Loose}
+                          connectionLineStyle={{ stroke: "hsl(11 88% 50%)", strokeWidth: 1.5, strokeDasharray: "4 3" }}
+                          deleteKeyCode={null}
+                          selectionKeyCode="Shift"
+                          multiSelectionKeyCode={["Meta", "Control"]}
+                          minZoom={0.1}
+                          maxZoom={2.5}
+                          proOptions={{ hideAttribution: true }}
+                          data-testid="canvas-diagram"
+                        >
+                          <Background variant={BackgroundVariant.Lines} gap={24} color="hsl(38 18% 88%)" />
+                          <MiniMap pannable zoomable nodeColor={() => "hsl(222 47% 13% / 0.55)"} maskColor="hsl(42 33% 95% / 0.7)" style={{ width: 160, height: 100, background: "hsl(42 40% 98%)" }} />
+                        </ReactFlow>
+                        {entities.length === 0 && (
+                          <div className="absolute inset-0 grid place-items-center pointer-events-none">
+                            <div className="text-center pointer-events-auto">
+                              <div className="font-cond text-[18px] font-semibold">Empty diagram</div>
+                              <p className="text-muted-foreground text-[12px] mb-3">Press <kbd className="font-mono border px-1 rounded-sm bg-card">N</kbd> to place the first {isPhysical ? "table" : "entity"}.</p>
+                              <button onClick={addEntity} className="h-7 px-3 rounded-sm bg-primary text-primary-foreground text-[12px]" data-testid="button-empty-add-entity">Add {isPhysical ? "table" : "entity"}</button>
+                            </div>
+                          </div>
+                        )}
+                        <div className="absolute left-2 bottom-2 font-mono text-[9.5px] text-muted-foreground bg-card/80 border px-1.5 py-0.5 rounded-sm flex gap-2 pointer-events-none">
+                          <span>solid identifying</span><span>dashed non-identifying</span><span>N nullable · NN not null</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </ResizablePanel>
+                <ResizableHandle />
+                <ResizablePanel defaultSize={30} minSize={8} className="border-t">
+                  <BottomPanel ready={status === "ready"} onUndo={doUndo} undoing={undo.isPending} />
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </ResizablePanel>
+            <ResizableHandle />
+            <ResizablePanel defaultSize={27} minSize={18} className="border-l">
+              <ResizablePanelGroup direction="vertical" autoSaveId="da-wb-r">
+                <ResizablePanel defaultSize={42} minSize={15}>
+                  <Properties entities={entities} relationships={relationships} />
+                </ResizablePanel>
+                <ResizableHandle />
+                <ResizablePanel defaultSize={58} minSize={20} className="border-t">
+                  <ArchitectPanel targetName={d.diagram.targetName ?? "Modeling"} entities={entities} reviewing={review.reviewing} onApplied={invalidate} />
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </div>
+      </div>
+
+      {relDialog && <RelationshipDialog open={relDialog} onOpenChange={setRelDialog} entities={entities} />}
+      <GenerateDialog modelId={modelId} open={genOpen} onOpenChange={setGenOpen} />
+      <AlertDialog open={!!confirmState} onOpenChange={(o) => !o && setConfirmState(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle className="text-[15px]">{confirmState?.message}</AlertDialogTitle></AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground" data-testid="button-confirm" onClick={() => { confirmState?.action(); setConfirmState(null); }}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={delDiagram} onOpenChange={setDelDiagram}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle className="text-[15px]">Delete physical diagram {d.diagram.name}?</AlertDialogTitle></AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep</AlertDialogCancel>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground" data-testid="button-confirm-delete-diagram" onClick={() => deleteDiagram.mutate({ diagramId }, { onSuccess: () => { qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) }); nav(`/models/${modelId}`); } })}>Delete diagram</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </WorkbenchContext.Provider>
+  );
+}
+
+  function RelationshipDialog({ open, onOpenChange, entities }: { open: boolean; onOpenChange: (o: boolean) => void; entities: Entity[] }) {
+    const { selection, select: setSelection, ops } = useWb();
+    const sorted = [...entities].sort((a, b) => a.name.localeCompare(b.name));
+    const initialParent = selection?.type === "entity" ? selection.id : sorted[0]?.id ?? 0;
+    const [parent, setParent] = useState(initialParent);
+    const [child, setChild] = useState(sorted.find((e) => e.id !== initialParent)?.id ?? initialParent);
+    const [identifying, setIdentifying] = useState(false);
+    const [card, setCard] = useState<Cardinality>("zero-or-more");
+    const [parentOptional, setParentOptional] = useState(false);
+    const [name, setName] = useState("");
+    const sel = "w-full h-7 bg-card border rounded-[2px] px-1 text-[12px]";
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle className="font-cond">New relationship</DialogTitle></DialogHeader>
+          <div className="grid grid-cols-2 gap-2 text-[12px]">
+            <label><span className="eyebrow">Parent</span><select className={sel} value={parent} onChange={(e) => setParent(Number(e.target.value))} data-testid="select-rel-parent">{sorted.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+            <label><span className="eyebrow">Child</span><select className={sel} value={child} onChange={(e) => setChild(Number(e.target.value))} data-testid="select-rel-child">{sorted.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+            <label><span className="eyebrow">Type</span><select className={sel} value={identifying ? "1" : "0"} onChange={(e) => setIdentifying(e.target.value === "1")} data-testid="select-rel-type"><option value="0">Non-identifying</option><option value="1">Identifying</option></select></label>
+            <label><span className="eyebrow">Child cardinality</span><select className={sel} value={card} onChange={(e) => setCard(e.target.value as Cardinality)} data-testid="select-rel-card">{["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"].map((c) => <option key={c} value={c}>{c}</option>)}</select></label>
+            <label className="col-span-2"><span className="eyebrow">Verb phrase / name</span><input className={`${sel} font-mono`} value={name} onChange={(e) => setName(e.target.value)} placeholder="optional" data-testid="input-rel-name" /></label>
+            <label className="col-span-2 flex items-center gap-2"><input type="checkbox" checked={parentOptional} onChange={(e) => setParentOptional(e.target.checked)} data-testid="checkbox-rel-parent-optional" /> Parent optional (nullable foreign key)</label>
+            <p className="col-span-2 text-[11px] text-muted-foreground">The parent's primary key migrates to the child as foreign key columns.</p>
+          </div>
+          <DialogFooter>
+            <button className="h-7 px-3 border rounded-sm text-[12px]" onClick={() => onOpenChange(false)}>Cancel</button>
+            <button className="h-7 px-3 rounded-sm bg-primary text-primary-foreground text-[12px] disabled:opacity-40" disabled={!parent || !child || ops.pending} data-testid="button-create-relationship"
+              onClick={() => ops.createRelationship({ parentEntityId: parent, childEntityId: child, identifying, cardinality: card, parentOptional, name: name || undefined }, (id) => { setSelection({ type: "relationship", id }); onOpenChange(false); })}>Create</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+export default function WorkbenchPage() {
+  return (
+    <ReactFlowProvider>
+      <Workbench />
+    </ReactFlowProvider>
+  );
+}

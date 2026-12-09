@@ -1,0 +1,1281 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: Data Architect Studio API
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+  - name: models
+  - name: diagrams
+  - name: architect
+  - name: targets
+  - name: settings
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /dashboard/summary:
+    get:
+      operationId: getDashboardSummary
+      tags: [models]
+      responses:
+        "200":
+          description: Workspace summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSummary"
+
+  /activity/recent:
+    get:
+      operationId: listRecentActivity
+      tags: [models]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: Recent changes across all diagrams
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ChangeEntry" }
+
+  /models:
+    get:
+      operationId: listModels
+      tags: [models]
+      responses:
+        "200":
+          description: Models
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ModelSummary" }
+    post:
+      operationId: createModel
+      tags: [models]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelInput" }
+      responses:
+        "201":
+          description: Created (with an empty logical diagram)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelDetail" }
+
+  /models/import:
+    post:
+      operationId: importModel
+      tags: [models]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelImportInput" }
+      responses:
+        "201":
+          description: Imported as a new model with a logical diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelImportResult" }
+        "400":
+          description: Could not parse input
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /import/excel-template:
+    get:
+      operationId: downloadExcelTemplate
+      tags: [models]
+      summary: Download the Excel import template (xlsx). Link to it directly.
+      responses:
+        "200":
+          description: xlsx file
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+
+  /models/{modelId}:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getModel
+      tags: [models]
+      responses:
+        "200":
+          description: Model with its diagrams
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelDetail" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    patch:
+      operationId: updateModel
+      tags: [models]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelDetail" }
+    delete:
+      operationId: deleteModel
+      tags: [models]
+      responses:
+        "204":
+          description: Deleted
+
+  /models/{modelId}/physical:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createPhysicalDiagram
+      tags: [architect]
+      summary: Ask the target architect to convert the logical model into a new physical diagram. Runs in the background; poll the diagram until status is ready.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PhysicalConversionInput" }
+      responses:
+        "202":
+          description: Conversion started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagramSummary" }
+        "400":
+          description: Invalid request (e.g. AI provider not configured)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getDiagram
+      tags: [diagrams]
+      responses:
+        "200":
+          description: Full diagram with entities, attributes and relationships
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Diagram" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    patch:
+      operationId: updateDiagram
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiagramUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagramSummary" }
+    delete:
+      operationId: deleteDiagram
+      tags: [diagrams]
+      responses:
+        "204":
+          description: Deleted
+
+  /diagrams/{diagramId}/layout:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      operationId: saveDiagramLayout
+      tags: [diagrams]
+      summary: Save entity positions (does not create change log entries)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LayoutInput" }
+      responses:
+        "204":
+          description: Saved
+
+  /diagrams/{diagramId}/entities:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createEntity
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EntityInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entity" }
+
+  /entities/{entityId}:
+    parameters:
+      - name: entityId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateEntity
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EntityUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Entity" }
+    delete:
+      operationId: deleteEntity
+      tags: [diagrams]
+      responses:
+        "204":
+          description: Deleted (also removes its relationships)
+
+  /entities/{entityId}/attributes:
+    parameters:
+      - name: entityId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createAttribute
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttributeInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Attribute" }
+
+  /attributes/{attributeId}:
+    parameters:
+      - name: attributeId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateAttribute
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttributeUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Attribute" }
+    delete:
+      operationId: deleteAttribute
+      tags: [diagrams]
+      responses:
+        "204":
+          description: Deleted
+
+  /diagrams/{diagramId}/relationships:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createRelationship
+      tags: [diagrams]
+      summary: Create a relationship. If columnPairs is omitted, the parent's primary key is migrated into the child as foreign key attributes (ER/Studio-style key migration).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RelationshipInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Relationship" }
+
+  /relationships/{relationshipId}:
+    parameters:
+      - name: relationshipId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateRelationship
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RelationshipUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Relationship" }
+    delete:
+      operationId: deleteRelationship
+      tags: [diagrams]
+      responses:
+        "204":
+          description: Deleted
+
+  /diagrams/{diagramId}/changes:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listDiagramChanges
+      tags: [diagrams]
+      responses:
+        "200":
+          description: Change history, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ChangeEntry" }
+
+  /diagrams/{diagramId}/undo:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: undoLastChange
+      tags: [diagrams]
+      responses:
+        "200":
+          description: The change that was undone
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChangeEntry" }
+        "404":
+          description: Nothing to undo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/findings:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listDiagramFindings
+      tags: [architect]
+      summary: Lint and architect findings (flags on columns/tables)
+      responses:
+        "200":
+          description: Findings
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Finding" }
+
+  /findings/{findingId}:
+    parameters:
+      - name: findingId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateFinding
+      tags: [architect]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FindingUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Finding" }
+
+  /diagrams/{diagramId}/messages:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listArchitectMessages
+      tags: [architect]
+      responses:
+        "200":
+          description: Conversation with the architect for this diagram, oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ArchitectMessage" }
+    post:
+      operationId: sendArchitectMessage
+      tags: [architect]
+      summary: Send a message to the architect. The architect can answer and apply changes to the diagram.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ArchitectMessageInput" }
+      responses:
+        "200":
+          description: New messages and any changes the architect applied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchitectReply" }
+        "400":
+          description: AI provider not configured
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/review:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: reviewDiagramChanges
+      tags: [architect]
+      summary: Ask the architect to review the user's unreviewed edits. Call after the user pauses editing. Returns no messages if there was nothing to review or nothing worth saying.
+      responses:
+        "200":
+          description: Review result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchitectReply" }
+
+  /diagrams/{diagramId}/decisions:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listDiagramDecisions
+      tags: [architect]
+      responses:
+        "200":
+          description: Design decisions the architect recorded
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Decision" }
+
+  /diagrams/{diagramId}/output/{format}:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+      - name: format
+        in: path
+        required: true
+        description: One of the target's outputFormats ids, or "default" for the target's first format.
+        schema: { type: string }
+    get:
+      operationId: generateDiagramOutput
+      tags: [architect]
+      responses:
+        "200":
+          description: Generated DDL or other target output
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneratedOutput" }
+
+  /targets:
+    get:
+      operationId: listTargets
+      tags: [targets]
+      responses:
+        "200":
+          description: Target platforms, each with its own architect
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Target" }
+
+  /targets/{targetId}:
+    parameters:
+      - name: targetId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getTarget
+      tags: [targets]
+      responses:
+        "200":
+          description: Target with its knowledge pack
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TargetDetail" }
+    patch:
+      operationId: updateTarget
+      tags: [targets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TargetUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TargetDetail" }
+
+  /targets/{targetId}/practices:
+    parameters:
+      - name: targetId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: createPractice
+      tags: [targets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PracticeInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Practice" }
+
+  /practices/{practiceId}:
+    parameters:
+      - name: practiceId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updatePractice
+      tags: [targets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PracticeUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Practice" }
+    delete:
+      operationId: deletePractice
+      tags: [targets]
+      responses:
+        "204":
+          description: Deleted
+
+  /settings/ai:
+    get:
+      operationId: getAiSettings
+      tags: [settings]
+      responses:
+        "200":
+          description: Current AI provider settings (secrets never returned)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiSettings" }
+    put:
+      operationId: updateAiSettings
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AiSettingsInput" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiSettings" }
+
+  /settings/ai/providers:
+    get:
+      operationId: listAiProviders
+      tags: [settings]
+      responses:
+        "200":
+          description: Supported providers and suggested models
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AiProviderInfo" }
+
+  /settings/ai/test:
+    post:
+      operationId: testAiSettings
+      tags: [settings]
+      responses:
+        "200":
+          description: Connection test result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiTestResult" }
+
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+
+    DashboardSummary:
+      type: object
+      required: [modelCount, logicalEntityCount, physicalDiagramCount, openFindingCount, targetCount, aiConfigured, diagramsByTarget]
+      properties:
+        modelCount: { type: integer }
+        logicalEntityCount: { type: integer }
+        physicalDiagramCount: { type: integer }
+        openFindingCount: { type: integer }
+        targetCount: { type: integer }
+        aiConfigured: { type: boolean }
+        diagramsByTarget:
+          type: array
+          items:
+            type: object
+            required: [targetId, targetName, count]
+            properties:
+              targetId: { type: string }
+              targetName: { type: string }
+              count: { type: integer }
+
+    ModelSummary:
+      type: object
+      required: [id, name, description, logicalDiagramId, entityCount, physicalDiagramCount, targets, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string }
+        sourceType: { type: ["string", "null"], description: "ddl | excel | blank" }
+        logicalDiagramId: { type: ["integer", "null"] }
+        entityCount: { type: integer }
+        physicalDiagramCount: { type: integer }
+        targets:
+          type: array
+          items: { type: string }
+          description: Names of targets this model has physical diagrams for
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ModelDetail:
+      type: object
+      required: [id, name, description, diagrams, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string }
+        sourceType: { type: ["string", "null"] }
+        diagrams:
+          type: array
+          items: { $ref: "#/components/schemas/DiagramSummary" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ModelInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+
+    ModelUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+
+    ModelImportInput:
+      type: object
+      required: [name, sourceType, content]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+        sourceType:
+          type: string
+          enum: [ddl, excel]
+        content:
+          type: string
+          description: For ddl, the SQL text. For excel, the .xlsx file as base64.
+        fileName: { type: string }
+
+    ModelImportResult:
+      type: object
+      required: [model, warnings, entityCount, relationshipCount]
+      properties:
+        model: { $ref: "#/components/schemas/ModelDetail" }
+        warnings:
+          type: array
+          items: { type: string }
+        entityCount: { type: integer }
+        relationshipCount: { type: integer }
+
+    DiagramSummary:
+      type: object
+      required: [id, modelId, kind, name, status, entityCount, relationshipCount, openFindingCount, updatedAt]
+      properties:
+        id: { type: integer }
+        modelId: { type: integer }
+        kind:
+          type: string
+          enum: [logical, physical]
+        targetId: { type: ["string", "null"] }
+        targetName: { type: ["string", "null"] }
+        sourceDiagramId: { type: ["integer", "null"] }
+        name: { type: string }
+        status:
+          type: string
+          enum: [ready, converting, failed]
+        statusMessage: { type: ["string", "null"] }
+        entityCount: { type: integer }
+        relationshipCount: { type: integer }
+        openFindingCount: { type: integer }
+        updatedAt: { type: string, format: date-time }
+
+    Diagram:
+      type: object
+      required: [diagram, entities, relationships]
+      properties:
+        diagram: { $ref: "#/components/schemas/DiagramSummary" }
+        entities:
+          type: array
+          items: { $ref: "#/components/schemas/Entity" }
+        relationships:
+          type: array
+          items: { $ref: "#/components/schemas/Relationship" }
+
+    DiagramUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+
+    LayoutInput:
+      type: object
+      required: [positions]
+      properties:
+        positions:
+          type: array
+          items:
+            type: object
+            required: [entityId, x, y]
+            properties:
+              entityId: { type: integer }
+              x: { type: number }
+              y: { type: number }
+
+    EntityRole:
+      type: string
+      enum: [entity, fact, dimension, bridge, reference, staging, associative]
+
+    Entity:
+      type: object
+      required: [id, diagramId, name, definition, role, x, y, options, attributes]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        name: { type: string }
+        schemaName: { type: ["string", "null"] }
+        definition: { type: string }
+        role: { $ref: "#/components/schemas/EntityRole" }
+        x: { type: number }
+        y: { type: number }
+        color: { type: ["string", "null"] }
+        sourceEntityId: { type: ["integer", "null"], description: "Logical entity this physical table came from" }
+        options:
+          type: object
+          additionalProperties: { type: string }
+          description: Target-specific physical options (partitionBy, clusterBy, distribution, tablespace, scdType, ...)
+        attributes:
+          type: array
+          items: { $ref: "#/components/schemas/Attribute" }
+
+    EntityInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        schemaName: { type: ["string", "null"] }
+        definition: { type: string }
+        role: { $ref: "#/components/schemas/EntityRole" }
+        x: { type: number }
+        y: { type: number }
+        color: { type: ["string", "null"] }
+        options:
+          type: object
+          additionalProperties: { type: string }
+
+    EntityUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        schemaName: { type: ["string", "null"] }
+        definition: { type: string }
+        role: { $ref: "#/components/schemas/EntityRole" }
+        color: { type: ["string", "null"] }
+        options:
+          type: object
+          additionalProperties: { type: string }
+
+    Attribute:
+      type: object
+      required: [id, entityId, name, dataType, nullable, isPrimaryKey, isForeignKey, isUnique, definition, ordinal]
+      properties:
+        id: { type: integer }
+        entityId: { type: integer }
+        name: { type: string }
+        dataType: { type: string, description: "Logical type (e.g. Integer, String(100), Decimal(12,2)) or native physical type" }
+        nullable: { type: boolean }
+        isPrimaryKey: { type: boolean }
+        isForeignKey: { type: boolean, description: "Derived: true when used as the child side of a relationship" }
+        isUnique: { type: boolean }
+        defaultValue: { type: ["string", "null"] }
+        definition: { type: string }
+        ordinal: { type: integer }
+        sourceAttributeId: { type: ["integer", "null"] }
+
+    AttributeInput:
+      type: object
+      required: [name, dataType]
+      properties:
+        name: { type: string, minLength: 1 }
+        dataType: { type: string, minLength: 1 }
+        nullable: { type: boolean }
+        isPrimaryKey: { type: boolean }
+        isUnique: { type: boolean }
+        defaultValue: { type: ["string", "null"] }
+        definition: { type: string }
+        ordinal: { type: integer }
+
+    AttributeUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        dataType: { type: string, minLength: 1 }
+        nullable: { type: boolean }
+        isPrimaryKey: { type: boolean }
+        isUnique: { type: boolean }
+        defaultValue: { type: ["string", "null"] }
+        definition: { type: string }
+        ordinal: { type: integer }
+
+    Cardinality:
+      type: string
+      description: Child-side cardinality (ER/Studio style)
+      enum: [zero-or-more, one-or-more, zero-or-one, exactly-one]
+
+    ColumnPair:
+      type: object
+      required: [parentAttributeId, childAttributeId]
+      properties:
+        parentAttributeId: { type: integer }
+        childAttributeId: { type: integer }
+
+    Relationship:
+      type: object
+      required: [id, diagramId, name, parentEntityId, childEntityId, identifying, cardinality, parentOptional, columnPairs]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        name: { type: string }
+        parentEntityId: { type: integer }
+        childEntityId: { type: integer }
+        identifying: { type: boolean }
+        cardinality: { $ref: "#/components/schemas/Cardinality" }
+        parentOptional: { type: boolean }
+        columnPairs:
+          type: array
+          items: { $ref: "#/components/schemas/ColumnPair" }
+
+    RelationshipInput:
+      type: object
+      required: [parentEntityId, childEntityId]
+      properties:
+        name: { type: string }
+        parentEntityId: { type: integer }
+        childEntityId: { type: integer }
+        identifying: { type: boolean }
+        cardinality: { $ref: "#/components/schemas/Cardinality" }
+        parentOptional: { type: boolean }
+        columnPairs:
+          type: array
+          items: { $ref: "#/components/schemas/ColumnPair" }
+
+    RelationshipUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        identifying: { type: boolean }
+        cardinality: { $ref: "#/components/schemas/Cardinality" }
+        parentOptional: { type: boolean }
+
+    ChangeEntry:
+      type: object
+      required: [id, diagramId, actor, action, objectType, objectName, summary, reviewed, createdAt]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        diagramName: { type: ["string", "null"] }
+        modelId: { type: ["integer", "null"] }
+        actor:
+          type: string
+          enum: [user, architect, import, system]
+        action:
+          type: string
+          enum: [create, update, delete, undo]
+        objectType:
+          type: string
+          enum: [entity, attribute, relationship, diagram]
+        objectId: { type: ["integer", "null"] }
+        objectName: { type: string }
+        summary: { type: string }
+        reviewed: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    Finding:
+      type: object
+      required: [id, diagramId, severity, source, message, status, createdAt]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        entityId: { type: ["integer", "null"] }
+        attributeId: { type: ["integer", "null"] }
+        severity:
+          type: string
+          enum: [info, warning, critical]
+        source:
+          type: string
+          enum: [lint, architect]
+        ruleId: { type: ["string", "null"] }
+        message: { type: string }
+        suggestion: { type: ["string", "null"] }
+        status:
+          type: string
+          enum: [open, resolved, dismissed]
+        createdAt: { type: string, format: date-time }
+
+    FindingUpdate:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [open, resolved, dismissed]
+
+    ArchitectMessage:
+      type: object
+      required: [id, diagramId, role, content, actions, createdAt]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        role:
+          type: string
+          enum: [user, assistant, event]
+          description: event = system note such as "You changed order_total to real"
+        content: { type: string, description: Markdown }
+        actions:
+          type: array
+          items: { type: string }
+          description: Short descriptions of changes the architect applied in this turn
+        createdAt: { type: string, format: date-time }
+
+    ArchitectMessageInput:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string, minLength: 1 }
+        focusEntityId: { type: ["integer", "null"], description: "Entity currently selected in the diagram, for context" }
+
+    ArchitectReply:
+      type: object
+      required: [messages, appliedChanges]
+      properties:
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/ArchitectMessage" }
+        appliedChanges:
+          type: array
+          items: { $ref: "#/components/schemas/ChangeEntry" }
+
+    Decision:
+      type: object
+      required: [id, diagramId, objectName, title, rationale, createdAt]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        entityId: { type: ["integer", "null"] }
+        attributeId: { type: ["integer", "null"] }
+        objectName: { type: string }
+        title: { type: string }
+        rationale: { type: string }
+        practiceRef: { type: ["string", "null"], description: "Best practice this decision follows" }
+        createdAt: { type: string, format: date-time }
+
+    PhysicalConversionInput:
+      type: object
+      required: [targetId]
+      properties:
+        targetId: { type: string }
+        name: { type: string }
+        outputFormat: { type: string }
+        applyKimball: { type: boolean, description: "Ask the architect to apply Kimball dimensional modeling where appropriate" }
+        instructions: { type: string, description: "Extra guidance for the architect" }
+
+    GeneratedOutput:
+      type: object
+      required: [format, label, language, fileName, content, formats]
+      properties:
+        format: { type: string }
+        label: { type: string }
+        language: { type: string, description: "sql | python | json ..." }
+        fileName: { type: string }
+        content: { type: string }
+        formats:
+          type: array
+          items: { $ref: "#/components/schemas/OutputFormat" }
+
+    OutputFormat:
+      type: object
+      required: [id, label, language]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        language: { type: string }
+
+    Target:
+      type: object
+      required: [id, name, family, description, outputFormats, practiceCount, enabledPracticeCount, diagramCount]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        family: { type: string }
+        description: { type: string }
+        outputFormats:
+          type: array
+          items: { $ref: "#/components/schemas/OutputFormat" }
+        practiceCount: { type: integer }
+        enabledPracticeCount: { type: integer }
+        diagramCount: { type: integer }
+
+    TypeMapping:
+      type: object
+      required: [logicalType, physicalType]
+      properties:
+        logicalType: { type: string }
+        physicalType: { type: string }
+        notes: { type: string }
+
+    TargetDetail:
+      type: object
+      required: [id, name, family, description, outputFormats, persona, namingConventions, typeMappings, practices, practiceCount, enabledPracticeCount, diagramCount]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        family: { type: string }
+        description: { type: string }
+        outputFormats:
+          type: array
+          items: { $ref: "#/components/schemas/OutputFormat" }
+        persona: { type: string, description: "The architect's role description / system prompt" }
+        namingConventions: { type: string, description: Markdown }
+        typeMappings:
+          type: array
+          items: { $ref: "#/components/schemas/TypeMapping" }
+        practices:
+          type: array
+          items: { $ref: "#/components/schemas/Practice" }
+        practiceCount: { type: integer }
+        enabledPracticeCount: { type: integer }
+        diagramCount: { type: integer }
+
+    TargetUpdate:
+      type: object
+      properties:
+        description: { type: string }
+        persona: { type: string }
+        namingConventions: { type: string }
+        typeMappings:
+          type: array
+          items: { $ref: "#/components/schemas/TypeMapping" }
+
+    Practice:
+      type: object
+      required: [id, targetId, title, category, content, enabled, ordinal]
+      properties:
+        id: { type: integer }
+        targetId: { type: string }
+        title: { type: string }
+        category: { type: string, description: "e.g. naming, types, keys, kimball, performance, partitioning" }
+        content: { type: string, description: Markdown }
+        enabled: { type: boolean }
+        ordinal: { type: integer }
+
+    PracticeInput:
+      type: object
+      required: [title, content]
+      properties:
+        title: { type: string, minLength: 1 }
+        category: { type: string }
+        content: { type: string, minLength: 1 }
+        enabled: { type: boolean }
+
+    PracticeUpdate:
+      type: object
+      properties:
+        title: { type: string, minLength: 1 }
+        category: { type: string }
+        content: { type: string }
+        enabled: { type: boolean }
+        ordinal: { type: integer }
+
+    AiProviderId:
+      type: string
+      enum: [replit, anthropic, openai, bedrock]
+
+    AiSettings:
+      type: object
+      required: [provider, model, configured, hasApiKey, hasAwsCredentials]
+      properties:
+        provider: { $ref: "#/components/schemas/AiProviderId" }
+        model: { type: string }
+        configured: { type: boolean }
+        hasApiKey: { type: boolean }
+        apiKeyHint: { type: ["string", "null"], description: "Last 4 characters of the stored key" }
+        baseUrl: { type: ["string", "null"] }
+        awsRegion: { type: ["string", "null"] }
+        hasAwsCredentials: { type: boolean }
+        updatedAt: { type: ["string", "null"], format: date-time }
+
+    AiSettingsInput:
+      type: object
+      required: [provider, model]
+      properties:
+        provider: { $ref: "#/components/schemas/AiProviderId" }
+        model: { type: string, minLength: 1 }
+        apiKey: { type: string, description: "Omit to keep the stored key" }
+        baseUrl: { type: ["string", "null"] }
+        awsRegion: { type: ["string", "null"] }
+        awsAccessKeyId: { type: string, description: "Omit to keep stored" }
+        awsSecretAccessKey: { type: string, description: "Omit to keep stored" }
+
+    AiProviderInfo:
+      type: object
+      required: [id, name, description, requiresApiKey, requiresAws, suggestedModels]
+      properties:
+        id: { $ref: "#/components/schemas/AiProviderId" }
+        name: { type: string }
+        description: { type: string }
+        requiresApiKey: { type: boolean }
+        requiresAws: { type: boolean }
+        suggestedModels:
+          type: array
+          items: { type: string }
+
+    AiTestResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        latencyMs: { type: ["integer", "null"] }

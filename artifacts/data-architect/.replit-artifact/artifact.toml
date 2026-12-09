@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Data Architect Studio"
+description = "A data modeling and architecture tool modeled on ER/Studio Data Architect. Users import a logical model from DDL or Excel, view and edit it as an ER diagram, and have an AI database-architect agent (one per target technology, starting with PostgreSQL and Azure OneLake/Fabric) convert it into a physical model using target-specific and Kimball best practices. Users edit the physical model in the same diagram, chat with the architect about its decisions, and generate DDL. A settings page configures the AI provider (Anthropic, OpenAI, Bedrock) and keys."
+version = "1.0.0"
+id = "artifacts/data-architect"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25365
+
+[services.development]
+run = "pnpm --filter @workspace/data-architect run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/data-architect", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/data-architect/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25365"
+BASE_PATH = "/"

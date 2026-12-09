@@ -1,0 +1,150 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  useCreateEntity,
+  useUpdateEntity,
+  useDeleteEntity,
+  useCreateAttribute,
+  useUpdateAttribute,
+  useDeleteAttribute,
+  useCreateRelationship,
+  useUpdateRelationship,
+  useDeleteRelationship,
+  useReviewDiagramChanges,
+  getGetDiagramQueryKey,
+  getListDiagramChangesQueryKey,
+  getListDiagramFindingsQueryKey,
+  getListArchitectMessagesQueryKey,
+  getListDiagramDecisionsQueryKey,
+  getGetModelQueryKey,
+} from "@workspace/api-client-react";
+import type { Finding, EntityInput, EntityUpdate, AttributeInput, AttributeUpdate, RelationshipInput, RelationshipUpdate } from "@workspace/api-client-react";
+
+export type Selection =
+  | { type: "entity"; id: number }
+  | { type: "attribute"; id: number; entityId: number }
+  | { type: "relationship"; id: number }
+  | null;
+
+export type WbCtx = {
+  diagramId: number;
+  isPhysical: boolean;
+  selection: Selection;
+  select: (s: Selection) => void;
+  findingsByEntity: Map<number, Finding[]>;
+  findingsByAttr: Map<number, Finding[]>;
+  ops: ReturnType<typeof useDiagramOps>;
+  confirm: (message: string, action: () => void) => void;
+  focusEntity: (id: number) => void;
+  typeSuggestions: string[];
+};
+
+export const WorkbenchContext = createContext<WbCtx | null>(null);
+export function useWb() {
+  const c = useContext(WorkbenchContext);
+  if (!c) throw new Error("no workbench");
+  return c;
+}
+
+export function useInvalidateDiagram(diagramId: number, modelId?: number) {
+  const qc = useQueryClient();
+  return useCallback(() => {
+    qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
+    qc.invalidateQueries({ queryKey: getListDiagramChangesQueryKey(diagramId) });
+    qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
+    qc.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && (q.queryKey[0] as string).startsWith(`/api/diagrams/${diagramId}/output`) });
+    if (modelId) qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
+  }, [qc, diagramId, modelId]);
+}
+
+/** Debounced live review: 4s after the last user edit, ask the architect to review. */
+export function useLiveReview(diagramId: number, enabled: boolean) {
+  const qc = useQueryClient();
+  const review = useReviewDiagramChanges();
+  const mutateRef = useRef(review.mutate);
+  mutateRef.current = review.mutate;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const running = useRef(false);
+  const [armed, setArmed] = useState(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+
+  const fire = useCallback(() => {
+    if (running.current) {
+      timer.current = setTimeout(fire, 2000);
+      return;
+    }
+    setArmed(false);
+    running.current = true;
+    mutateRef.current(
+      { diagramId },
+      {
+        onSettled: () => {
+          running.current = false;
+          qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
+          qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
+          qc.invalidateQueries({ queryKey: getListDiagramDecisionsQueryKey(diagramId) });
+          qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
+          qc.invalidateQueries({ queryKey: getListDiagramChangesQueryKey(diagramId) });
+        },
+      },
+    );
+  }, [diagramId, qc]);
+
+  const touch = useCallback(() => {
+    if (!enabledRef.current) return;
+    if (timer.current) clearTimeout(timer.current);
+    setArmed(true);
+    timer.current = setTimeout(fire, 4000);
+  }, [fire]);
+
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, [diagramId]);
+
+  return { touch, armed, reviewing: review.isPending, error: review.isError };
+}
+
+export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit: () => void) {
+  const ce = useCreateEntity();
+  const ue = useUpdateEntity();
+  const de = useDeleteEntity();
+  const ca = useCreateAttribute();
+  const ua = useUpdateAttribute();
+  const da = useDeleteAttribute();
+  const cr = useCreateRelationship();
+  const ur = useUpdateRelationship();
+  const dr = useDeleteRelationship();
+  const r = useRef({ ce, ue, de, ca, ua, da, cr, ur, dr });
+  r.current = { ce, ue, de, ca, ua, da, cr, ur, dr };
+  const cbs = useRef({ invalidate, onEdit });
+  cbs.current = { invalidate, onEdit };
+  const done = <T,>(after?: (v: T) => void) => ({
+    onSuccess: (v: T) => {
+      cbs.current.invalidate();
+      cbs.current.onEdit();
+      after?.(v);
+    },
+  });
+  const pending = [ce, ue, de, ca, ua, da, cr, ur, dr].some((m) => m.isPending);
+  return {
+    pending,
+    createEntity: (data: EntityInput, after?: (id: number) => void) => r.current.ce.mutate({ diagramId, data }, done((e: { id: number }) => after?.(e.id))),
+    updateEntity: (entityId: number, data: EntityUpdate) => r.current.ue.mutate({ entityId, data }, done()),
+    deleteEntity: (entityId: number, after?: () => void) => r.current.de.mutate({ entityId }, done(() => after?.())),
+    createAttribute: (entityId: number, data: AttributeInput, after?: (id: number) => void) => r.current.ca.mutate({ entityId, data }, done((a: { id: number }) => after?.(a.id))),
+    updateAttribute: (attributeId: number, data: AttributeUpdate) => r.current.ua.mutate({ attributeId, data }, done()),
+    deleteAttribute: (attributeId: number, after?: () => void) => r.current.da.mutate({ attributeId }, done(() => after?.())),
+    createRelationship: (data: RelationshipInput, after?: (id: number) => void) => r.current.cr.mutate({ diagramId, data }, done((x: { id: number }) => after?.(x.id))),
+    updateRelationship: (relationshipId: number, data: RelationshipUpdate) => r.current.ur.mutate({ relationshipId, data }, done()),
+    deleteRelationship: (relationshipId: number, after?: () => void) => r.current.dr.mutate({ relationshipId }, done(() => after?.())),
+  };
+}
+
+export const ROLE_COLOR: Record<string, string> = {
+  entity: "222 47% 13%",
+  fact: "11 88% 50%",
+  dimension: "190 60% 30%",
+  bridge: "262 35% 45%",
+  reference: "38 85% 45%",
+  staging: "222 12% 50%",
+  associative: "152 35% 35%",
+};

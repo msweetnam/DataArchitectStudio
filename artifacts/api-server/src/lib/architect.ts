@@ -1,0 +1,668 @@
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import {
+  db,
+  diagramsTable,
+  findingsTable,
+  architectMessagesTable,
+  decisionsTable,
+  targetsTable,
+  practicesTable,
+  type DiagramRow,
+  type EntityRow,
+  type AttributeRow,
+  type RelationshipRow,
+  type TargetRow,
+  type ChangeRow,
+} from "@workspace/db";
+import { complete, extractJson } from "./ai";
+import {
+  loadDiagramGraph,
+  createEntity,
+  updateEntity,
+  deleteEntity,
+  createAttribute,
+  updateAttribute,
+  deleteAttribute,
+  createRelationship,
+  deleteRelationship,
+  unreviewedUserChanges,
+  markChangesReviewed,
+  getDiagramRow,
+} from "./modelStore";
+import { persistGraph, type GraphTableSpec, type GraphRelSpec } from "./persist";
+import { formatsForFamily } from "./targetPacks";
+import { runLint } from "./lint";
+import { logger } from "./logger";
+
+type Graph = { entities: EntityRow[]; attributes: AttributeRow[]; relationships: RelationshipRow[] };
+
+// ---------------- knowledge + model description ----------------
+
+export async function loadTarget(targetId: string): Promise<TargetRow | null> {
+  const [t] = await db.select().from(targetsTable).where(eq(targetsTable.id, targetId));
+  return t ?? null;
+}
+
+async function knowledgePack(target: TargetRow): Promise<string> {
+  const practices = await db
+    .select()
+    .from(practicesTable)
+    .where(and(eq(practicesTable.targetId, target.id), eq(practicesTable.enabled, true)))
+    .orderBy(asc(practicesTable.ordinal), asc(practicesTable.id));
+  const lines = [
+    `# Target platform: ${target.name}`,
+    target.description,
+    "",
+    "## Naming conventions",
+    target.namingConventions || "(none specified)",
+    "",
+    "## Type mappings (logical -> physical)",
+    ...target.typeMappings.map((m) => `- ${m.logicalType} -> ${m.physicalType}${m.notes ? ` (${m.notes})` : ""}`),
+    "",
+    "## Best practices (follow these; cite them by title in decisions)",
+    ...practices.map((p) => `### ${p.title} [${p.category}]\n${p.content}`),
+  ];
+  return lines.join("\n");
+}
+
+export function describeGraph(g: Graph, opts: { includeDefinitions?: boolean } = {}): string {
+  const attrsBy = new Map<number, AttributeRow[]>();
+  for (const a of g.attributes) {
+    if (!attrsBy.has(a.entityId)) attrsBy.set(a.entityId, []);
+    attrsBy.get(a.entityId)!.push(a);
+  }
+  const ents = new Map(g.entities.map((e) => [e.id, e]));
+  const attrs = new Map(g.attributes.map((a) => [a.id, a]));
+  const fk = new Set<number>();
+  for (const r of g.relationships) for (const p of r.columnPairs ?? []) fk.add(p.childAttributeId);
+  const out: string[] = [];
+  for (const e of g.entities) {
+    const opts2 = Object.entries(e.options ?? {}).map(([k, v]) => `${k}=${v}`).join(", ");
+    out.push(
+      `TABLE ${e.schemaName ? `${e.schemaName}.` : ""}${e.name} [role: ${e.role}${opts2 ? `; ${opts2}` : ""}]${opts.includeDefinitions !== false && e.definition ? ` -- ${e.definition}` : ""}`,
+    );
+    for (const a of (attrsBy.get(e.id) ?? []).sort((x, y) => x.ordinal - y.ordinal || x.id - y.id)) {
+      const flags = [a.isPrimaryKey ? "PK" : "", fk.has(a.id) ? "FK" : "", a.isUnique ? "UQ" : "", a.nullable ? "NULL" : "NOT NULL"]
+        .filter(Boolean)
+        .join(" ");
+      out.push(
+        `  - ${a.name} ${a.dataType} ${flags}${a.defaultValue ? ` DEFAULT ${a.defaultValue}` : ""}${opts.includeDefinitions !== false && a.definition ? ` -- ${a.definition}` : ""}`,
+      );
+    }
+  }
+  for (const r of g.relationships) {
+    const p = ents.get(r.parentEntityId);
+    const c = ents.get(r.childEntityId);
+    if (!p || !c) continue;
+    const pairs = (r.columnPairs ?? [])
+      .map((x) => `${c.name}.${attrs.get(x.childAttributeId)?.name} = ${p.name}.${attrs.get(x.parentAttributeId)?.name}`)
+      .join(" AND ");
+    out.push(
+      `REL ${p.name} -> ${c.name} (${r.identifying ? "identifying" : "non-identifying"}, child ${r.cardinality}${r.parentOptional ? ", parent optional" : ""})${pairs ? ` ON ${pairs}` : ""}`,
+    );
+  }
+  return out.join("\n") || "(empty model)";
+}
+
+// ---------------- object resolution ----------------
+
+function findEntity(g: Graph, ref: string | undefined | null): EntityRow | null {
+  if (!ref) return null;
+  const r = ref.trim().toLowerCase();
+  return (
+    g.entities.find((e) => `${e.schemaName ?? ""}.${e.name}`.toLowerCase() === r) ??
+    g.entities.find((e) => e.name.toLowerCase() === r) ??
+    g.entities.find((e) => e.name.toLowerCase() === r.split(".").pop()) ??
+    null
+  );
+}
+
+function resolveObject(g: Graph, ref: string | undefined | null): { entityId: number | null; attributeId: number | null } {
+  if (!ref) return { entityId: null, attributeId: null };
+  const whole = findEntity(g, ref);
+  if (whole) return { entityId: whole.id, attributeId: null };
+  const parts = ref.split(".");
+  if (parts.length >= 2) {
+    const col = parts.pop()!.toLowerCase();
+    const e = findEntity(g, parts.join("."));
+    if (e) {
+      const a = g.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === col);
+      return { entityId: e.id, attributeId: a?.id ?? null };
+    }
+  }
+  return { entityId: null, attributeId: null };
+}
+
+// ---------------- shared response handling ----------------
+
+type AiDecision = { object?: string; title?: string; rationale?: string; practice?: string | null };
+type AiFinding = { object?: string; severity?: string; message?: string; suggestion?: string | null };
+
+async function saveDecisions(diagramId: number, g: Graph, decisions: AiDecision[] | undefined) {
+  const rows = (decisions ?? [])
+    .filter((d) => d.title && d.rationale)
+    .map((d) => {
+      const o = resolveObject(g, d.object);
+      return {
+        diagramId,
+        entityId: o.entityId,
+        attributeId: o.attributeId,
+        objectName: d.object || "model",
+        title: d.title!.slice(0, 300),
+        rationale: d.rationale!,
+        practiceRef: d.practice ?? null,
+      };
+    });
+  if (rows.length) await db.insert(decisionsTable).values(rows);
+}
+
+async function saveArchitectFindings(diagramId: number, g: Graph, findings: AiFinding[] | undefined) {
+  const list = (findings ?? []).filter((f) => f.message);
+  if (!list.length) return;
+  const rows = list.map((f) => {
+    const o = resolveObject(g, f.object);
+    const sev = ["info", "warning", "critical"].includes(f.severity ?? "") ? f.severity! : "warning";
+    return {
+      diagramId,
+      entityId: o.entityId,
+      attributeId: o.attributeId,
+      severity: sev,
+      source: "architect",
+      ruleId: null,
+      message: f.message!,
+      suggestion: f.suggestion ?? null,
+      status: "open",
+    };
+  });
+  // Replace earlier open architect flags on the same objects so they don't pile up.
+  const attrIds = rows.map((r) => r.attributeId).filter((x): x is number => x !== null);
+  const entOnly = rows.filter((r) => r.attributeId === null && r.entityId !== null).map((r) => r.entityId!);
+  if (attrIds.length) {
+    await db
+      .delete(findingsTable)
+      .where(
+        and(
+          eq(findingsTable.diagramId, diagramId),
+          eq(findingsTable.source, "architect"),
+          eq(findingsTable.status, "open"),
+          inArray(findingsTable.attributeId, attrIds),
+        ),
+      );
+  }
+  if (entOnly.length) {
+    const existing = await db
+      .select()
+      .from(findingsTable)
+      .where(and(eq(findingsTable.diagramId, diagramId), eq(findingsTable.source, "architect"), eq(findingsTable.status, "open")));
+    const del = existing.filter((f) => f.attributeId === null && f.entityId !== null && entOnly.includes(f.entityId)).map((f) => f.id);
+    if (del.length) await db.delete(findingsTable).where(inArray(findingsTable.id, del));
+  }
+  await db.insert(findingsTable).values(rows);
+}
+
+async function addMessage(diagramId: number, role: "user" | "assistant" | "event", content: string, actions: string[] = []) {
+  const [m] = await db.insert(architectMessagesTable).values({ diagramId, role, content, actions }).returning();
+  return m!;
+}
+
+// ---------------- operations ----------------
+
+type AiColumn = {
+  name: string;
+  type: string;
+  nullable?: boolean;
+  pk?: boolean;
+  unique?: boolean;
+  default?: string | null;
+  definition?: string;
+  source?: string | null;
+};
+
+type AiOp =
+  | { op: "add_table"; table: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string>; columns?: AiColumn[] }
+  | { op: "update_table"; table: string; set: { name?: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string> } }
+  | { op: "drop_table"; table: string }
+  | { op: "add_column"; table: string; column: AiColumn }
+  | { op: "update_column"; table: string; column: string; set: { name?: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string | null; definition?: string } }
+  | { op: "drop_column"; table: string; column: string }
+  | { op: "add_relationship"; parent: string; child: string; identifying?: boolean; cardinality?: string; parentOptional?: boolean; columns?: [string, string][] }
+  | { op: "drop_relationship"; parent: string; child: string };
+
+const ROLES = ["entity", "fact", "dimension", "bridge", "reference", "staging", "associative"];
+const CARDS = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
+
+async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ changes: ChangeRow[]; errors: string[] }> {
+  const changes: ChangeRow[] = [];
+  const errors: string[] = [];
+  for (const op of ops) {
+    const g = await loadDiagramGraph(diagramId);
+    try {
+      switch (op.op) {
+        case "add_table": {
+          if (findEntity(g, op.table)) throw new Error(`table ${op.table} already exists`);
+          const r = await createEntity(
+            diagramId,
+            {
+              name: op.table,
+              schemaName: op.schema ?? null,
+              role: ROLES.includes(op.role ?? "") ? op.role : "entity",
+              definition: op.definition ?? "",
+              options: op.options ?? {},
+            },
+            "architect",
+          );
+          changes.push(r.change);
+          for (const c of op.columns ?? []) {
+            const ar = await createAttribute(
+              r.entity.id,
+              {
+                name: c.name,
+                dataType: c.type,
+                nullable: c.nullable ?? !c.pk,
+                isPrimaryKey: !!c.pk,
+                isUnique: !!c.unique,
+                defaultValue: c.default ?? null,
+                definition: c.definition ?? "",
+              },
+              "architect",
+            );
+            if (ar) changes.push(ar.change);
+          }
+          break;
+        }
+        case "update_table": {
+          const e = findEntity(g, op.table);
+          if (!e) throw new Error(`table ${op.table} not found`);
+          const s = op.set ?? {};
+          const r = await updateEntity(
+            e.id,
+            {
+              ...(s.name ? { name: s.name } : {}),
+              ...(s.schema !== undefined ? { schemaName: s.schema } : {}),
+              ...(s.role && ROLES.includes(s.role) ? { role: s.role } : {}),
+              ...(s.definition !== undefined ? { definition: s.definition } : {}),
+              ...(s.options ? { options: { ...(e.options ?? {}), ...s.options } } : {}),
+            },
+            "architect",
+          );
+          if (r?.change) changes.push(r.change);
+          break;
+        }
+        case "drop_table": {
+          const e = findEntity(g, op.table);
+          if (!e) throw new Error(`table ${op.table} not found`);
+          const r = await deleteEntity(e.id, "architect");
+          if (r) changes.push(r.change);
+          break;
+        }
+        case "add_column": {
+          const e = findEntity(g, op.table);
+          if (!e) throw new Error(`table ${op.table} not found`);
+          const c = op.column;
+          if (g.attributes.some((a) => a.entityId === e.id && a.name.toLowerCase() === c.name.toLowerCase()))
+            throw new Error(`column ${op.table}.${c.name} already exists`);
+          const r = await createAttribute(
+            e.id,
+            {
+              name: c.name,
+              dataType: c.type,
+              nullable: c.nullable ?? !c.pk,
+              isPrimaryKey: !!c.pk,
+              isUnique: !!c.unique,
+              defaultValue: c.default ?? null,
+              definition: c.definition ?? "",
+            },
+            "architect",
+          );
+          if (r) changes.push(r.change);
+          break;
+        }
+        case "update_column": {
+          const e = findEntity(g, op.table);
+          const a = e && g.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === op.column.toLowerCase());
+          if (!a) throw new Error(`column ${op.table}.${op.column} not found`);
+          const s = op.set ?? {};
+          const r = await updateAttribute(
+            a.id,
+            {
+              ...(s.name ? { name: s.name } : {}),
+              ...(s.type ? { dataType: s.type } : {}),
+              ...(s.nullable !== undefined ? { nullable: s.nullable } : {}),
+              ...(s.pk !== undefined ? { isPrimaryKey: s.pk } : {}),
+              ...(s.unique !== undefined ? { isUnique: s.unique } : {}),
+              ...(s.default !== undefined ? { defaultValue: s.default } : {}),
+              ...(s.definition !== undefined ? { definition: s.definition } : {}),
+            },
+            "architect",
+          );
+          if (r?.change) changes.push(r.change);
+          break;
+        }
+        case "drop_column": {
+          const e = findEntity(g, op.table);
+          const a = e && g.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === op.column.toLowerCase());
+          if (!a) throw new Error(`column ${op.table}.${op.column} not found`);
+          const r = await deleteAttribute(a.id, "architect");
+          if (r) changes.push(r.change);
+          break;
+        }
+        case "add_relationship": {
+          const p = findEntity(g, op.parent);
+          const c = findEntity(g, op.child);
+          if (!p || !c) throw new Error(`relationship ${op.parent} -> ${op.child}: table not found`);
+          let columnPairs: { parentAttributeId: number; childAttributeId: number }[] | undefined;
+          if (op.columns?.length) {
+            columnPairs = [];
+            for (const [pc, cc] of op.columns) {
+              const pa = g.attributes.find((a) => a.entityId === p.id && a.name.toLowerCase() === pc.toLowerCase());
+              const ca = g.attributes.find((a) => a.entityId === c.id && a.name.toLowerCase() === cc.toLowerCase());
+              if (pa && ca) columnPairs.push({ parentAttributeId: pa.id, childAttributeId: ca.id });
+            }
+          }
+          const r = await createRelationship(
+            diagramId,
+            {
+              parentEntityId: p.id,
+              childEntityId: c.id,
+              identifying: op.identifying ?? false,
+              cardinality: CARDS.includes(op.cardinality ?? "") ? op.cardinality : "zero-or-more",
+              parentOptional: op.parentOptional ?? false,
+              ...(columnPairs?.length ? { columnPairs } : {}),
+            },
+            "architect",
+          );
+          changes.push(r.change);
+          break;
+        }
+        case "drop_relationship": {
+          const p = findEntity(g, op.parent);
+          const c = findEntity(g, op.child);
+          const rel = p && c && g.relationships.find((r) => r.parentEntityId === p.id && r.childEntityId === c.id);
+          if (!rel) throw new Error(`relationship ${op.parent} -> ${op.child} not found`);
+          const r = await deleteRelationship(rel.id, "architect");
+          if (r) changes.push(r.change);
+          break;
+        }
+        default:
+          throw new Error(`unknown operation ${(op as { op: string }).op}`);
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  return { changes, errors };
+}
+
+const OPS_SPEC = `Operations you may return (applied in order; reference tables by name, columns by name):
+- {"op":"add_table","table":"name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","options":{"partitionBy":"..."},"columns":[{"name":"...","type":"physical type","nullable":false,"pk":true,"unique":false,"default":null,"definition":"..."}]}
+- {"op":"update_table","table":"name","set":{"name?":"...","schema?":"...","role?":"...","definition?":"...","options?":{}}}
+- {"op":"drop_table","table":"name"}
+- {"op":"add_column","table":"name","column":{...same as above}}
+- {"op":"update_column","table":"name","column":"name","set":{"name?":"...","type?":"...","nullable?":true,"pk?":false,"unique?":false,"default?":null,"definition?":"..."}}
+- {"op":"drop_column","table":"name","column":"name"}
+- {"op":"add_relationship","parent":"table","child":"table","identifying":false,"cardinality":"zero-or-more|one-or-more|zero-or-one|exactly-one","parentOptional":false,"columns":[["parent_col","child_col"]]}  (omit columns to migrate the parent's primary key into the child automatically)
+- {"op":"drop_relationship","parent":"table","child":"table"}`;
+
+function architectSystem(target: TargetRow, pack: string, d: DiagramRow) {
+  const fmt = formatsForFamily(target.family).find((f) => f.id === d.outputFormat);
+  return `${target.persona}
+
+You are the target architect for "${target.name}" inside Data Architect Studio, an ER/Studio-style data modeling tool. You own this physical model together with the user. The user edits the diagram directly and talks with you in chat.
+${fmt ? `This physical model will be generated as: ${fmt.label}.` : ""}
+
+${pack}
+
+Rules:
+- Ground every recommendation in the target's best practices above. Cite the practice title when relevant.
+- Be concise and specific. Use Markdown. Refer to columns as table.column in backticks.
+- When the user asks for a change, make it with operations. When a requested change conflicts with best practice, you may still make it if the user insists, but say what the trade-off is.
+- Never invent tables or columns that you are not adding with an operation.
+- Respond with a single JSON object only, no prose outside JSON.`;
+}
+
+// ---------------- conversion ----------------
+
+type ConversionResult = {
+  summary?: string;
+  approach?: string;
+  tables?: {
+    name: string;
+    schema?: string | null;
+    role?: string;
+    definition?: string;
+    source?: string | null;
+    options?: Record<string, string>;
+    columns?: AiColumn[];
+  }[];
+  relationships?: {
+    parent: string;
+    child: string;
+    identifying?: boolean;
+    cardinality?: string;
+    parentOptional?: boolean;
+    columns?: [string, string][];
+  }[];
+  decisions?: AiDecision[];
+  findings?: AiFinding[];
+};
+
+export async function runConversion(opts: {
+  physicalDiagramId: number;
+  logicalDiagramId: number;
+  target: TargetRow;
+  applyKimball: boolean;
+  instructions?: string;
+}): Promise<void> {
+  const { physicalDiagramId, logicalDiagramId, target } = opts;
+  const log = logger.child({ physicalDiagramId, target: target.id });
+  try {
+    const d = (await getDiagramRow(physicalDiagramId))!;
+    const logical = await loadDiagramGraph(logicalDiagramId);
+    if (!logical.entities.length) throw new Error("The logical model is empty. Add entities before converting.");
+    const pack = await knowledgePack(target);
+    const system = architectSystem(target, pack, d);
+    const prompt = `Convert this LOGICAL model into a PHYSICAL model for ${target.name}.
+
+${opts.applyKimball ? "The user asked you to apply Kimball dimensional modeling where appropriate: identify facts and dimensions, declare fact grain in the table definition, add surrogate keys, SCD columns and a date dimension as your practices describe." : "Decide based on the practices whether dimensional modeling fits. If the model is transactional, keep it normalized and only apply physical best practices."}
+${opts.instructions ? `\nAdditional instructions from the user:\n${opts.instructions}\n` : ""}
+LOGICAL MODEL:
+${describeGraph(logical)}
+
+Return JSON with this shape:
+{
+  "approach": "one sentence: normalized vs dimensional and why",
+  "summary": "Markdown message to the user (5-12 lines): what you built, the key decisions, and anything they should look at",
+  "tables": [{"name":"physical_name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}]}],
+  "relationships": [{"parent":"physical_parent","child":"physical_child","identifying":false,"cardinality":"zero-or-more","parentOptional":false,"columns":[["parent_col","child_col"]]}],
+  "decisions": [{"object":"table or table.column","title":"short decision","rationale":"why, 1-2 sentences","practice":"practice title or null"}],
+  "findings": [{"object":"table or table.column","severity":"info|warning|critical","message":"open question or risk for the user","suggestion":"..."}]
+}
+Every column must be listed (including foreign key columns). Record 6-25 decisions covering the important choices (type mappings with precision implications, keys, naming changes, SCD, partitioning, denormalization). Only add findings for genuine open questions.`;
+
+    const text = await complete({ system, prompt, maxOutputTokens: 32000 });
+    const parsed = extractJson<ConversionResult>(text);
+    if (!parsed?.tables?.length) {
+      log.warn({ preview: text.slice(0, 400) }, "Architect returned no usable tables");
+      throw new Error("The architect did not return a usable model. Try again or pick a different model in Settings.");
+    }
+
+    const logicalByName = new Map(logical.entities.map((e) => [e.name.toLowerCase(), e]));
+    const tables: GraphTableSpec[] = parsed.tables.map((t) => {
+      const src = t.source ? logicalByName.get(t.source.toLowerCase()) : undefined;
+      return {
+        name: t.name,
+        schemaName: t.schema ?? null,
+        definition: t.definition ?? "",
+        role: ROLES.includes(t.role ?? "") ? t.role : "entity",
+        options: t.options ?? {},
+        sourceEntityId: src?.id ?? null,
+        columns: (t.columns ?? []).map((c) => {
+          let sourceAttributeId: number | null = null;
+          if (c.source) {
+            const [en, an] = c.source.split(".");
+            const se = en ? logicalByName.get(en.toLowerCase()) : undefined;
+            const sa = se && an ? logical.attributes.find((a) => a.entityId === se.id && a.name.toLowerCase() === an.toLowerCase()) : undefined;
+            sourceAttributeId = sa?.id ?? null;
+          }
+          return {
+            name: c.name,
+            dataType: c.type,
+            nullable: c.nullable ?? !c.pk,
+            isPrimaryKey: !!c.pk,
+            isUnique: !!c.unique,
+            defaultValue: c.default ?? null,
+            definition: c.definition ?? "",
+            sourceAttributeId,
+          };
+        }),
+      };
+    });
+    const qn = (name: string) => {
+      const t = tables.find((x) => x.name.toLowerCase() === name.toLowerCase() || `${x.schemaName}.${x.name}`.toLowerCase() === name.toLowerCase());
+      return t ? (t.schemaName ? `${t.schemaName}.${t.name}` : t.name) : name;
+    };
+    const rels: GraphRelSpec[] = (parsed.relationships ?? []).map((r) => ({
+      name: null,
+      parentTable: qn(r.parent),
+      childTable: qn(r.child),
+      parentColumns: (r.columns ?? []).map((c) => c[0]),
+      childColumns: (r.columns ?? []).map((c) => c[1]),
+      identifying: r.identifying,
+      cardinality: CARDS.includes(r.cardinality ?? "") ? r.cardinality : "zero-or-more",
+      parentOptional: r.parentOptional,
+    }));
+
+    const res = await persistGraph(physicalDiagramId, tables, rels);
+    const g = await loadDiagramGraph(physicalDiagramId);
+    await saveDecisions(physicalDiagramId, g, parsed.decisions);
+    await saveArchitectFindings(physicalDiagramId, g, parsed.findings);
+    const summary =
+      (parsed.summary ?? `I converted the logical model into ${res.entityCount} tables for ${target.name}.`) +
+      (parsed.approach ? `\n\n**Approach:** ${parsed.approach}` : "") +
+      (res.warnings.length ? `\n\n_Notes: ${res.warnings.slice(0, 5).join("; ")}_` : "");
+    await addMessage(physicalDiagramId, "assistant", summary, [
+      `Created ${res.entityCount} tables and ${res.relationshipCount} relationships`,
+      `Recorded ${(parsed.decisions ?? []).length} design decisions`,
+    ]);
+    await db.update(diagramsTable).set({ status: "ready", statusMessage: null }).where(eq(diagramsTable.id, physicalDiagramId));
+    await runLint((await getDiagramRow(physicalDiagramId))!, target.family);
+    log.info({ tables: res.entityCount }, "Conversion complete");
+  } catch (err) {
+    const { describeAiError } = await import("./ai");
+    const message = describeAiError(err);
+    log.error({ err }, "Conversion failed");
+    await db
+      .update(diagramsTable)
+      .set({ status: "failed", statusMessage: message })
+      .where(eq(diagramsTable.id, physicalDiagramId));
+  }
+}
+
+// ---------------- chat ----------------
+
+type ChatResult = { reply?: string; operations?: AiOp[]; decisions?: AiDecision[]; findings?: AiFinding[] };
+
+async function contextFor(d: DiagramRow) {
+  if (!d.targetId) return null;
+  const target = await loadTarget(d.targetId);
+  if (!target) return null;
+  return { target, pack: await knowledgePack(target) };
+}
+
+function logicalSystem() {
+  return `You are a senior data modeler helping with a LOGICAL data model in Data Architect Studio, an ER/Studio-style modeling tool. Focus on business entities, keys, normalization (3NF), relationships, clear definitions, and platform-neutral logical types (Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID). Be concise and use Markdown. Respond with a single JSON object only.`;
+}
+
+export async function chat(diagramId: number, content: string, focusEntityId: number | null) {
+  const d = (await getDiagramRow(diagramId))!;
+  const ctx = await contextFor(d);
+  const userMsg = await addMessage(diagramId, "user", content);
+  const g = await loadDiagramGraph(diagramId);
+  const history = (
+    await db
+      .select()
+      .from(architectMessagesTable)
+      .where(eq(architectMessagesTable.diagramId, diagramId))
+      .orderBy(desc(architectMessagesTable.id))
+      .limit(21)
+  )
+    .reverse()
+    .filter((m) => m.id !== userMsg.id);
+  const decisions = await db
+    .select()
+    .from(decisionsTable)
+    .where(eq(decisionsTable.diagramId, diagramId))
+    .orderBy(desc(decisionsTable.id))
+    .limit(40);
+  const focus = focusEntityId ? g.entities.find((e) => e.id === focusEntityId) : undefined;
+
+  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : logicalSystem();
+  const prompt = `CURRENT MODEL (${d.kind}):
+${describeGraph(g)}
+
+${decisions.length ? `DECISIONS YOU RECORDED EARLIER:\n${decisions.map((x) => `- ${x.objectName}: ${x.title}`).join("\n")}\n` : ""}
+CONVERSATION SO FAR:
+${history.map((m) => `[${m.role}] ${m.content}`).join("\n\n") || "(none)"}
+${focus ? `\nThe user currently has table ${focus.name} selected.` : ""}
+
+USER: ${content}
+
+${OPS_SPEC}
+
+Return JSON:
+{"reply":"Markdown answer to the user","operations":[...],"decisions":[{"object":"table.column","title":"...","rationale":"...","practice":"... or null"}],"findings":[{"object":"...","severity":"info|warning|critical","message":"...","suggestion":"..."}]}
+Only include operations when the user asked for a change (or clearly agreed to your proposal). Add decisions for changes you make.`;
+
+  const text = await complete({ system, prompt, maxOutputTokens: 16000 });
+  const parsed = extractJson<ChatResult>(text) ?? { reply: text };
+  const { changes, errors } = await applyOperations(diagramId, parsed.operations ?? []);
+  const g2 = await loadDiagramGraph(diagramId);
+  await saveDecisions(diagramId, g2, parsed.decisions);
+  await saveArchitectFindings(diagramId, g2, parsed.findings);
+  if (changes.length) await runLint((await getDiagramRow(diagramId))!, ctx?.target.family ?? null);
+  const reply =
+    (parsed.reply ?? "Done.") + (errors.length ? `\n\n_Some changes could not be applied: ${errors.join("; ")}_` : "");
+  const assistant = await addMessage(diagramId, "assistant", reply, changes.map((c) => c.summary));
+  return { messages: [userMsg, assistant], changes };
+}
+
+// ---------------- live review ----------------
+
+type ReviewResult = { reply?: string | null; findings?: AiFinding[]; resolved?: string[] };
+
+export async function review(diagramId: number) {
+  const d = (await getDiagramRow(diagramId))!;
+  const pending = await unreviewedUserChanges(diagramId);
+  if (!pending.length) return { messages: [], changes: [] as ChangeRow[] };
+  await markChangesReviewed(pending.map((c) => c.id));
+  const ctx = await contextFor(d);
+  const g = await loadDiagramGraph(diagramId);
+  const summaries = pending.filter((c) => !c.undone).map((c) => c.summary);
+  if (!summaries.length) return { messages: [], changes: [] as ChangeRow[] };
+
+  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : logicalSystem();
+  const prompt = `The user just edited the model directly in the diagram. Their edits:
+${summaries.map((s) => `- ${s}`).join("\n")}
+
+CURRENT MODEL (${d.kind}):
+${describeGraph(g)}
+
+Review ONLY these edits against the best practices. If an edit is fine, stay silent about it. If an edit is questionable (wrong type for the data, lost precision, naming convention break, missing key/index, nullability that contradicts the relationship, Kimball violation), push back briefly: say what concerns you, why, and propose the alternative as a question. Do NOT change the model yourself.
+
+Return JSON:
+{"reply": "short Markdown message to the user, or null if every edit is fine", "findings":[{"object":"table.column","severity":"info|warning|critical","message":"...","suggestion":"..."}]}`;
+
+  const text = await complete({ system, prompt, maxOutputTokens: 4000 });
+  const parsed = extractJson<ReviewResult>(text);
+  if (!parsed) return { messages: [], changes: [] as ChangeRow[] };
+  await saveArchitectFindings(diagramId, g, parsed.findings);
+  const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "";
+  if (!reply || /^(null|none|ok)$/i.test(reply)) return { messages: [], changes: [] as ChangeRow[] };
+  const ev = await addMessage(
+    diagramId,
+    "event",
+    summaries.length === 1 ? `You edited the model: ${summaries[0]}` : `You made ${summaries.length} edits:\n${summaries.map((s) => `- ${s}`).join("\n")}`,
+  );
+  const msg = await addMessage(diagramId, "assistant", reply);
+  return { messages: [ev, msg], changes: [] as ChangeRow[] };
+}
