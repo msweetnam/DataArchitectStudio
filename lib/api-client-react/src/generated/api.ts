@@ -36,6 +36,10 @@ import type {
   AttributeInput,
   AttributeUpdate,
   ChangeEntry,
+  CompareIgnoreInput,
+  CompareKeysInput,
+  ComparePairInput,
+  CompareResult,
   Constraint,
   ConstraintInput,
   ConstraintUpdate,
@@ -67,15 +71,19 @@ import type {
   Practice,
   PracticeInput,
   PracticeUpdate,
+  PushApplyInput,
+  PushPreview,
   Relationship,
   RelationshipInput,
   RelationshipUpdate,
   Submodel,
   SubmodelInput,
   SubmodelUpdate,
+  SyncResult,
   Target,
   TargetDetail,
-  TargetUpdate
+  TargetUpdate,
+  UndoBatchInput
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -3370,6 +3378,545 @@ export function useListDiagramDecisions<TData = Awaited<ReturnType<typeof listDi
 
 
 
+
+export const getCompareDiagramUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare`
+}
+
+/**
+ * @summary Compare a physical diagram with its logical source diagram.
+ */
+export const compareDiagram = async (diagramId: number, options?: Parameters<typeof customFetch>[1]): Promise<CompareResult> => {
+
+  return customFetch<CompareResult>(getCompareDiagramUrl(diagramId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCompareDiagramQueryKey = (diagramId: number,) => {
+    return [
+    `/api/diagrams/${diagramId}/compare`
+    ] as const;
+    }
+
+
+export const getCompareDiagramQueryOptions = <TData = Awaited<ReturnType<typeof compareDiagram>>, TError = ErrorType<ErrorResponse>>(diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof compareDiagram>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCompareDiagramQueryKey(diagramId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof compareDiagram>>> = ({ signal }) => compareDiagram(diagramId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: diagramId !== null && diagramId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof compareDiagram>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CompareDiagramQueryResult = NonNullable<Awaited<ReturnType<typeof compareDiagram>>>
+export type CompareDiagramQueryError = ErrorType<ErrorResponse>
+
+
+/** @summary Compare a physical diagram with its logical source diagram. */
+export function useCompareDiagram<TData = Awaited<ReturnType<typeof compareDiagram>>, TError = ErrorType<ErrorResponse>>(
+ diagramId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof compareDiagram>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof compareDiagram>>,
+          TError,
+          Awaited<ReturnType<typeof compareDiagram>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Compare a physical diagram with its logical source diagram. */
+export function useCompareDiagram<TData = Awaited<ReturnType<typeof compareDiagram>>, TError = ErrorType<ErrorResponse>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof compareDiagram>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof compareDiagram>>,
+          TError,
+          Awaited<ReturnType<typeof compareDiagram>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Compare a physical diagram with its logical source diagram. */
+export function useCompareDiagram<TData = Awaited<ReturnType<typeof compareDiagram>>, TError = ErrorType<ErrorResponse>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof compareDiagram>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Compare a physical diagram with its logical source diagram. */
+export function useCompareDiagram<TData = Awaited<ReturnType<typeof compareDiagram>>, TError = ErrorType<ErrorResponse>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof compareDiagram>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCompareDiagramQueryOptions(diagramId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSetCompareIgnoredUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare/ignore`
+}
+
+/**
+ * @summary Ignore or un-ignore differences. An ignore lapses when either side's values change.
+ */
+export const setCompareIgnored = async (diagramId: number,
+    compareIgnoreInput: CompareIgnoreInput, options?: Parameters<typeof customFetch>[1]): Promise<CompareResult> => {
+
+  return customFetch<CompareResult>(getSetCompareIgnoredUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(compareIgnoreInput)
+  }
+);}
+
+
+
+
+
+export const getSetCompareIgnoredMutationKey = () => ['setCompareIgnored'] as const;
+
+export const getSetCompareIgnoredMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCompareIgnored>>, TError,SetCompareIgnoredMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setCompareIgnored>>, TError,SetCompareIgnoredMutationVariables, TContext> => {
+
+const mutationKey = getSetCompareIgnoredMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setCompareIgnored>>, SetCompareIgnoredMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  setCompareIgnored(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetCompareIgnoredMutationResult = NonNullable<Awaited<ReturnType<typeof setCompareIgnored>>>
+    export type SetCompareIgnoredMutationBody = BodyType<CompareIgnoreInput>
+    export type SetCompareIgnoredMutationError = ErrorType<ErrorResponse>
+    export type SetCompareIgnoredMutationVariables = {diagramId: number;data: BodyType<CompareIgnoreInput>}
+
+    /** @summary Ignore or un-ignore differences. An ignore lapses when either side's values change. */
+export const useSetCompareIgnored = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCompareIgnored>>, TError,SetCompareIgnoredMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setCompareIgnored>>,
+        TError,
+        SetCompareIgnoredMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetCompareIgnoredMutationOptions(options), queryClient);
+    }
+
+export const getSetComparePairUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare/pair`
+}
+
+/**
+ * @summary Manually pair two objects, unpair a match, or reset to automatic matching.
+ */
+export const setComparePair = async (diagramId: number,
+    comparePairInput: ComparePairInput, options?: Parameters<typeof customFetch>[1]): Promise<CompareResult> => {
+
+  return customFetch<CompareResult>(getSetComparePairUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(comparePairInput)
+  }
+);}
+
+
+
+
+
+export const getSetComparePairMutationKey = () => ['setComparePair'] as const;
+
+export const getSetComparePairMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setComparePair>>, TError,SetComparePairMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setComparePair>>, TError,SetComparePairMutationVariables, TContext> => {
+
+const mutationKey = getSetComparePairMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setComparePair>>, SetComparePairMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  setComparePair(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetComparePairMutationResult = NonNullable<Awaited<ReturnType<typeof setComparePair>>>
+    export type SetComparePairMutationBody = BodyType<ComparePairInput>
+    export type SetComparePairMutationError = ErrorType<ErrorResponse>
+    export type SetComparePairMutationVariables = {diagramId: number;data: BodyType<ComparePairInput>}
+
+    /** @summary Manually pair two objects, unpair a match, or reset to automatic matching. */
+export const useSetComparePair = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setComparePair>>, TError,SetComparePairMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setComparePair>>,
+        TError,
+        SetComparePairMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetComparePairMutationOptions(options), queryClient);
+    }
+
+export const getPreviewComparePushUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare/push-preview`
+}
+
+/**
+ * @summary Ask the target architect how to bring the selected logical differences into the physical model. Nothing is applied.
+ */
+export const previewComparePush = async (diagramId: number,
+    compareKeysInput: CompareKeysInput, options?: Parameters<typeof customFetch>[1]): Promise<PushPreview> => {
+
+  return customFetch<PushPreview>(getPreviewComparePushUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(compareKeysInput)
+  }
+);}
+
+
+
+
+
+export const getPreviewComparePushMutationKey = () => ['previewComparePush'] as const;
+
+export const getPreviewComparePushMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewComparePush>>, TError,PreviewComparePushMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewComparePush>>, TError,PreviewComparePushMutationVariables, TContext> => {
+
+const mutationKey = getPreviewComparePushMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewComparePush>>, PreviewComparePushMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  previewComparePush(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewComparePushMutationResult = NonNullable<Awaited<ReturnType<typeof previewComparePush>>>
+    export type PreviewComparePushMutationBody = BodyType<CompareKeysInput>
+    export type PreviewComparePushMutationError = ErrorType<ErrorResponse>
+    export type PreviewComparePushMutationVariables = {diagramId: number;data: BodyType<CompareKeysInput>}
+
+    /** @summary Ask the target architect how to bring the selected logical differences into the physical model. Nothing is applied. */
+export const usePreviewComparePush = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewComparePush>>, TError,PreviewComparePushMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewComparePush>>,
+        TError,
+        PreviewComparePushMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewComparePushMutationOptions(options), queryClient);
+    }
+
+export const getApplyComparePushUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare/push-apply`
+}
+
+/**
+ * @summary Apply an approved push preview to the physical model.
+ */
+export const applyComparePush = async (diagramId: number,
+    pushApplyInput: PushApplyInput, options?: Parameters<typeof customFetch>[1]): Promise<SyncResult> => {
+
+  return customFetch<SyncResult>(getApplyComparePushUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(pushApplyInput)
+  }
+);}
+
+
+
+
+
+export const getApplyComparePushMutationKey = () => ['applyComparePush'] as const;
+
+export const getApplyComparePushMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyComparePush>>, TError,ApplyComparePushMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof applyComparePush>>, TError,ApplyComparePushMutationVariables, TContext> => {
+
+const mutationKey = getApplyComparePushMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyComparePush>>, ApplyComparePushMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  applyComparePush(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplyComparePushMutationResult = NonNullable<Awaited<ReturnType<typeof applyComparePush>>>
+    export type ApplyComparePushMutationBody = BodyType<PushApplyInput>
+    export type ApplyComparePushMutationError = ErrorType<ErrorResponse>
+    export type ApplyComparePushMutationVariables = {diagramId: number;data: BodyType<PushApplyInput>}
+
+    /** @summary Apply an approved push preview to the physical model. */
+export const useApplyComparePush = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyComparePush>>, TError,ApplyComparePushMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof applyComparePush>>,
+        TError,
+        ApplyComparePushMutationVariables,
+        TContext
+      > => {
+      return useMutation(getApplyComparePushMutationOptions(options), queryClient);
+    }
+
+export const getPullCompareChangesUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare/pull`
+}
+
+/**
+ * @summary Copy the selected physical differences into the logical model.
+ */
+export const pullCompareChanges = async (diagramId: number,
+    compareKeysInput: CompareKeysInput, options?: Parameters<typeof customFetch>[1]): Promise<SyncResult> => {
+
+  return customFetch<SyncResult>(getPullCompareChangesUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(compareKeysInput)
+  }
+);}
+
+
+
+
+
+export const getPullCompareChangesMutationKey = () => ['pullCompareChanges'] as const;
+
+export const getPullCompareChangesMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pullCompareChanges>>, TError,PullCompareChangesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof pullCompareChanges>>, TError,PullCompareChangesMutationVariables, TContext> => {
+
+const mutationKey = getPullCompareChangesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pullCompareChanges>>, PullCompareChangesMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  pullCompareChanges(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PullCompareChangesMutationResult = NonNullable<Awaited<ReturnType<typeof pullCompareChanges>>>
+    export type PullCompareChangesMutationBody = BodyType<CompareKeysInput>
+    export type PullCompareChangesMutationError = ErrorType<ErrorResponse>
+    export type PullCompareChangesMutationVariables = {diagramId: number;data: BodyType<CompareKeysInput>}
+
+    /** @summary Copy the selected physical differences into the logical model. */
+export const usePullCompareChanges = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pullCompareChanges>>, TError,PullCompareChangesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof pullCompareChanges>>,
+        TError,
+        PullCompareChangesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPullCompareChangesMutationOptions(options), queryClient);
+    }
+
+export const getUndoCompareBatchUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare/undo`
+}
+
+/**
+ * @summary Undo a push or pull batch and bring its differences back.
+ */
+export const undoCompareBatch = async (diagramId: number,
+    undoBatchInput: UndoBatchInput, options?: Parameters<typeof customFetch>[1]): Promise<SyncResult> => {
+
+  return customFetch<SyncResult>(getUndoCompareBatchUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(undoBatchInput)
+  }
+);}
+
+
+
+
+
+export const getUndoCompareBatchMutationKey = () => ['undoCompareBatch'] as const;
+
+export const getUndoCompareBatchMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoCompareBatch>>, TError,UndoCompareBatchMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof undoCompareBatch>>, TError,UndoCompareBatchMutationVariables, TContext> => {
+
+const mutationKey = getUndoCompareBatchMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof undoCompareBatch>>, UndoCompareBatchMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  undoCompareBatch(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UndoCompareBatchMutationResult = NonNullable<Awaited<ReturnType<typeof undoCompareBatch>>>
+    export type UndoCompareBatchMutationBody = BodyType<UndoBatchInput>
+    export type UndoCompareBatchMutationError = ErrorType<ErrorResponse>
+    export type UndoCompareBatchMutationVariables = {diagramId: number;data: BodyType<UndoBatchInput>}
+
+    /** @summary Undo a push or pull batch and bring its differences back. */
+export const useUndoCompareBatch = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoCompareBatch>>, TError,UndoCompareBatchMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof undoCompareBatch>>,
+        TError,
+        UndoCompareBatchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUndoCompareBatchMutationOptions(options), queryClient);
+    }
 
 export const getGenerateDiagramOutputUrl = (diagramId: number,
     format: string,) => {

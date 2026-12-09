@@ -82,6 +82,11 @@ export interface DiagramSummary {
   entityCount: number;
   relationshipCount: number;
   openFindingCount: number;
+  /**
+     * Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
+     * @nullable
+     */
+  outOfSyncCount?: number | null;
   updatedAt: string;
 }
 
@@ -625,6 +630,210 @@ export interface Decision {
      */
   practiceRef?: string | null;
   createdAt: string;
+}
+
+export interface DiffSide {
+  id: number;
+  name: string;
+  /** @nullable */
+  entityName: string | null;
+  detail: string;
+}
+
+export type DiffPropChangedOn = typeof DiffPropChangedOn[keyof typeof DiffPropChangedOn];
+
+
+export const DiffPropChangedOn = {
+  logical: 'logical',
+  physical: 'physical',
+  both: 'both',
+  none: 'none',
+} as const;
+
+export interface DiffProp {
+  prop: string;
+  label: string;
+  /** @nullable */
+  logical: string | null;
+  /** @nullable */
+  physical: string | null;
+  expected: boolean;
+  changedOn: DiffPropChangedOn;
+}
+
+export type DiffItemKind = typeof DiffItemKind[keyof typeof DiffItemKind];
+
+
+export const DiffItemKind = {
+  entity: 'entity',
+  attribute: 'attribute',
+  relationship: 'relationship',
+  constraint: 'constraint',
+} as const;
+
+export type DiffItemStatus = typeof DiffItemStatus[keyof typeof DiffItemStatus];
+
+
+export const DiffItemStatus = {
+  only_logical: 'only_logical',
+  only_physical: 'only_physical',
+  changed: 'changed',
+} as const;
+
+/**
+ * Which side changed since the last conversion or sync
+ */
+export type DiffItemOrigin = typeof DiffItemOrigin[keyof typeof DiffItemOrigin];
+
+
+export const DiffItemOrigin = {
+  logical: 'logical',
+  physical: 'physical',
+  both: 'both',
+  none: 'none',
+} as const;
+
+/**
+ * @nullable
+ */
+export type DiffItemMatchedBy = typeof DiffItemMatchedBy[keyof typeof DiffItemMatchedBy] | null;
+
+
+export const DiffItemMatchedBy = {
+  lineage: 'lineage',
+  name: 'name',
+  pair: 'pair',
+  columns: 'columns',
+  endpoints: 'endpoints',
+} as const;
+
+export interface DiffItem {
+  key: string;
+  kind: DiffItemKind;
+  status: DiffItemStatus;
+  /** A deliberate architect difference rather than drift */
+  expected: boolean;
+  /** @nullable */
+  expectedReason: string | null;
+  ignored: boolean;
+  /** Which side changed since the last conversion or sync */
+  origin: DiffItemOrigin;
+  /** @nullable */
+  matchedBy: DiffItemMatchedBy;
+  /** @nullable */
+  logicalEntityId: number | null;
+  /** @nullable */
+  physicalEntityId: number | null;
+  logical: DiffSide | null;
+  physical: DiffSide | null;
+  props: DiffProp[];
+}
+
+export interface CompareResult {
+  logicalDiagramId: number;
+  physicalDiagramId: number;
+  logicalName: string;
+  physicalName: string;
+  /** @nullable */
+  targetName: string | null;
+  lastSyncedAt: string;
+  items: DiffItem[];
+}
+
+export interface CompareKeysInput {
+  keys: string[];
+}
+
+export interface CompareIgnoreInput {
+  keys: string[];
+  ignored: boolean;
+}
+
+export type ComparePairInputKind = typeof ComparePairInputKind[keyof typeof ComparePairInputKind];
+
+
+export const ComparePairInputKind = {
+  entity: 'entity',
+  attribute: 'attribute',
+  constraint: 'constraint',
+} as const;
+
+export type ComparePairInputAction = typeof ComparePairInputAction[keyof typeof ComparePairInputAction];
+
+
+export const ComparePairInputAction = {
+  pair: 'pair',
+  unpair: 'unpair',
+  reset: 'reset',
+} as const;
+
+export interface ComparePairInput {
+  kind: ComparePairInputKind;
+  logicalId: number;
+  physicalId: number;
+  action: ComparePairInputAction;
+}
+
+export interface ArchitectDecisionDraft {
+  object: string;
+  title: string;
+  rationale: string;
+  /** @nullable */
+  practice?: string | null;
+}
+
+export type ArchitectFindingDraftSeverity = typeof ArchitectFindingDraftSeverity[keyof typeof ArchitectFindingDraftSeverity];
+
+
+export const ArchitectFindingDraftSeverity = {
+  info: 'info',
+  warning: 'warning',
+  critical: 'critical',
+} as const;
+
+export interface ArchitectFindingDraft {
+  object: string;
+  severity: ArchitectFindingDraftSeverity;
+  message: string;
+  /** @nullable */
+  suggestion?: string | null;
+}
+
+/**
+ * Architect operation (same format the chat uses)
+ */
+export type PushOperationOp = { [key: string]: unknown };
+
+export interface PushOperation {
+  summary: string;
+  /** Architect operation (same format the chat uses) */
+  op: PushOperationOp;
+}
+
+export interface PushPreview {
+  reply: string;
+  operations: PushOperation[];
+  decisions: ArchitectDecisionDraft[];
+  findings: ArchitectFindingDraft[];
+}
+
+export interface PushApplyInput {
+  keys: string[];
+  operations: PushOperation[];
+  decisions: ArchitectDecisionDraft[];
+  findings: ArchitectFindingDraft[];
+  reply: string;
+}
+
+export interface SyncResult {
+  /** Diagram the changes were written to */
+  diagramId: number;
+  changes: ChangeEntry[];
+  errors: string[];
+}
+
+export interface UndoBatchInput {
+  changeIds: number[];
 }
 
 export interface PhysicalConversionInput {

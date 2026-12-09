@@ -28,14 +28,17 @@ import {
   deleteAttribute,
   createRelationship,
   deleteRelationship,
+  updateRelationship,
   unreviewedUserChanges,
   markChangesReviewed,
   getDiagramRow,
   createConstraint,
   deleteConstraint,
   listSubmodels,
+  listDomains,
 } from "./modelStore";
 import { persistGraph, type GraphTableSpec, type GraphRelSpec } from "./persist";
+import { relinkConstraints } from "./compare";
 import { formatsForFamily } from "./targetPacks";
 import { runLint } from "./lint";
 import { logger } from "./logger";
@@ -49,7 +52,7 @@ export async function loadTarget(targetId: string): Promise<TargetRow | null> {
   return t ?? null;
 }
 
-async function knowledgePack(target: TargetRow): Promise<string> {
+export async function knowledgePack(target: TargetRow): Promise<string> {
   const practices = await db
     .select()
     .from(practicesTable)
@@ -150,12 +153,31 @@ function resolveObject(g: Graph, ref: string | undefined | null): { entityId: nu
   return { entityId: null, attributeId: null };
 }
 
+/** Resolve a lineage reference against the logical graph: "Entity", "Entity.Attribute" or "Entity.KeyName". */
+export function resolveSource(
+  logical: Graph | null | undefined,
+  ref: string | null | undefined,
+): { entityId: number | null; attributeId: number | null; constraintId: number | null } {
+  const none = { entityId: null, attributeId: null, constraintId: null };
+  if (!logical || !ref) return none;
+  const whole = findEntity(logical, ref);
+  if (whole) return { ...none, entityId: whole.id };
+  const parts = ref.split(".");
+  if (parts.length < 2) return none;
+  const leaf = parts.pop()!.toLowerCase();
+  const e = findEntity(logical, parts.join("."));
+  if (!e) return none;
+  const a = logical.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === leaf);
+  const c = (logical.constraints ?? []).find((x) => x.entityId === e.id && x.name.toLowerCase() === leaf);
+  return { entityId: e.id, attributeId: a?.id ?? null, constraintId: c?.id ?? null };
+}
+
 // ---------------- shared response handling ----------------
 
-type AiDecision = { object?: string; title?: string; rationale?: string; practice?: string | null };
-type AiFinding = { object?: string; severity?: string; message?: string; suggestion?: string | null };
+export type AiDecision = { object?: string; title?: string; rationale?: string; practice?: string | null };
+export type AiFinding = { object?: string; severity?: string; message?: string; suggestion?: string | null };
 
-async function saveDecisions(diagramId: number, g: Graph, decisions: AiDecision[] | undefined) {
+export async function saveDecisions(diagramId: number, g: Graph, decisions: AiDecision[] | undefined) {
   const rows = (decisions ?? [])
     .filter((d) => d.title && d.rationale)
     .map((d) => {
@@ -173,7 +195,7 @@ async function saveDecisions(diagramId: number, g: Graph, decisions: AiDecision[
   if (rows.length) await db.insert(decisionsTable).values(rows);
 }
 
-async function saveArchitectFindings(diagramId: number, g: Graph, findings: AiFinding[] | undefined) {
+export async function saveArchitectFindings(diagramId: number, g: Graph, findings: AiFinding[] | undefined) {
   const list = (findings ?? []).filter((f) => f.message);
   if (!list.length) return;
   const rows = list.map((f) => {
@@ -217,7 +239,7 @@ async function saveArchitectFindings(diagramId: number, g: Graph, findings: AiFi
   await db.insert(findingsTable).values(rows);
 }
 
-async function addMessage(diagramId: number, role: "user" | "assistant" | "event", content: string, actions: string[] = []) {
+export async function addMessage(diagramId: number, role: "user" | "assistant" | "event", content: string, actions: string[] = []) {
   const [m] = await db.insert(architectMessagesTable).values({ diagramId, role, content, actions }).returning();
   return m!;
 }
@@ -235,8 +257,8 @@ type AiColumn = {
   source?: string | null;
 };
 
-type AiOp =
-  | { op: "add_table"; table: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string>; columns?: AiColumn[] }
+export type AiOp =
+  | { op: "add_table"; table: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string>; columns?: AiColumn[]; source?: string | null }
   | { op: "update_table"; table: string; set: { name?: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string> } }
   | { op: "drop_table"; table: string }
   | { op: "add_column"; table: string; column: AiColumn }
@@ -244,17 +266,30 @@ type AiOp =
   | { op: "drop_column"; table: string; column: string }
   | { op: "add_relationship"; parent: string; child: string; identifying?: boolean; cardinality?: string; parentOptional?: boolean; columns?: [string, string][] }
   | { op: "drop_relationship"; parent: string; child: string }
-  | { op: "add_key"; table: string; name?: string; columns: string[] }
-  | { op: "add_index"; table: string; name?: string; columns: string[] }
-  | { op: "add_check"; table: string; name?: string; expression: string }
-  | { op: "drop_constraint"; table: string; name: string };
+  | { op: "update_relationship"; parent: string; child: string; set: { identifying?: boolean; cardinality?: string; parentOptional?: boolean } }
+  | { op: "add_key"; table: string; name?: string; columns: string[]; source?: string | null }
+  | { op: "add_index"; table: string; name?: string; columns: string[]; source?: string | null }
+  | { op: "add_check"; table: string; name?: string; expression: string; source?: string | null }
+  | { op: "drop_constraint"; table: string; name: string }
+  | { op: "set_column_rules"; table: string; column: string; check?: string | null; allowedValues?: string[] }
+  | { op: "bind_domain"; table: string; column: string; domain: string | null };
 
 const ROLES = ["entity", "fact", "dimension", "bridge", "reference", "staging", "associative"];
 const CARDS = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
 
-async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ changes: ChangeRow[]; errors: string[] }> {
+/**
+ * Apply architect operations through the normal change log.
+ * When `lineage` (the logical graph) is given, `source` references on new tables, columns and keys set lineage links.
+ */
+export async function applyOperations(
+  diagramId: number,
+  ops: AiOp[],
+  opts: { lineage?: Graph | null; actor?: "architect" | "user" } = {},
+): Promise<{ changes: ChangeRow[]; errors: string[] }> {
   const changes: ChangeRow[] = [];
   const errors: string[] = [];
+  const actor = opts.actor ?? "architect";
+  const src = (ref: string | null | undefined) => resolveSource(opts.lineage, ref);
   for (const op of ops) {
     const g = await loadDiagramGraph(diagramId);
     try {
@@ -269,8 +304,9 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
               role: ROLES.includes(op.role ?? "") ? op.role : "entity",
               definition: op.definition ?? "",
               options: op.options ?? {},
+              sourceEntityId: src(op.source).entityId,
             },
-            "architect",
+            actor,
           );
           changes.push(r.change);
           for (const c of op.columns ?? []) {
@@ -284,8 +320,9 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
                 isUnique: !!c.unique,
                 defaultValue: c.default ?? null,
                 definition: c.definition ?? "",
+                sourceAttributeId: src(c.source).attributeId,
               },
-              "architect",
+              actor,
             );
             if (ar) changes.push(ar.change);
           }
@@ -304,7 +341,7 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
               ...(s.definition !== undefined ? { definition: s.definition } : {}),
               ...(s.options ? { options: { ...(e.options ?? {}), ...s.options } } : {}),
             },
-            "architect",
+            actor,
           );
           if (r?.change) changes.push(r.change);
           break;
@@ -312,7 +349,7 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
         case "drop_table": {
           const e = findEntity(g, op.table);
           if (!e) throw new Error(`table ${op.table} not found`);
-          const r = await deleteEntity(e.id, "architect");
+          const r = await deleteEntity(e.id, actor);
           if (r) changes.push(r.change);
           break;
         }
@@ -332,8 +369,9 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
               isUnique: !!c.unique,
               defaultValue: c.default ?? null,
               definition: c.definition ?? "",
+              sourceAttributeId: src(c.source).attributeId,
             },
-            "architect",
+            actor,
           );
           if (r) changes.push(r.change);
           break;
@@ -354,7 +392,7 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
               ...(s.default !== undefined ? { defaultValue: s.default } : {}),
               ...(s.definition !== undefined ? { definition: s.definition } : {}),
             },
-            "architect",
+            actor,
           );
           if (r?.change) changes.push(r.change);
           break;
@@ -363,7 +401,7 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
           const e = findEntity(g, op.table);
           const a = e && g.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === op.column.toLowerCase());
           if (!a) throw new Error(`column ${op.table}.${op.column} not found`);
-          const r = await deleteAttribute(a.id, "architect");
+          const r = await deleteAttribute(a.id, actor);
           if (r) changes.push(r.change);
           break;
         }
@@ -390,7 +428,7 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
               parentOptional: op.parentOptional ?? false,
               ...(columnPairs?.length ? { columnPairs } : {}),
             },
-            "architect",
+            actor,
           );
           changes.push(r.change);
           break;
@@ -400,8 +438,26 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
           const c = findEntity(g, op.child);
           const rel = p && c && g.relationships.find((r) => r.parentEntityId === p.id && r.childEntityId === c.id);
           if (!rel) throw new Error(`relationship ${op.parent} -> ${op.child} not found`);
-          const r = await deleteRelationship(rel.id, "architect");
+          const r = await deleteRelationship(rel.id, actor);
           if (r) changes.push(r.change);
+          break;
+        }
+        case "update_relationship": {
+          const p = findEntity(g, op.parent);
+          const c = findEntity(g, op.child);
+          const rel = p && c && g.relationships.find((r) => r.parentEntityId === p.id && r.childEntityId === c.id);
+          if (!rel) throw new Error(`relationship ${op.parent} -> ${op.child} not found`);
+          const s = op.set ?? {};
+          const r = await updateRelationship(
+            rel.id,
+            {
+              ...(s.identifying !== undefined ? { identifying: s.identifying } : {}),
+              ...(s.cardinality && CARDS.includes(s.cardinality) ? { cardinality: s.cardinality } : {}),
+              ...(s.parentOptional !== undefined ? { parentOptional: s.parentOptional } : {}),
+            },
+            actor,
+          );
+          if (r?.change) changes.push(r.change);
           break;
         }
         case "add_key":
@@ -422,8 +478,9 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
               kind: op.op === "add_key" ? "ak" : op.op === "add_index" ? "ie" : "check",
               attributeIds: ids,
               expression: op.op === "add_check" ? op.expression : null,
+              sourceConstraintId: src(op.source).constraintId,
             },
-            "architect",
+            actor,
           );
           if (r) changes.push(r.change);
           break;
@@ -432,8 +489,39 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
           const e = findEntity(g, op.table);
           const c = e && (g.constraints ?? []).find((x) => x.entityId === e.id && x.name.toLowerCase() === op.name.toLowerCase());
           if (!c) throw new Error(`key/index/check ${op.table}.${op.name} not found`);
-          const r = await deleteConstraint(c.id, "architect");
+          const r = await deleteConstraint(c.id, actor);
           if (r) changes.push(r.change);
+          break;
+        }
+        case "set_column_rules": {
+          const e = findEntity(g, op.table);
+          const a = e && g.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === op.column.toLowerCase());
+          if (!a) throw new Error(`column ${op.table}.${op.column} not found`);
+          const r = await updateAttribute(
+            a.id,
+            {
+              ...(op.check !== undefined ? { checkExpression: op.check?.trim() || null } : {}),
+              ...(op.allowedValues !== undefined ? { allowedValues: op.allowedValues } : {}),
+            },
+            actor,
+          );
+          if (r?.change) changes.push(r.change);
+          break;
+        }
+        case "bind_domain": {
+          const e = findEntity(g, op.table);
+          const a = e && g.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === op.column.toLowerCase());
+          if (!a) throw new Error(`column ${op.table}.${op.column} not found`);
+          let domainId: number | null = null;
+          if (op.domain) {
+            const d = await getDiagramRow(diagramId);
+            const doms = d ? await listDomains(d.modelId) : [];
+            const dom = doms.find((x) => x.name.toLowerCase() === op.domain!.toLowerCase());
+            if (!dom) throw new Error(`domain ${op.domain} not found`);
+            domainId = dom.id;
+          }
+          const r = await updateAttribute(a.id, { domainId }, actor);
+          if (r?.change) changes.push(r.change);
           break;
         }
         default:
@@ -446,7 +534,7 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
   return { changes, errors };
 }
 
-const OPS_SPEC = `Operations you may return (applied in order; reference tables by name, columns by name):
+export const OPS_SPEC = `Operations you may return (applied in order; reference tables by name, columns by name):
 - {"op":"add_table","table":"name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","options":{"partitionBy":"..."},"columns":[{"name":"...","type":"physical type","nullable":false,"pk":true,"unique":false,"default":null,"definition":"..."}]}
 - {"op":"update_table","table":"name","set":{"name?":"...","schema?":"...","role?":"...","definition?":"...","options?":{}}}
 - {"op":"drop_table","table":"name"}
@@ -455,12 +543,15 @@ const OPS_SPEC = `Operations you may return (applied in order; reference tables 
 - {"op":"drop_column","table":"name","column":"name"}
 - {"op":"add_relationship","parent":"table","child":"table","identifying":false,"cardinality":"zero-or-more|one-or-more|zero-or-one|exactly-one","parentOptional":false,"columns":[["parent_col","child_col"]]}  (omit columns to migrate the parent's primary key into the child automatically)
 - {"op":"drop_relationship","parent":"table","child":"table"}
+- {"op":"update_relationship","parent":"table","child":"table","set":{"identifying?":false,"cardinality?":"zero-or-more","parentOptional?":false}}
 - {"op":"add_key","table":"name","name":"optional constraint name","columns":["col1","col2"]}  (alternate key = unique constraint, may be composite)
 - {"op":"add_index","table":"name","name":"optional index name","columns":["col1"]}  (non-unique index / inversion entry)
 - {"op":"add_check","table":"name","name":"optional","expression":"SQL boolean expression"}
-- {"op":"drop_constraint","table":"name","name":"key, index or check name"}`;
+- {"op":"drop_constraint","table":"name","name":"key, index or check name"}
+- {"op":"set_column_rules","table":"name","column":"name","check":"SQL boolean expression or null","allowedValues":["A","B"]}  (column-level check / allowed values)
+- {"op":"bind_domain","table":"name","column":"name","domain":"domain name or null to unbind"}`;
 
-function architectSystem(target: TargetRow, pack: string, d: DiagramRow) {
+export function architectSystem(target: TargetRow, pack: string, d: DiagramRow) {
   const fmt = formatsForFamily(target.family).find((f) => f.id === d.outputFormat);
   return `${target.persona}
 
@@ -490,7 +581,7 @@ type ConversionResult = {
     source?: string | null;
     options?: Record<string, string>;
     columns?: AiColumn[];
-    keys?: { name?: string | null; kind?: string; columns?: string[]; expression?: string | null }[];
+    keys?: { name?: string | null; kind?: string; columns?: string[]; expression?: string | null; source?: string | null }[];
   }[];
   relationships?: {
     parent: string;
@@ -530,7 +621,7 @@ Return JSON with this shape:
 {
   "approach": "one sentence: normalized vs dimensional and why",
   "summary": "Markdown message to the user (5-12 lines): what you built, the key decisions, and anything they should look at",
-  "tables": [{"name":"physical_name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}],"keys":[{"name":"physical name","kind":"ak|ie|check","columns":["physical_col"],"expression":"for check only"}]}],
+  "tables": [{"name":"physical_name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}],"keys":[{"name":"physical name","kind":"ak|ie|check","columns":["physical_col"],"expression":"for check only","source":"LogicalEntity.LogicalKeyName or null if new"}]}],
   "relationships": [{"parent":"physical_parent","child":"physical_child","identifying":false,"cardinality":"zero-or-more","parentOptional":false,"columns":[["parent_col","child_col"]]}],
   "decisions": [{"object":"table or table.column","title":"short decision","rationale":"why, 1-2 sentences","practice":"practice title or null"}],
   "findings": [{"object":"table or table.column","severity":"info|warning|critical","message":"open question or risk for the user","suggestion":"..."}]
@@ -584,6 +675,7 @@ Every column must be listed (including foreign key columns). Carry logical alter
             kind: k.kind as "ak" | "ie" | "check",
             columns: k.columns ?? [],
             expression: k.expression ?? null,
+            sourceConstraintId: resolveSource(logical, k.source).constraintId,
           })),
       };
     });
@@ -615,7 +707,12 @@ Every column must be listed (including foreign key columns). Carry logical alter
       `Created ${res.entityCount} tables and ${res.relationshipCount} relationships`,
       `Recorded ${(parsed.decisions ?? []).length} design decisions`,
     ]);
-    await db.update(diagramsTable).set({ status: "ready", statusMessage: null }).where(eq(diagramsTable.id, physicalDiagramId));
+    await db
+      .update(diagramsTable)
+      .set({ status: "ready", statusMessage: null, lastSyncedAt: new Date() })
+      .where(eq(diagramsTable.id, physicalDiagramId));
+    // compare only runs on ready diagrams, so link constraints the architect left without a source afterwards
+    await relinkConstraints(physicalDiagramId);
     await runLint((await getDiagramRow(physicalDiagramId))!, target.family);
     log.info({ tables: res.entityCount }, "Conversion complete");
   } catch (err) {

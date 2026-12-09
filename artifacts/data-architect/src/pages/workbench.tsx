@@ -13,7 +13,7 @@ import {
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X } from "lucide-react";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight } from "lucide-react";
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
@@ -363,6 +363,9 @@ function Workbench() {
                   {x.kind === "physical" && <span>{x.targetName}</span>}
                   {x.status === "converting" && <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--amber))] pulse-dot" />}
                   {x.status === "failed" && <AlertOctagon className="w-3 h-3 text-destructive" />}
+                  {x.kind === "physical" && !!x.outOfSyncCount && (
+                    <span title={`${x.outOfSyncCount} logical change${x.outOfSyncCount === 1 ? "" : "s"} not yet in this physical model`} className="min-w-[16px] h-4 px-1 rounded-full bg-[hsl(var(--amber))] text-white font-mono text-[9.5px] leading-4 text-center" data-testid={`badge-out-of-sync-${x.id}`}>{x.outOfSyncCount}</span>
+                  )}
                 </Link>
               );
             })}
@@ -391,6 +394,12 @@ function Workbench() {
           <span className="w-px h-4 bg-border mx-1" />
           <ToolBtn onClick={doUndo} title="Undo (Ctrl Z)" testId="button-undo" disabled={undo.isPending}><Undo2 className="w-3.5 h-3.5" />Undo</ToolBtn>
           {selectedCount > 1 && <ToolBtn onClick={deleteSelection} title="Delete selected" testId="button-delete-selected"><Trash2 className="w-3.5 h-3.5" />Delete {selectedCount}</ToolBtn>}
+          {isPhysical && d.diagram.sourceDiagramId && (
+            <ToolBtn onClick={() => nav(`/models/${modelId}/compare/${diagramId}`)} title="Compare with the logical model and push or pull changes" testId="button-compare" disabled={status !== "ready"}>
+              <ArrowLeftRight className="w-3.5 h-3.5 text-primary" />Compare
+              {!!d.diagram.outOfSyncCount && <span className="ml-0.5 font-mono text-[10px] text-[hsl(var(--amber))]">{d.diagram.outOfSyncCount}</span>}
+            </ToolBtn>
+          )}
           {!isPhysical && <ToolBtn onClick={() => setGenOpen(true)} title="Generate physical model" testId="button-toolbar-generate"><Wand2 className="w-3.5 h-3.5 text-primary" />Generate physical</ToolBtn>}
           <div className="ml-auto flex items-center gap-3 font-mono text-[10.5px] text-muted-foreground">
             {ops.pending && <span className="pulse-dot">saving</span>}

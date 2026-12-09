@@ -14,6 +14,7 @@ tags:
   - name: architect
   - name: targets
   - name: settings
+  - name: compare
 paths:
   /healthz:
     get:
@@ -703,6 +704,190 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Decision" }
 
+  /diagrams/{diagramId}/compare:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: compareDiagram
+      tags: [compare]
+      summary: Compare a physical diagram with its logical source diagram.
+      responses:
+        "200":
+          description: Differences between the logical and physical model
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompareResult" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/compare/ignore:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: setCompareIgnored
+      tags: [compare]
+      summary: Ignore or un-ignore differences. An ignore lapses when either side's values change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompareIgnoreInput" }
+      responses:
+        "200":
+          description: Updated comparison
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompareResult" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/compare/pair:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: setComparePair
+      tags: [compare]
+      summary: Manually pair two objects, unpair a match, or reset to automatic matching.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ComparePairInput" }
+      responses:
+        "200":
+          description: Updated comparison
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompareResult" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/compare/push-preview:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: previewComparePush
+      tags: [compare]
+      summary: Ask the target architect how to bring the selected logical differences into the physical model. Nothing is applied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompareKeysInput" }
+      responses:
+        "200":
+          description: Proposed operations
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushPreview" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/compare/push-apply:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: applyComparePush
+      tags: [compare]
+      summary: Apply an approved push preview to the physical model.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushApplyInput" }
+      responses:
+        "200":
+          description: Applied changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResult" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/compare/pull:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: pullCompareChanges
+      tags: [compare]
+      summary: Copy the selected physical differences into the logical model.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompareKeysInput" }
+      responses:
+        "200":
+          description: Applied changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResult" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/compare/undo:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: undoCompareBatch
+      tags: [compare]
+      summary: Undo a push or pull batch and bring its differences back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UndoBatchInput" }
+      responses:
+        "200":
+          description: Undone changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResult" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /diagrams/{diagramId}/output/{format}:
     parameters:
       - name: diagramId
@@ -990,6 +1175,9 @@ components:
         entityCount: { type: integer }
         relationshipCount: { type: integer }
         openFindingCount: { type: integer }
+        outOfSyncCount:
+          type: ["integer", "null"]
+          description: Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
         updatedAt: { type: string, format: date-time }
 
     Diagram:
@@ -1419,6 +1607,190 @@ components:
         rationale: { type: string }
         practiceRef: { type: ["string", "null"], description: "Best practice this decision follows" }
         createdAt: { type: string, format: date-time }
+
+    DiffSide:
+      type: object
+      required: [id, name, entityName, detail]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        entityName: { type: ["string", "null"] }
+        detail: { type: string }
+
+    DiffProp:
+      type: object
+      required: [prop, label, logical, physical, expected, changedOn]
+      properties:
+        prop: { type: string }
+        label: { type: string }
+        logical: { type: ["string", "null"] }
+        physical: { type: ["string", "null"] }
+        expected: { type: boolean }
+        changedOn:
+          type: string
+          enum: [logical, physical, both, none]
+
+    DiffItem:
+      type: object
+      required: [key, kind, status, expected, expectedReason, ignored, origin, matchedBy, logicalEntityId, physicalEntityId, logical, physical, props]
+      properties:
+        key: { type: string }
+        kind:
+          type: string
+          enum: [entity, attribute, relationship, constraint]
+        status:
+          type: string
+          enum: [only_logical, only_physical, changed]
+        expected: { type: boolean, description: "A deliberate architect difference rather than drift" }
+        expectedReason: { type: ["string", "null"] }
+        ignored: { type: boolean }
+        origin:
+          type: string
+          enum: [logical, physical, both, none]
+          description: Which side changed since the last conversion or sync
+        matchedBy:
+          type: ["string", "null"]
+          enum: [lineage, name, pair, columns, endpoints, null]
+        logicalEntityId: { type: ["integer", "null"] }
+        physicalEntityId: { type: ["integer", "null"] }
+        logical:
+          oneOf:
+            - { $ref: "#/components/schemas/DiffSide" }
+            - { type: "null" }
+        physical:
+          oneOf:
+            - { $ref: "#/components/schemas/DiffSide" }
+            - { type: "null" }
+        props:
+          type: array
+          items: { $ref: "#/components/schemas/DiffProp" }
+
+    CompareResult:
+      type: object
+      required: [logicalDiagramId, physicalDiagramId, logicalName, physicalName, targetName, lastSyncedAt, items]
+      properties:
+        logicalDiagramId: { type: integer }
+        physicalDiagramId: { type: integer }
+        logicalName: { type: string }
+        physicalName: { type: string }
+        targetName: { type: ["string", "null"] }
+        lastSyncedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/DiffItem" }
+
+    CompareKeysInput:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items: { type: string }
+
+    CompareIgnoreInput:
+      type: object
+      required: [keys, ignored]
+      properties:
+        keys:
+          type: array
+          items: { type: string }
+        ignored: { type: boolean }
+
+    ComparePairInput:
+      type: object
+      required: [kind, logicalId, physicalId, action]
+      properties:
+        kind:
+          type: string
+          enum: [entity, attribute, constraint]
+        logicalId: { type: integer }
+        physicalId: { type: integer }
+        action:
+          type: string
+          enum: [pair, unpair, reset]
+
+    ArchitectDecisionDraft:
+      type: object
+      required: [object, title, rationale]
+      properties:
+        object: { type: string }
+        title: { type: string }
+        rationale: { type: string }
+        practice: { type: ["string", "null"] }
+
+    ArchitectFindingDraft:
+      type: object
+      required: [object, severity, message]
+      properties:
+        object: { type: string }
+        severity:
+          type: string
+          enum: [info, warning, critical]
+        message: { type: string }
+        suggestion: { type: ["string", "null"] }
+
+    PushOperation:
+      type: object
+      required: [summary, op]
+      properties:
+        summary: { type: string }
+        op:
+          type: object
+          additionalProperties: true
+          description: Architect operation (same format the chat uses)
+
+    PushPreview:
+      type: object
+      required: [reply, operations, decisions, findings]
+      properties:
+        reply: { type: string }
+        operations:
+          type: array
+          items: { $ref: "#/components/schemas/PushOperation" }
+        decisions:
+          type: array
+          items: { $ref: "#/components/schemas/ArchitectDecisionDraft" }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/ArchitectFindingDraft" }
+
+    PushApplyInput:
+      type: object
+      required: [keys, operations, decisions, findings, reply]
+      properties:
+        keys:
+          type: array
+          items: { type: string }
+        operations:
+          type: array
+          items: { $ref: "#/components/schemas/PushOperation" }
+        decisions:
+          type: array
+          items: { $ref: "#/components/schemas/ArchitectDecisionDraft" }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/ArchitectFindingDraft" }
+        reply: { type: string }
+
+    SyncResult:
+      type: object
+      required: [diagramId, changes, errors]
+      properties:
+        diagramId: { type: integer, description: "Diagram the changes were written to" }
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/ChangeEntry" }
+        errors:
+          type: array
+          items: { type: string }
+
+    UndoBatchInput:
+      type: object
+      required: [changeIds]
+      properties:
+        changeIds:
+          type: array
+          items: { type: integer }
 
     PhysicalConversionInput:
       type: object

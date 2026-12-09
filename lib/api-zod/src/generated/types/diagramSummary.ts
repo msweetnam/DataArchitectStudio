@@ -25,5 +25,10 @@ export interface DiagramSummary {
   entityCount: number;
   relationshipCount: number;
   openFindingCount: number;
+  /**
+     * Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
+     * @nullable
+     */
+  outOfSyncCount?: number | null;
   updatedAt: Date;
 }

@@ -24,6 +24,8 @@ import {
   type ColumnPairRow,
 } from "@workspace/db";
 
+import { outOfSyncCount } from "./compare";
+
 export type Actor = "user" | "architect" | "import" | "system";
 
 // ---------- serialization ----------
@@ -173,6 +175,7 @@ export async function summarizeDiagram(d: DiagramRow, names?: Map<string, string
     entityCount,
     relationshipCount,
     openFindingCount,
+    outOfSyncCount: await outOfSyncCount(d),
     updatedAt: d.updatedAt,
   };
 }
@@ -696,7 +699,7 @@ function revive<T extends Record<string, unknown>>(row: T): T {
   return row;
 }
 
-export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
+export async function lastUndoable(diagramId: number): Promise<ChangeRow | null> {
   const [last] = await db
     .select()
     .from(changesTable)
@@ -710,6 +713,11 @@ export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
     )
     .orderBy(desc(changesTable.id))
     .limit(1);
+  return last ?? null;
+}
+
+export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
+  const last = await lastUndoable(diagramId);
   if (!last) return null;
   const before = (last.before ?? {}) as Snapshot;
   const after = (last.after ?? {}) as Snapshot;
@@ -810,7 +818,13 @@ export async function unreviewedUserChanges(diagramId: number) {
 
 // ---------- constraints (alternate keys, inversion entries, checks) ----------
 
-export type ConstraintInput = { name?: string; kind: "ak" | "ie" | "check"; attributeIds?: number[]; expression?: string | null };
+export type ConstraintInput = {
+  name?: string;
+  kind: "ak" | "ie" | "check";
+  attributeIds?: number[];
+  expression?: string | null;
+  sourceConstraintId?: number | null;
+};
 
 function constraintLabel(kind: string) {
   return kind === "ak" ? "alternate key" : kind === "ie" ? "index" : "check";
@@ -843,7 +857,14 @@ export async function createConstraint(entityId: number, input: ConstraintInput,
   }
   const [c] = await db
     .insert(constraintsTable)
-    .values({ entityId, name, kind: input.kind, attributeIds: ids, expression: input.expression?.trim() || null })
+    .values({
+      entityId,
+      name,
+      kind: input.kind,
+      attributeIds: ids,
+      expression: input.expression?.trim() || null,
+      sourceConstraintId: input.sourceConstraintId ?? null,
+    })
     .returning();
   const cols = ids.map((x) => attrs.find((a) => a.id === x)!.name).join(", ");
   const change = await logChange({

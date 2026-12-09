@@ -99,6 +99,7 @@ export const CreateModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -137,6 +138,7 @@ export const ImportModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -176,6 +178,7 @@ export const GetModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -214,6 +217,7 @@ export const UpdateModelResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -256,6 +260,7 @@ export const CreatePhysicalDiagramResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -278,6 +283,7 @@ export const GetDiagramResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 }),
   "entities": zod.array(zod.object({
@@ -383,6 +389,7 @@ export const UpdateDiagramResponse = zod.object({
   "entityCount": zod.int(),
   "relationshipCount": zod.int(),
   "openFindingCount": zod.int(),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -1110,6 +1117,307 @@ export const ListDiagramDecisionsResponseItem = zod.object({
   "createdAt": zod.coerce.date()
 })
 export const ListDiagramDecisionsResponse = zod.array(ListDiagramDecisionsResponseItem)
+
+
+/**
+ * @summary Compare a physical diagram with its logical source diagram.
+ */
+export const CompareDiagramParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const CompareDiagramResponse = zod.object({
+  "logicalDiagramId": zod.int(),
+  "physicalDiagramId": zod.int(),
+  "logicalName": zod.string(),
+  "physicalName": zod.string(),
+  "targetName": zod.string().nullable(),
+  "lastSyncedAt": zod.coerce.date(),
+  "items": zod.array(zod.object({
+  "key": zod.string(),
+  "kind": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "status": zod.enum(['only_logical', 'only_physical', 'changed']),
+  "expected": zod.boolean().describe('A deliberate architect difference rather than drift'),
+  "expectedReason": zod.string().nullable(),
+  "ignored": zod.boolean(),
+  "origin": zod.enum(['logical', 'physical', 'both', 'none']).describe('Which side changed since the last conversion or sync'),
+  "matchedBy": zod.union([zod.literal('lineage'),zod.literal('name'),zod.literal('pair'),zod.literal('columns'),zod.literal('endpoints'),zod.literal(null)]).nullable(),
+  "logicalEntityId": zod.int().nullable(),
+  "physicalEntityId": zod.int().nullable(),
+  "logical": zod.union([zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "entityName": zod.string().nullable(),
+  "detail": zod.string()
+}),zod.null()]),
+  "physical": zod.union([zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "entityName": zod.string().nullable(),
+  "detail": zod.string()
+}),zod.null()]),
+  "props": zod.array(zod.object({
+  "prop": zod.string(),
+  "label": zod.string(),
+  "logical": zod.string().nullable(),
+  "physical": zod.string().nullable(),
+  "expected": zod.boolean(),
+  "changedOn": zod.enum(['logical', 'physical', 'both', 'none'])
+}))
+}))
+})
+
+
+/**
+ * @summary Ignore or un-ignore differences. An ignore lapses when either side's values change.
+ */
+export const SetCompareIgnoredParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const SetCompareIgnoredBody = zod.object({
+  "keys": zod.array(zod.string()),
+  "ignored": zod.boolean()
+})
+
+export const SetCompareIgnoredResponse = zod.object({
+  "logicalDiagramId": zod.int(),
+  "physicalDiagramId": zod.int(),
+  "logicalName": zod.string(),
+  "physicalName": zod.string(),
+  "targetName": zod.string().nullable(),
+  "lastSyncedAt": zod.coerce.date(),
+  "items": zod.array(zod.object({
+  "key": zod.string(),
+  "kind": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "status": zod.enum(['only_logical', 'only_physical', 'changed']),
+  "expected": zod.boolean().describe('A deliberate architect difference rather than drift'),
+  "expectedReason": zod.string().nullable(),
+  "ignored": zod.boolean(),
+  "origin": zod.enum(['logical', 'physical', 'both', 'none']).describe('Which side changed since the last conversion or sync'),
+  "matchedBy": zod.union([zod.literal('lineage'),zod.literal('name'),zod.literal('pair'),zod.literal('columns'),zod.literal('endpoints'),zod.literal(null)]).nullable(),
+  "logicalEntityId": zod.int().nullable(),
+  "physicalEntityId": zod.int().nullable(),
+  "logical": zod.union([zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "entityName": zod.string().nullable(),
+  "detail": zod.string()
+}),zod.null()]),
+  "physical": zod.union([zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "entityName": zod.string().nullable(),
+  "detail": zod.string()
+}),zod.null()]),
+  "props": zod.array(zod.object({
+  "prop": zod.string(),
+  "label": zod.string(),
+  "logical": zod.string().nullable(),
+  "physical": zod.string().nullable(),
+  "expected": zod.boolean(),
+  "changedOn": zod.enum(['logical', 'physical', 'both', 'none'])
+}))
+}))
+})
+
+
+/**
+ * @summary Manually pair two objects, unpair a match, or reset to automatic matching.
+ */
+export const SetComparePairParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const SetComparePairBody = zod.object({
+  "kind": zod.enum(['entity', 'attribute', 'constraint']),
+  "logicalId": zod.int(),
+  "physicalId": zod.int(),
+  "action": zod.enum(['pair', 'unpair', 'reset'])
+})
+
+export const SetComparePairResponse = zod.object({
+  "logicalDiagramId": zod.int(),
+  "physicalDiagramId": zod.int(),
+  "logicalName": zod.string(),
+  "physicalName": zod.string(),
+  "targetName": zod.string().nullable(),
+  "lastSyncedAt": zod.coerce.date(),
+  "items": zod.array(zod.object({
+  "key": zod.string(),
+  "kind": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "status": zod.enum(['only_logical', 'only_physical', 'changed']),
+  "expected": zod.boolean().describe('A deliberate architect difference rather than drift'),
+  "expectedReason": zod.string().nullable(),
+  "ignored": zod.boolean(),
+  "origin": zod.enum(['logical', 'physical', 'both', 'none']).describe('Which side changed since the last conversion or sync'),
+  "matchedBy": zod.union([zod.literal('lineage'),zod.literal('name'),zod.literal('pair'),zod.literal('columns'),zod.literal('endpoints'),zod.literal(null)]).nullable(),
+  "logicalEntityId": zod.int().nullable(),
+  "physicalEntityId": zod.int().nullable(),
+  "logical": zod.union([zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "entityName": zod.string().nullable(),
+  "detail": zod.string()
+}),zod.null()]),
+  "physical": zod.union([zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "entityName": zod.string().nullable(),
+  "detail": zod.string()
+}),zod.null()]),
+  "props": zod.array(zod.object({
+  "prop": zod.string(),
+  "label": zod.string(),
+  "logical": zod.string().nullable(),
+  "physical": zod.string().nullable(),
+  "expected": zod.boolean(),
+  "changedOn": zod.enum(['logical', 'physical', 'both', 'none'])
+}))
+}))
+})
+
+
+/**
+ * @summary Ask the target architect how to bring the selected logical differences into the physical model. Nothing is applied.
+ */
+export const PreviewComparePushParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const PreviewComparePushBody = zod.object({
+  "keys": zod.array(zod.string())
+})
+
+export const PreviewComparePushResponse = zod.object({
+  "reply": zod.string(),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+}))
+})
+
+
+/**
+ * @summary Apply an approved push preview to the physical model.
+ */
+export const ApplyComparePushParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const ApplyComparePushBody = zod.object({
+  "keys": zod.array(zod.string()),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+})),
+  "reply": zod.string()
+})
+
+export const ApplyComparePushResponse = zod.object({
+  "diagramId": zod.int().describe('Diagram the changes were written to'),
+  "changes": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "diagramName": zod.string().nullish(),
+  "modelId": zod.int().nullish(),
+  "actor": zod.enum(['user', 'architect', 'import', 'system']),
+  "action": zod.enum(['create', 'update', 'delete', 'undo']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
+  "objectId": zod.int().nullish(),
+  "objectName": zod.string(),
+  "summary": zod.string(),
+  "reviewed": zod.boolean(),
+  "createdAt": zod.coerce.date()
+})),
+  "errors": zod.array(zod.string())
+})
+
+
+/**
+ * @summary Copy the selected physical differences into the logical model.
+ */
+export const PullCompareChangesParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const PullCompareChangesBody = zod.object({
+  "keys": zod.array(zod.string())
+})
+
+export const PullCompareChangesResponse = zod.object({
+  "diagramId": zod.int().describe('Diagram the changes were written to'),
+  "changes": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "diagramName": zod.string().nullish(),
+  "modelId": zod.int().nullish(),
+  "actor": zod.enum(['user', 'architect', 'import', 'system']),
+  "action": zod.enum(['create', 'update', 'delete', 'undo']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
+  "objectId": zod.int().nullish(),
+  "objectName": zod.string(),
+  "summary": zod.string(),
+  "reviewed": zod.boolean(),
+  "createdAt": zod.coerce.date()
+})),
+  "errors": zod.array(zod.string())
+})
+
+
+/**
+ * @summary Undo a push or pull batch and bring its differences back.
+ */
+export const UndoCompareBatchParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const UndoCompareBatchBody = zod.object({
+  "changeIds": zod.array(zod.int())
+})
+
+export const UndoCompareBatchResponse = zod.object({
+  "diagramId": zod.int().describe('Diagram the changes were written to'),
+  "changes": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "diagramName": zod.string().nullish(),
+  "modelId": zod.int().nullish(),
+  "actor": zod.enum(['user', 'architect', 'import', 'system']),
+  "action": zod.enum(['create', 'update', 'delete', 'undo']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
+  "objectId": zod.int().nullish(),
+  "objectName": zod.string(),
+  "summary": zod.string(),
+  "reviewed": zod.boolean(),
+  "createdAt": zod.coerce.date()
+})),
+  "errors": zod.array(zod.string())
+})
 
 
 export const GenerateDiagramOutputParams = zod.object({

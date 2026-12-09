@@ -1,1 +1,2 @@
 - [API server bundling with AI SDK](api-bundling.md) — keep zod external in esbuild; bundling it alongside the AI SDK crashes at startup.
+- [Compare/sync drift rules](compare-sync.md) — drift = changes since baseline/mark; undo of a sync batch must restore marks and lineage.

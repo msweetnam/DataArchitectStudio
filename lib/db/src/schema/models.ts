@@ -21,6 +21,17 @@ export const modelsTable = pgTable("models", {
     .$onUpdate(() => new Date()),
 });
 
+export type SyncPair = { kind: "entity" | "attribute" | "constraint"; logicalId: number; physicalId: number; unpaired?: boolean };
+/** A push or pull batch: which change rows it wrote and the sync marks it replaced, so undoing it restores the drift. */
+export type SyncBatch = {
+  changeIds: number[];
+  prevMarks: Record<string, string | null>;
+  /** Lineage links a pull set directly on physical objects, with the previous value. */
+  lineage?: { table: "entity" | "attribute" | "constraint"; id: number; prev: number | null }[];
+  at: string;
+};
+export type SyncState = { ignored?: string[]; pairs?: SyncPair[]; marks?: Record<string, string>; batches?: SyncBatch[] };
+
 export const diagramsTable = pgTable("diagrams", {
   id: serial("id").primaryKey(),
   modelId: integer("model_id")
@@ -33,6 +44,10 @@ export const diagramsTable = pgTable("diagrams", {
   status: text("status").notNull().default("ready"), // ready | converting | failed
   statusMessage: text("status_message"),
   outputFormat: text("output_format"),
+  /** Physical diagrams: when the last conversion finished. Compare treats changes after this (or a per-object sync mark) as drift. */
+  lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+  /** Physical diagrams: compare/merge state against the logical source (ignored differences, manual pairings, per-object sync marks). */
+  syncState: jsonb("sync_state").$type<SyncState>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
@@ -85,6 +100,7 @@ export const constraintsTable = pgTable("diagram_constraints", {
   kind: text("kind").notNull(), // ak | ie | check
   attributeIds: jsonb("attribute_ids").$type<number[]>().notNull().default([]),
   expression: text("expression"),
+  sourceConstraintId: integer("source_constraint_id"),
 });
 
 /** Model-level reusable column definitions. */

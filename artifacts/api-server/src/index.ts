@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { seed } from "./lib/seed";
+import { backfillConstraintLineage } from "./lib/compare";
 
 const rawPort = process.env["PORT"];
 
@@ -18,6 +19,11 @@ if (Number.isNaN(port) || port <= 0) {
 
 seed()
   .catch((err) => logger.error({ err }, "Seeding failed"))
+  .then(() =>
+    backfillConstraintLineage()
+      .then((n) => n && logger.info({ linked: n }, "Backfilled constraint lineage"))
+      .catch((err) => logger.error({ err }, "Constraint lineage backfill failed")),
+  )
   .finally(() => {
 app.listen(port, (err) => {
   if (err) {

@@ -20,7 +20,7 @@ export type GraphTableSpec = {
     allowedValues?: string[];
     domainId?: number | null;
   }[];
-  constraints?: { name: string | null; kind: "ak" | "ie" | "check"; columns: string[]; expression?: string | null }[];
+  constraints?: { name: string | null; kind: "ak" | "ie" | "check"; columns: string[]; expression?: string | null; sourceConstraintId?: number | null }[];
 };
 
 export type GraphRelSpec = {
@@ -178,7 +178,7 @@ export async function persistGraph(
       let n = 2;
       while (used.has(name.toLowerCase())) name = `${base}_${n++}`;
       used.add(name.toLowerCase());
-      await db.insert(constraintsTable).values({ entityId: e!.id, name, kind: k.kind, attributeIds: ids, expression: k.expression ?? null });
+      await db.insert(constraintsTable).values({ entityId: e!.id, name, kind: k.kind, attributeIds: ids, expression: k.expression ?? null, sourceConstraintId: k.sourceConstraintId ?? null });
     }
   }
 
