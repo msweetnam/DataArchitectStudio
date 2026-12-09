@@ -12,5 +12,6 @@ zod must be listed in `external` in artifacts/api-server/build.mjs and be a dire
 Values the AI writes into typed maps (e.g. table `options`, a string→string map) can arrive as numbers/booleans. Response Zod parsing then 500s the whole diagram GET. Coerce on write and on serialize (`stringOptions`).
 **Why:** the published app broke on `scdType: 2` from an architect chat reply.
 
-## Dev error overlay and ResizeObserver
-Panel resizing in the workbench fires "ResizeObserver loop" error events (error object null), which the Replit runtime-error overlay reports as a crash. The filter must be a classic inline script at the top of index.html <head>; a capture listener in main.tsx runs too late (the overlay's module script registers first).
+## ResizeObserver loop errors ("crash" in preview)
+Panel resizing in the workbench makes React Flow trigger "ResizeObserver loop" error events (error object null). Replit's preview console capture registers before any app code and reports it as a crash, so filtering the event (even inline in index.html) is not enough. The fix is an inline script at the top of index.html that wraps window.ResizeObserver to deliver callbacks on the next animation frame.
+**Why:** filtering attempts failed twice; only removing the loop stopped the crash reports.
