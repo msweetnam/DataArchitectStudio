@@ -20,6 +20,11 @@ import type { Entity } from "@workspace/api-client-react";
 import { Transformations } from "./transforms";
 
 const SEVC: Record<string, string> = { critical: "bg-destructive", warning: "bg-[hsl(var(--amber))]", info: "bg-[hsl(var(--teal))]" };
+const SEV_LABEL: Record<string, string> = {
+  critical: "Critical: will fail or lose data on the target",
+  warning: "Warning: likely a design problem worth fixing",
+  info: "Info: a suggestion or note, safe to leave",
+};
 
 function Findings({ findings, loading }: { findings: Finding[]; loading: boolean }) {
   const { diagramId, select, askArchitect, architectBusy } = useWb();
@@ -58,13 +63,18 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
     <div className="h-full flex flex-col">
       <div className="flex gap-1 px-2 py-1 border-b">
         {(["open", "all"] as const).map((s) => <button key={s} onClick={() => setShow(s)} className={`font-mono text-[10px] uppercase px-1.5 rounded-[2px] ${show === s ? "bg-foreground text-background" : "text-muted-foreground"}`}>{s}</button>)}
+        <span className="ml-auto flex items-center gap-2.5 text-[10.5px] text-muted-foreground" data-testid="legend-severity">
+          {(["critical", "warning", "info"] as const).map((k) => (
+            <span key={k} title={SEV_LABEL[k]} className="flex items-center gap-1 cursor-help"><span className={`w-1.5 h-1.5 rounded-full ${SEVC[k]}`} />{k}</span>
+          ))}
+        </span>
       </div>
       <div className="flex-1 overflow-y-auto scroll-thin">
         {loading && <div className="h-8 m-2 bg-secondary animate-pulse" />}
         {!loading && list.length === 0 && <div className="p-4 text-[12px] text-muted-foreground">No {show === "open" ? "open " : ""}findings. Clean model.</div>}
         {list.map((f) => (
           <div key={f.id} className={`grid grid-cols-[6px_70px_1fr_auto] gap-2 items-start px-2 py-1.5 border-b text-[12px] hover:bg-secondary/50 ${f.status !== "open" ? "opacity-50" : ""}`} data-testid={`finding-${f.id}`}>
-            <span className={`w-1.5 h-1.5 mt-1.5 rounded-full ${SEVC[f.severity]}`} />
+            <span title={SEV_LABEL[f.severity]} aria-label={SEV_LABEL[f.severity]} className={`w-1.5 h-1.5 mt-1.5 rounded-full ${SEVC[f.severity]}`} />
             <span className="font-mono text-[10px] text-muted-foreground uppercase pt-0.5">{f.source}{f.ruleId ? ` ${f.ruleId}` : ""}</span>
             <button className="text-left" onClick={() => f.entityId && select(f.attributeId ? { type: "attribute", id: f.attributeId, entityId: f.entityId } : { type: "entity", id: f.entityId })}>
               {f.message}
