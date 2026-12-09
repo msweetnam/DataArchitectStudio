@@ -111,6 +111,8 @@ function Workbench() {
   const [genOpen, setGenOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [delDiagram, setDelDiagram] = useState(false);
+  const askArchitect = useRef<WbCtx["askArchitect"]["current"]>(null);
+  const [architectBusy, setArchitectBusy] = useState(false);
 
   // reset when switching diagrams
   useEffect(() => { setSelection(null); setActiveSubId(null); localPos.current.clear(); fitted.current = false; }, [diagramId]);
@@ -335,7 +337,7 @@ function Workbench() {
     return Array.from(new Set([...(isPhysical ? fromTarget : logical), ...fromModel])).slice(0, 80);
   }, [targetQ.data, entities, isPhysical]);
 
-  const ctx: WbCtx = { diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
+  const ctx: WbCtx = { askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
   const selectedCount = nodes.filter((n) => n.selected).length;
 
   if (diagramQ.isLoading) {

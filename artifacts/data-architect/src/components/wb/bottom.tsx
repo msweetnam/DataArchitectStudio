@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, Undo2, Check, X, RotateCcw } from "lucide-react";
+import { Copy, Download, Undo2, Check, X, RotateCcw, Loader2, Wand2 } from "lucide-react";
 import {
   useListDiagramFindings,
   getListDiagramFindingsQueryKey,
@@ -22,7 +22,8 @@ import { Transformations } from "./transforms";
 const SEVC: Record<string, string> = { critical: "bg-destructive", warning: "bg-[hsl(var(--amber))]", info: "bg-[hsl(var(--teal))]" };
 
 function Findings({ findings, loading }: { findings: Finding[]; loading: boolean }) {
-  const { diagramId, select } = useWb();
+  const { diagramId, select, askArchitect, architectBusy } = useWb();
+  const [resolving, setResolving] = useState<number | null>(null);
   const qc = useQueryClient();
   const upd = useUpdateFinding();
   const { toast } = useToast();
@@ -31,6 +32,28 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
   const set = (findingId: number, status: "open" | "resolved" | "dismissed") =>
     upd.mutate({ findingId, data: { status } }, { onSuccess: () => { qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) }); qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) }); },
       onError: (e) => toast({ title: "Could not update the finding", description: apiError(e), variant: "destructive" }) });
+  // Resolve hands the finding to the architect, which changes the model. Lint findings clear themselves once the
+  // model no longer has the problem; architect findings are marked resolved when the architect applied a change.
+  const resolve = async (f: Finding) => {
+    const ask = askArchitect.current;
+    if (!ask) return;
+    setResolving(f.id);
+    const content = [
+      `Resolve this finding${f.ruleId ? ` (${f.ruleId})` : ""}: ${f.message}`,
+      f.suggestion ? `Suggested fix: ${f.suggestion}` : null,
+      "Make the change now. If you need information from me first, ask for it and change nothing.",
+    ].filter(Boolean).join("\n");
+    try {
+      const actions = await ask(content, f.entityId ?? null);
+      if (actions.length && f.source !== "lint") set(f.id, "resolved");
+      else if (!actions.length) toast({ title: "The architect needs more from you", description: "It made no change. See its reply in the chat." });
+    } catch (e) {
+      toast({ title: "The architect could not resolve this", description: apiError(e, "Check AI settings and try again."), variant: "destructive" });
+    } finally {
+      setResolving(null);
+      qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
+    }
+  };
   return (
     <div className="h-full flex flex-col">
       <div className="flex gap-1 px-2 py-1 border-b">
@@ -50,7 +73,11 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
             <span className="flex gap-1">
               {f.status === "open" ? (
                 <>
-                  <button title="Resolve" onClick={() => set(f.id, "resolved")} disabled={upd.isPending} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5" data-testid={`button-resolve-${f.id}`}><Check className="w-3 h-3" />Resolve</button>
+                  {resolving === f.id ? (
+                    <span className="h-5 px-1 text-[10.5px] flex items-center gap-1 text-primary" data-testid={`status-resolving-${f.id}`}><Loader2 className="w-3 h-3 animate-spin" />Architect fixing</span>
+                  ) : (
+                    <button title={architectBusy ? "The architect is busy" : "Ask the architect to fix this"} onClick={() => resolve(f)} disabled={architectBusy || upd.isPending} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5 disabled:opacity-40" data-testid={`button-resolve-${f.id}`}><Wand2 className="w-3 h-3" />Resolve</button>
+                  )}
                   <button title="Dismiss" onClick={() => set(f.id, "dismissed")} disabled={upd.isPending} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5" data-testid={`button-dismiss-${f.id}`}><X className="w-3 h-3" />Dismiss</button>
                 </>
               ) : (

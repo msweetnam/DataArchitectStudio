@@ -25,7 +25,7 @@ function Thinking({ label }: { label: string }) {
 }
 
 export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: { targetName: string; entities: Entity[]; reviewing: boolean; onApplied: () => void }) {
-  const { diagramId, selection, select } = useWb();
+  const { diagramId, selection, select, askArchitect, setArchitectBusy } = useWb();
   const qc = useQueryClient();
   const [tab, setTab] = useState<"chat" | "decisions">("chat");
   const msgs = useListArchitectMessages(diagramId, { query: { queryKey: getListArchitectMessagesQueryKey(diagramId) } });
@@ -39,23 +39,35 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [msgs.data?.length, pendingText, reviewing, tab]);
 
+  useEffect(() => setArchitectBusy(send.isPending), [send.isPending, setArchitectBusy]);
+
+  /** Send an instruction and return the change summaries the architect applied. */
+  const ask = async (c: string, focusEntityId: number | null): Promise<string[]> => {
+    setTab("chat");
+    setPendingText(c);
+    try {
+      const r = await send.mutateAsync({ diagramId, data: { content: c, focusEntityId } });
+      return r.messages.filter((m) => m.role === "assistant").flatMap((m) => m.actions);
+    } finally {
+      setPendingText(null);
+      qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
+      qc.invalidateQueries({ queryKey: getListDiagramDecisionsQueryKey(diagramId) });
+      qc.invalidateQueries({ queryKey: getListTransformationsQueryKey(diagramId) });
+      onApplied();
+    }
+  };
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  useEffect(() => {
+    askArchitect.current = (c, f) => askRef.current(c, f);
+    return () => { askArchitect.current = null; };
+  }, [askArchitect]);
+
   const submit = () => {
     const c = text.trim();
     if (!c || send.isPending) return;
-    setPendingText(c);
     setText("");
-    send.mutate(
-      { diagramId, data: { content: c, focusEntityId: focusId } },
-      {
-        onSettled: () => {
-          setPendingText(null);
-          qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
-          qc.invalidateQueries({ queryKey: getListDiagramDecisionsQueryKey(diagramId) });
-          qc.invalidateQueries({ queryKey: getListTransformationsQueryKey(diagramId) });
-          onApplied();
-        },
-      },
-    );
+    ask(c, focusId).catch(() => {});
   };
 
   return (

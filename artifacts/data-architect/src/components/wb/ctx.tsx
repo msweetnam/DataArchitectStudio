@@ -52,6 +52,9 @@ export type Selection =
   | { type: "relationship"; id: number }
   | null;
 
+/** Sends an instruction to the architect chat; resolves with the change summaries it applied. */
+export type AskArchitect = (content: string, focusEntityId: number | null) => Promise<string[]>;
+
 export type WbCtx = {
   diagramId: number;
   isPhysical: boolean;
@@ -69,6 +72,10 @@ export type WbCtx = {
   activeSubmodel: Submodel | null;
   setActiveSubmodel: (id: number | null) => void;
   openDomain: (id: number | "new") => void;
+  /** Filled in by the architect panel once it mounts. */
+  askArchitect: { current: AskArchitect | null };
+  architectBusy: boolean;
+  setArchitectBusy: (b: boolean) => void;
 };
 
 /** Error message from an API client error, falling back to a generic text. */

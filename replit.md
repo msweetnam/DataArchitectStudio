@@ -40,6 +40,7 @@ An ER/Studio-style data modeling tool: import a logical model (DDL or Excel), ed
 
 - Import DDL (Postgres/SQL Server/MySQL/Oracle-ish) or Excel (downloadable template); sample "Retail Orders" model is seeded.
 - ER workbench: crow's-foot notation, key migration on relationship create, findings overlay, history/undo, output panel.
+- Findings: "Resolve" sends the finding to the architect chat to fix (architect findings are marked resolved only if it applied a change; lint findings clear on re-lint); "Dismiss" just hides it.
 - Alternate keys (AK), inversion entries (IE), check constraints and allowed-value lists; reusable domains; submodels (subject-area views with their own layout).
 - Compare & merge (`/models/:id/compare/:physicalId`): push logical changes to physical through the architect, pull physical changes to logical, ignore, pair/unpair, undo a batch. Physical tabs show an out-of-sync count.
 - Medallion option for OneLake conversions: bronze/silver/gold layers, layer switcher on the canvas, Transformations tab (editable; architect chat keeps them in step).
