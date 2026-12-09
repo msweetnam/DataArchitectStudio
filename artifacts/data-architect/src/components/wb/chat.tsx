@@ -11,7 +11,7 @@ import {
 } from "@workspace/api-client-react";
 import type { Entity } from "@workspace/api-client-react";
 import { Markdown, ago } from "@/lib/text";
-import { useWb } from "./ctx";
+import { useWb, apiError, isNetworkError } from "./ctx";
 
 function Thinking({ label }: { label: string }) {
   const [s, setS] = useState(0);
@@ -46,7 +46,13 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
     setTab("chat");
     setPendingText(c);
     try {
-      const r = await send.mutateAsync({ diagramId, data: { content: c, focusEntityId } });
+      const once = () => send.mutateAsync({ diagramId, data: { content: c, focusEntityId } });
+      // A dropped connection (e.g. the server restarting) gets one retry after a short wait.
+      const r = await once().catch(async (e) => {
+        if (!isNetworkError(e)) throw e;
+        await new Promise((res) => setTimeout(res, 4000));
+        return once();
+      });
       return r.messages.filter((m) => m.role === "assistant").flatMap((m) => m.actions);
     } finally {
       setPendingText(null);
@@ -111,7 +117,7 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
             {pendingText && <div className="ml-6 bg-foreground/80 text-background rounded-sm px-2.5 py-1.5 whitespace-pre-wrap">{pendingText}</div>}
             {send.isPending && <Thinking label="Architect is thinking" />}
             {reviewing && !send.isPending && <Thinking label="Reviewing your edits" />}
-            {send.isError && <div className="text-destructive text-[11.5px]">The architect did not answer. Check AI settings and try again.</div>}
+            {send.isError && <div className="text-destructive text-[11.5px]">{isNetworkError(send.error) ? apiError(send.error) : "The architect did not answer. Check AI settings and try again."}</div>}
             <div ref={endRef} />
           </div>
           <div className="border-t p-2">

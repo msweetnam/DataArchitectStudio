@@ -81,7 +81,13 @@ export type WbCtx = {
 /** Error message from an API client error, falling back to a generic text. */
 export function apiError(e: unknown, fallback = "The change could not be saved."): string {
   const d = (e as { data?: { error?: string } })?.data;
+  if (isNetworkError(e)) return "Could not reach the server. It may be restarting; try again in a few seconds.";
   return d?.error ?? (e instanceof Error && e.message ? e.message : fallback);
+}
+
+/** fetch() rejects with a TypeError when the request never got a response (server down or restarting). */
+export function isNetworkError(e: unknown): boolean {
+  return e instanceof TypeError && /fetch|network|load failed/i.test(e.message);
 }
 
 export const WorkbenchContext = createContext<WbCtx | null>(null);
