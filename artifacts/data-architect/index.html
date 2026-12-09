@@ -1,6 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <script>
+      // Resizing the workbench panels makes React Flow re-measure nodes inside a ResizeObserver callback, and the
+      // browser reports "ResizeObserver loop ..." as an error event with no Error object. It is harmless, but the dev
+      // error overlay shows it as a crash. This classic script runs before any module script, so its listener is
+      // registered first and can stop the event before the overlay sees it.
+      window.addEventListener("error", function (e) {
+        if (e.message && e.message.indexOf("ResizeObserver loop") === 0) e.stopImmediatePropagation();
+      });
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
     <title>Data Architect Studio</title>
