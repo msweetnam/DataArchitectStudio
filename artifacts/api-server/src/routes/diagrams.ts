@@ -11,6 +11,8 @@ import {
   architectMessagesTable,
   decisionsTable,
   targetsTable,
+  submodelsTable,
+  submodelMembersTable,
 } from "@workspace/db";
 import {
   GetDiagramResponse,
@@ -40,6 +42,14 @@ import {
   ReviewDiagramChangesResponse,
   ListDiagramDecisionsResponse,
   GenerateDiagramOutputResponse,
+  CreateConstraintBody,
+  CreateConstraintResponse,
+  UpdateConstraintBody,
+  UpdateConstraintResponse,
+  CreateSubmodelBody,
+  CreateSubmodelResponse,
+  UpdateSubmodelBody,
+  UpdateSubmodelResponse,
 } from "@workspace/api-zod";
 import {
   getFullDiagram,
@@ -61,6 +71,13 @@ import {
   updateRelationship,
   deleteRelationship,
   undoLast,
+  createConstraint,
+  updateConstraint,
+  deleteConstraint,
+  serializeConstraint,
+  getSubmodel,
+  addSubmodelMembers,
+  removeSubmodelMembers,
 } from "../lib/modelStore";
 import { runLint } from "../lib/lint";
 import { generate } from "../lib/generators";
@@ -86,7 +103,7 @@ async function entityPayload(entityId: number) {
   const [e] = await db.select().from(entitiesTable).where(eq(entitiesTable.id, entityId));
   if (!e) return null;
   const g = await loadDiagramGraph(e.diagramId);
-  return serializeEntity(e, g.attributes, fkSet(g.relationships));
+  return serializeEntity(e, g.attributes, fkSet(g.relationships), g.constraints);
 }
 
 async function attributePayload(attributeId: number, diagramId: number) {
@@ -127,6 +144,18 @@ router.put("/diagrams/:diagramId/layout", async (req, res): Promise<void> => {
   const id = intParam(req, "diagramId");
   const input = body(SaveDiagramLayoutBody, req, res);
   if (!input || !id) return;
+  if (input.submodelId) {
+    const [sm] = await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, input.submodelId), eq(submodelsTable.diagramId, id)));
+    if (!sm) return fail(res, 404, "Submodel not found");
+    for (const p of input.positions) {
+      await db
+        .update(submodelMembersTable)
+        .set({ x: p.x, y: p.y })
+        .where(and(eq(submodelMembersTable.submodelId, sm.id), eq(submodelMembersTable.entityId, p.entityId)));
+    }
+    res.status(204).end();
+    return;
+  }
   for (const p of input.positions) {
     await db
       .update(entitiesTable)
@@ -143,7 +172,12 @@ router.post("/diagrams/:diagramId/entities", async (req, res): Promise<void> => 
   const input = body(CreateEntityBody, req, res);
   if (!input) return;
   if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
-  const r = await createEntity(id, input, "user");
+  const { submodelId, ...entityInput } = input;
+  const r = await createEntity(id, entityInput, "user");
+  if (submodelId) {
+    const [sm] = await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, submodelId), eq(submodelsTable.diagramId, id)));
+    if (sm) await addSubmodelMembers(sm.id, id, [r.entity.id]);
+  }
   await relint(id);
   res.status(201).json(CreateEntityResponse.parse(await entityPayload(r.entity.id)));
 });
@@ -173,7 +207,12 @@ router.post("/entities/:entityId/attributes", async (req, res): Promise<void> =>
   const id = intParam(req, "entityId");
   const input = body(CreateAttributeBody, req, res);
   if (!input) return;
-  const r = id ? await createAttribute(id, input, "user") : null;
+  let r;
+  try {
+    r = id ? await createAttribute(id, input, "user") : null;
+  } catch (err) {
+    return fail(res, 400, err instanceof Error ? err.message : "Could not create attribute");
+  }
   if (!r) return fail(res, 404, "Entity not found");
   await relint(r.entity.diagramId);
   res.status(201).json(CreateAttributeResponse.parse(await attributePayload(r.attribute.id, r.entity.diagramId)));
@@ -183,7 +222,12 @@ router.patch("/attributes/:attributeId", async (req, res): Promise<void> => {
   const id = intParam(req, "attributeId");
   const input = body(UpdateAttributeBody, req, res);
   if (!input) return;
-  const r = id ? await updateAttribute(id, input, "user") : null;
+  let r;
+  try {
+    r = id ? await updateAttribute(id, input, "user") : null;
+  } catch (err) {
+    return fail(res, 400, err instanceof Error ? err.message : "Could not update attribute");
+  }
   if (!r) return fail(res, 404, "Attribute not found");
   await relint(r.entity.diagramId);
   res.json(UpdateAttributeResponse.parse(await attributePayload(r.attribute.id, r.entity.diagramId)));
@@ -194,6 +238,79 @@ router.delete("/attributes/:attributeId", async (req, res): Promise<void> => {
   const r = id ? await deleteAttribute(id, "user") : null;
   if (!r) return fail(res, 404, "Attribute not found");
   await relint(r.change.diagramId);
+  res.status(204).end();
+});
+
+// ---------- constraints ----------
+
+router.post("/entities/:entityId/constraints", async (req, res): Promise<void> => {
+  const id = intParam(req, "entityId");
+  const input = body(CreateConstraintBody, req, res);
+  if (!input) return;
+  try {
+    const r = id ? await createConstraint(id, input, "user") : null;
+    if (!r) return fail(res, 404, "Entity not found");
+    await relint(r.entity.diagramId);
+    res.status(201).json(CreateConstraintResponse.parse(serializeConstraint(r.constraint)));
+  } catch (err) {
+    fail(res, 400, err instanceof Error ? err.message : "Could not create constraint");
+  }
+});
+
+router.patch("/constraints/:constraintId", async (req, res): Promise<void> => {
+  const id = intParam(req, "constraintId");
+  const input = body(UpdateConstraintBody, req, res);
+  if (!input) return;
+  try {
+    const r = id ? await updateConstraint(id, input, "user") : null;
+    if (!r) return fail(res, 404, "Constraint not found");
+    await relint(r.entity.diagramId);
+    res.json(UpdateConstraintResponse.parse(serializeConstraint(r.constraint)));
+  } catch (err) {
+    fail(res, 400, err instanceof Error ? err.message : "Could not update constraint");
+  }
+});
+
+router.delete("/constraints/:constraintId", async (req, res): Promise<void> => {
+  const id = intParam(req, "constraintId");
+  const r = id ? await deleteConstraint(id, "user") : null;
+  if (!r) return fail(res, 404, "Constraint not found");
+  await relint(r.entity.diagramId);
+  res.status(204).end();
+});
+
+// ---------- submodels ----------
+
+router.post("/diagrams/:diagramId/submodels", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(CreateSubmodelBody, req, res);
+  if (!input) return;
+  if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
+  const [sm] = await db
+    .insert(submodelsTable)
+    .values({ diagramId: id, name: input.name, definition: input.definition ?? "" })
+    .returning();
+  await addSubmodelMembers(sm!.id, id, input.entityIds ?? []);
+  res.status(201).json(CreateSubmodelResponse.parse(await getSubmodel(sm!.id)));
+});
+
+router.patch("/submodels/:submodelId", async (req, res): Promise<void> => {
+  const id = intParam(req, "submodelId");
+  const input = body(UpdateSubmodelBody, req, res);
+  if (!input) return;
+  const [sm] = id ? await db.select().from(submodelsTable).where(eq(submodelsTable.id, id)) : [];
+  if (!sm) return fail(res, 404, "Submodel not found");
+  const { addEntityIds, removeEntityIds, ...fields } = input;
+  if (Object.keys(fields).length) await db.update(submodelsTable).set(fields).where(eq(submodelsTable.id, sm.id));
+  await addSubmodelMembers(sm.id, sm.diagramId, addEntityIds ?? []);
+  await removeSubmodelMembers(sm.id, removeEntityIds ?? []);
+  res.json(UpdateSubmodelResponse.parse(await getSubmodel(sm.id)));
+});
+
+router.delete("/submodels/:submodelId", async (req, res): Promise<void> => {
+  const id = intParam(req, "submodelId");
+  const [sm] = id ? await db.delete(submodelsTable).where(eq(submodelsTable.id, id)).returning() : [];
+  if (!sm) return fail(res, 404, "Submodel not found");
   res.status(204).end();
 });
 

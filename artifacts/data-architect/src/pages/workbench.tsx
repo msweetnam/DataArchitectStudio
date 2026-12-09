@@ -13,7 +13,7 @@ import {
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye } from "lucide-react";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X } from "lucide-react";
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
@@ -36,6 +36,7 @@ import { EntityNode, RelEdge, autoLayout, NODE_W } from "@/components/wb/er";
 import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
 import { Properties } from "@/components/wb/properties";
+import { DomainDialog } from "@/components/wb/domains";
 import { ArchitectPanel } from "@/components/wb/chat";
 import { BottomPanel } from "@/components/wb/bottom";
 import { GenerateDialog } from "@/pages/model-detail";
@@ -94,24 +95,43 @@ function Workbench() {
 
   const invalidate = useInvalidateDiagram(diagramId, modelId);
   const review = useLiveReview(diagramId, status === "ready");
-  const ops = useDiagramOps(diagramId, invalidate, review.touch);
+  const showError = useCallback((message: string) => toast({ title: "Change rejected", description: message, variant: "destructive" }), [toast]);
+  const ops = useDiagramOps(diagramId, invalidate, review.touch, showError);
   const saveLayout = useSaveDiagramLayout();
   const undo = useUndoLastChange();
   const updateDiagram = useUpdateDiagram();
   const deleteDiagram = useDeleteDiagram();
 
   const [selection, setSelection] = useState<Selection>(null);
-  const [confirmState, setConfirmState] = useState<{ message: string; action: () => void } | null>(null);
+  type ConfirmState = { message: string; action: () => void; label?: string; alt?: { label: string; action: () => void } };
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [activeSubId, setActiveSubId] = useState<number | null>(null);
+  const [domainEdit, setDomainEdit] = useState<number | "new" | null>(null);
   const [relDialog, setRelDialog] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [delDiagram, setDelDiagram] = useState(false);
 
   // reset when switching diagrams
-  useEffect(() => { setSelection(null); localPos.current.clear(); fitted.current = false; }, [diagramId]);
+  useEffect(() => { setSelection(null); setActiveSubId(null); localPos.current.clear(); fitted.current = false; }, [diagramId]);
 
   const entities = useMemo(() => d?.entities ?? [], [d]);
   const relationships = useMemo(() => d?.relationships ?? [], [d]);
+  const domains = useMemo(() => d?.domains ?? [], [d]);
+  const submodels = useMemo(() => d?.submodels ?? [], [d]);
+  const activeSubmodel = useMemo(() => submodels.find((x) => x.id === activeSubId) ?? null, [submodels, activeSubId]);
+  const subId = activeSubmodel?.id ?? null;
+  // The canvas shows either the whole diagram or one submodel, each with its own layout.
+  const visibleEntities = useMemo(() => {
+    if (!activeSubmodel) return entities;
+    const pos = new Map(activeSubmodel.members.map((m) => [m.entityId, m]));
+    return entities.filter((e) => pos.has(e.id)).map((e) => ({ ...e, x: pos.get(e.id)!.x, y: pos.get(e.id)!.y }));
+  }, [entities, activeSubmodel]);
+  const visibleRels = useMemo(() => {
+    if (!activeSubmodel) return relationships;
+    const ids = new Set(visibleEntities.map((e) => e.id));
+    return relationships.filter((r) => ids.has(r.parentEntityId) && ids.has(r.childEntityId));
+  }, [relationships, visibleEntities, activeSubmodel]);
 
   const findingsByEntity = useMemo(() => {
     const m = new Map<number, Finding[]>();
@@ -131,7 +151,7 @@ function Workbench() {
   useEffect(() => {
     setNodes((prev) => {
       const sel = new Set(prev.filter((n) => n.selected).map((n) => n.id));
-      return entities.map((e) => ({
+      return visibleEntities.map((e) => ({
         id: String(e.id),
         type: "entity" as const,
         position: localPos.current.get(e.id) ?? { x: e.x, y: e.y },
@@ -139,15 +159,15 @@ function Workbench() {
         selected: sel.has(String(e.id)),
       }));
     });
-    if (!fitted.current && entities.length) {
+    if (!fitted.current && visibleEntities.length) {
       fitted.current = true;
       setTimeout(() => rf.fitView({ padding: 0.15, maxZoom: 1 }), 60);
     }
-  }, [entities, setNodes, rf]);
+  }, [visibleEntities, setNodes, rf]);
 
   const edges: RelEdgeT[] = useMemo(
     () =>
-      relationships.map((r) => ({
+      visibleRels.map((r) => ({
         id: String(r.id),
         type: "rel" as const,
         source: String(r.parentEntityId),
@@ -155,11 +175,12 @@ function Workbench() {
         data: { rel: r },
         selected: selection?.type === "relationship" && selection.id === r.id,
       })),
-    [relationships, selection],
+    [visibleRels, selection],
   );
 
   // debounced layout save
   const pending = useRef(new Map<number, { x: number; y: number }>());
+  const pendingSub = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveMutate = useRef(saveLayout.mutate);
   saveMutate.current = saveLayout.mutate;
@@ -167,12 +188,22 @@ function Workbench() {
     if (!pending.current.size) return;
     const positions = [...pending.current.entries()].map(([entityId, p]) => ({ entityId, x: Math.round(p.x), y: Math.round(p.y) }));
     pending.current.clear();
-    saveMutate.current({ diagramId, data: { positions } });
-  }, [diagramId]);
+    saveMutate.current({ diagramId, data: { positions, submodelId: pendingSub.current } }, { onSuccess: () => qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) }) });
+  }, [diagramId, qc]);
   const queuePositions = useCallback((list: { id: number; x: number; y: number }[]) => {
+    if (pendingSub.current !== subId) { flushLayout(); pendingSub.current = subId; }
     list.forEach((p) => { localPos.current.set(p.id, { x: p.x, y: p.y }); pending.current.set(p.id, { x: p.x, y: p.y }); });
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(flushLayout, 700);
+  }, [flushLayout, subId]);
+
+  const setActiveSubmodel = useCallback((id: number | null) => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    flushLayout();
+    localPos.current.clear();
+    fitted.current = false;
+    setActiveSubId(id);
+    setSelection(null);
   }, [flushLayout]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flushLayout(); }, [flushLayout]);
 
@@ -183,11 +214,11 @@ function Workbench() {
   const runAutoLayout = useCallback(() => {
     const sizes = new Map<string, { w: number; h: number }>();
     rf.getNodes().forEach((n) => sizes.set(n.id, { w: n.measured?.width ?? NODE_W, h: n.measured?.height ?? 60 }));
-    const pos = autoLayout(entities, relationships, sizes);
+    const pos = autoLayout(visibleEntities, visibleRels, sizes);
     setNodes((ns) => ns.map((n) => ({ ...n, position: pos.get(Number(n.id)) ?? n.position })));
     queuePositions([...pos.entries()].map(([id, p]) => ({ id, ...p })));
     setTimeout(() => rf.fitView({ padding: 0.12, duration: 300 }), 50);
-  }, [entities, relationships, rf, setNodes, queuePositions]);
+  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions]);
 
   const focusEntity = useCallback((id: number) => {
     const n = rf.getNode(String(id));
@@ -209,8 +240,19 @@ function Workbench() {
     const base = isPhysical ? "new_table" : "NewEntity";
     let i = entities.length + 1;
     while (entities.some((e) => e.name === `${base}${i}`)) i++;
-    ops.createEntity({ name: `${base}${i}`, x, y, role: "entity" }, (id) => setSelection({ type: "entity", id }));
-  }, [rf, entities, isPhysical, ops]);
+    ops.createEntity({ name: `${base}${i}`, x, y, role: "entity", submodelId: subId }, (id) => setSelection({ type: "entity", id }));
+  }, [rf, entities, isPhysical, ops, subId]);
+
+  const newSubmodel = useCallback(() => {
+    const ids = rf.getNodes().filter((n) => n.selected).map((n) => Number(n.id));
+    if (!ids.length && selection?.type === "entity") ids.push(selection.id);
+    let i = submodels.length + 1;
+    while (submodels.some((x) => x.name === `Submodel ${i}`)) i++;
+    ops.createSubmodel({ name: `Submodel ${i}`, entityIds: ids }, (id) => {
+      setActiveSubmodel(id);
+      toast({ title: `Submodel ${i} created`, description: ids.length ? `${ids.length} entities added. Double-click it in the explorer to rename.` : "It is empty. Add entities from their properties, or press N to create one here." });
+    });
+  }, [rf, selection, submodels, ops, setActiveSubmodel, toast]);
 
   const doUndo = useCallback(() => {
     undo.mutate({ diagramId }, {
@@ -223,15 +265,24 @@ function Workbench() {
 
   const deleteSelection = useCallback(() => {
     const selNodes = rf.getNodes().filter((n) => n.selected);
-    if (selNodes.length > 1) {
-      confirm(`Delete ${selNodes.length} entities and their relationships?`, () => { selNodes.forEach((n) => ops.deleteEntity(Number(n.id))); setSelection(null); });
+    const entityIds = selNodes.length > 1 ? selNodes.map((n) => Number(n.id)) : selection?.type === "entity" ? [selection.id] : [];
+    if (entityIds.length) {
+      const label = entityIds.length > 1 ? `${entityIds.length} entities` : entities.find((x) => x.id === entityIds[0])?.name ?? "entity";
+      const del = () => { entityIds.forEach((id) => ops.deleteEntity(id)); setSelection(null); };
+      if (activeSubmodel) {
+        setConfirmState({
+          message: `Remove ${label} from submodel ${activeSubmodel.name}, or delete from the whole model?`,
+          label: "Delete from model",
+          action: del,
+          alt: { label: "Remove from submodel", action: () => { ops.updateSubmodel(activeSubmodel.id, { removeEntityIds: entityIds }); setSelection(null); } },
+        });
+      } else confirm(`Delete ${label}${entityIds.length > 1 ? " and their relationships" : ""}?`, del);
       return;
     }
     if (!selection) return;
-    if (selection.type === "entity") { const e = entities.find((x) => x.id === selection.id); confirm(`Delete ${e?.name}?`, () => ops.deleteEntity(selection.id, () => setSelection(null))); }
     if (selection.type === "attribute") confirm("Delete this attribute?", () => ops.deleteAttribute(selection.id, () => setSelection({ type: "entity", id: selection.entityId })));
     if (selection.type === "relationship") confirm("Delete this relationship?", () => ops.deleteRelationship(selection.id, () => setSelection(null)));
-  }, [rf, selection, entities, ops, confirm]);
+  }, [rf, selection, entities, ops, confirm, activeSubmodel]);
 
   // keyboard
   const keyRef = useRef({ addEntity, runAutoLayout, doUndo, deleteSelection, rf });
@@ -273,7 +324,7 @@ function Workbench() {
     return Array.from(new Set([...(isPhysical ? fromTarget : logical), ...fromModel])).slice(0, 80);
   }, [targetQ.data, entities, isPhysical]);
 
-  const ctx: WbCtx = { diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions };
+  const ctx: WbCtx = { diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
   const selectedCount = nodes.filter((n) => n.selected).length;
 
   if (diagramQ.isLoading) {
@@ -344,7 +395,7 @@ function Workbench() {
           <div className="ml-auto flex items-center gap-3 font-mono text-[10.5px] text-muted-foreground">
             {ops.pending && <span className="pulse-dot">saving</span>}
             <span>{isPhysical ? `${d.diagram.targetName ?? "physical"}` : "logical"}</span>
-            <span>{entities.length} {isPhysical ? "tables" : "entities"}</span>
+            <span>{activeSubmodel ? `${visibleEntities.length}/${entities.length}` : entities.length} {isPhysical ? "tables" : "entities"}</span>
             <span>{relationships.length} rels</span>
             <span className={openFindings ? "text-primary" : ""}>{openFindings} findings</span>
           </div>
@@ -353,7 +404,7 @@ function Workbench() {
         <div className="flex-1 min-h-0">
           <ResizablePanelGroup direction="horizontal" autoSaveId="da-wb-h">
             <ResizablePanel defaultSize={17} minSize={11} className="border-r">
-              <Explorer entities={entities} relationships={relationships} onAddEntity={addEntity} />
+              <Explorer entities={entities} relationships={relationships} onAddEntity={addEntity} onNewSubmodel={newSubmodel} />
             </ResizablePanel>
             <ResizableHandle />
             <ResizablePanel defaultSize={56} minSize={30}>
@@ -384,6 +435,14 @@ function Workbench() {
                       </div>
                     ) : (
                       <>
+                        {activeSubmodel && (
+                          <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5 bg-foreground text-background text-[11.5px] pl-2 pr-1 h-6 rounded-sm" data-testid="banner-submodel">
+                            <Layers className="w-3 h-3" />
+                            <span>Submodel <b className="font-semibold">{activeSubmodel.name}</b></span>
+                            <span className="font-mono text-[10px] opacity-70">{visibleEntities.length} of {entities.length}</span>
+                            <button onClick={() => setActiveSubmodel(null)} title="Back to the main diagram" className="ml-1 opacity-70 hover:opacity-100" data-testid="button-exit-submodel"><X className="w-3 h-3" /></button>
+                          </div>
+                        )}
                         {status === "failed" && <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 bg-destructive text-destructive-foreground text-[11.5px] px-3 py-1 rounded-sm">{d.diagram.statusMessage ?? "Conversion failed"}</div>}
                         <ReactFlow
                           nodes={nodes}
@@ -409,6 +468,14 @@ function Workbench() {
                           <Background variant={BackgroundVariant.Lines} gap={24} color="hsl(38 18% 88%)" />
                           <MiniMap pannable zoomable nodeColor={() => "hsl(222 47% 13% / 0.55)"} maskColor="hsl(42 33% 95% / 0.7)" style={{ width: 160, height: 100, background: "hsl(42 40% 98%)" }} />
                         </ReactFlow>
+                        {activeSubmodel && visibleEntities.length === 0 && entities.length > 0 && (
+                          <div className="absolute inset-0 grid place-items-center pointer-events-none">
+                            <div className="text-center max-w-[300px]">
+                              <div className="font-cond text-[18px] font-semibold">Empty submodel</div>
+                              <p className="text-muted-foreground text-[12px]">Add existing entities with the Submodels checkboxes in their properties, or press <kbd className="font-mono border px-1 rounded-sm bg-card">N</kbd> to create one here.</p>
+                            </div>
+                          </div>
+                        )}
                         {entities.length === 0 && (
                           <div className="absolute inset-0 grid place-items-center pointer-events-none">
                             <div className="text-center pointer-events-auto">
@@ -449,12 +516,14 @@ function Workbench() {
 
       {relDialog && <RelationshipDialog open={relDialog} onOpenChange={setRelDialog} entities={entities} />}
       <GenerateDialog modelId={modelId} open={genOpen} onOpenChange={setGenOpen} />
+      <DomainDialog domainId={domainEdit} onClose={() => setDomainEdit(null)} />
       <AlertDialog open={!!confirmState} onOpenChange={(o) => !o && setConfirmState(null)}>
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle className="text-[15px]">{confirmState?.message}</AlertDialogTitle></AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction className="bg-destructive text-destructive-foreground" data-testid="button-confirm" onClick={() => { confirmState?.action(); setConfirmState(null); }}>Delete</AlertDialogAction>
+            {confirmState?.alt && <AlertDialogAction className="bg-secondary text-foreground hover:bg-secondary/80" data-testid="button-confirm-alt" onClick={() => { confirmState.alt?.action(); setConfirmState(null); }}>{confirmState.alt.label}</AlertDialogAction>}
+            <AlertDialogAction className="bg-destructive text-destructive-foreground" data-testid="button-confirm" onClick={() => { confirmState?.action(); setConfirmState(null); }}>{confirmState?.label ?? "Delete"}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

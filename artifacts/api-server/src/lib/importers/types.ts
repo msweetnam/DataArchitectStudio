@@ -6,6 +6,15 @@ export type ParsedColumn = {
   isUnique: boolean;
   defaultValue: string | null;
   definition: string;
+  checkExpression?: string | null;
+  allowedValues?: string[];
+};
+
+export type ParsedConstraint = {
+  name: string | null;
+  kind: "ak" | "ie" | "check";
+  columns: string[];
+  expression?: string | null;
 };
 
 export type ParsedTable = {
@@ -13,6 +22,7 @@ export type ParsedTable = {
   schemaName: string | null;
   definition: string;
   columns: ParsedColumn[];
+  constraints?: ParsedConstraint[];
 };
 
 export type ParsedRelationship = {

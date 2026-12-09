@@ -344,6 +344,164 @@ paths:
         "204":
           description: Deleted
 
+  /entities/{entityId}/constraints:
+    parameters:
+      - name: entityId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createConstraint
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConstraintInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Constraint" }
+
+  /constraints/{constraintId}:
+    parameters:
+      - name: constraintId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateConstraint
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConstraintUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Constraint" }
+    delete:
+      operationId: deleteConstraint
+      tags: [diagrams]
+      responses:
+        "204":
+          description: Deleted
+
+  /models/{modelId}/domains:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listDomains
+      tags: [models]
+      responses:
+        "200":
+          description: Domains
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Domain" }
+    post:
+      operationId: createDomain
+      tags: [models]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DomainInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Domain" }
+
+  /domains/{domainId}:
+    parameters:
+      - name: domainId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateDomain
+      tags: [models]
+      summary: Update a domain; changes propagate to every bound attribute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DomainUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Domain" }
+    delete:
+      operationId: deleteDomain
+      tags: [models]
+      summary: Delete a domain; bound attributes keep their values and become unbound
+      responses:
+        "204":
+          description: Deleted
+
+  /diagrams/{diagramId}/submodels:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createSubmodel
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubmodelInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Submodel" }
+
+  /submodels/{submodelId}:
+    parameters:
+      - name: submodelId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateSubmodel
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubmodelUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Submodel" }
+    delete:
+      operationId: deleteSubmodel
+      tags: [diagrams]
+      summary: Delete the submodel view only; entities stay in the diagram
+      responses:
+        "204":
+          description: Deleted
+
   /diagrams/{diagramId}/relationships:
     parameters:
       - name: diagramId
@@ -836,7 +994,7 @@ components:
 
     Diagram:
       type: object
-      required: [diagram, entities, relationships]
+      required: [diagram, entities, relationships, submodels, domains]
       properties:
         diagram: { $ref: "#/components/schemas/DiagramSummary" }
         entities:
@@ -845,6 +1003,12 @@ components:
         relationships:
           type: array
           items: { $ref: "#/components/schemas/Relationship" }
+        submodels:
+          type: array
+          items: { $ref: "#/components/schemas/Submodel" }
+        domains:
+          type: array
+          items: { $ref: "#/components/schemas/Domain" }
 
     DiagramUpdate:
       type: object
@@ -855,6 +1019,7 @@ components:
       type: object
       required: [positions]
       properties:
+        submodelId: { type: ["integer", "null"], description: "Save positions for this submodel's layout instead of the main diagram" }
         positions:
           type: array
           items:
@@ -871,7 +1036,7 @@ components:
 
     Entity:
       type: object
-      required: [id, diagramId, name, definition, role, x, y, options, attributes]
+      required: [id, diagramId, name, definition, role, x, y, options, attributes, constraints]
       properties:
         id: { type: integer }
         diagramId: { type: integer }
@@ -890,6 +1055,9 @@ components:
         attributes:
           type: array
           items: { $ref: "#/components/schemas/Attribute" }
+        constraints:
+          type: array
+          items: { $ref: "#/components/schemas/Constraint" }
 
     EntityInput:
       type: object
@@ -905,6 +1073,7 @@ components:
         options:
           type: object
           additionalProperties: { type: string }
+        submodelId: { type: ["integer", "null"], description: "Also add the new entity to this submodel" }
 
     EntityUpdate:
       type: object
@@ -920,7 +1089,7 @@ components:
 
     Attribute:
       type: object
-      required: [id, entityId, name, dataType, nullable, isPrimaryKey, isForeignKey, isUnique, definition, ordinal]
+      required: [id, entityId, name, dataType, nullable, isPrimaryKey, isForeignKey, isUnique, definition, ordinal, allowedValues]
       properties:
         id: { type: integer }
         entityId: { type: integer }
@@ -934,6 +1103,11 @@ components:
         definition: { type: string }
         ordinal: { type: integer }
         sourceAttributeId: { type: ["integer", "null"] }
+        checkExpression: { type: ["string", "null"] }
+        allowedValues:
+          type: array
+          items: { type: string }
+        domainId: { type: ["integer", "null"] }
 
     AttributeInput:
       type: object
@@ -947,6 +1121,11 @@ components:
         defaultValue: { type: ["string", "null"] }
         definition: { type: string }
         ordinal: { type: integer }
+        checkExpression: { type: ["string", "null"] }
+        allowedValues:
+          type: array
+          items: { type: string }
+        domainId: { type: ["integer", "null"], description: "Bind to a domain (copies its definition); null unbinds" }
 
     AttributeUpdate:
       type: object
@@ -959,6 +1138,11 @@ components:
         defaultValue: { type: ["string", "null"] }
         definition: { type: string }
         ordinal: { type: integer }
+        checkExpression: { type: ["string", "null"] }
+        allowedValues:
+          type: array
+          items: { type: string }
+        domainId: { type: ["integer", "null"], description: "Bind to a domain (copies its definition); null unbinds" }
 
     Cardinality:
       type: string
@@ -1026,12 +1210,136 @@ components:
           enum: [create, update, delete, undo]
         objectType:
           type: string
-          enum: [entity, attribute, relationship, diagram]
+          enum: [entity, attribute, relationship, diagram, constraint, domain]
         objectId: { type: ["integer", "null"] }
         objectName: { type: string }
         summary: { type: string }
         reviewed: { type: boolean }
         createdAt: { type: string, format: date-time }
+
+    ConstraintKind:
+      type: string
+      description: ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint
+      enum: [ak, ie, check]
+
+    Constraint:
+      type: object
+      required: [id, entityId, name, kind, attributeIds]
+      properties:
+        id: { type: integer }
+        entityId: { type: integer }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/ConstraintKind" }
+        attributeIds:
+          type: array
+          items: { type: integer }
+        expression: { type: ["string", "null"] }
+
+    ConstraintInput:
+      type: object
+      required: [kind]
+      properties:
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/ConstraintKind" }
+        attributeIds:
+          type: array
+          items: { type: integer }
+        expression: { type: ["string", "null"] }
+
+    ConstraintUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        attributeIds:
+          type: array
+          items: { type: integer }
+        expression: { type: ["string", "null"] }
+
+    Domain:
+      type: object
+      required: [id, modelId, name, dataType, nullable, allowedValues, definition, usageCount]
+      properties:
+        id: { type: integer }
+        modelId: { type: integer }
+        name: { type: string }
+        dataType: { type: string }
+        nullable: { type: boolean }
+        defaultValue: { type: ["string", "null"] }
+        checkExpression: { type: ["string", "null"] }
+        allowedValues:
+          type: array
+          items: { type: string }
+        definition: { type: string }
+        usageCount: { type: integer, description: "Number of attributes bound to this domain across the model" }
+
+    DomainInput:
+      type: object
+      required: [name, dataType]
+      properties:
+        name: { type: string, minLength: 1 }
+        dataType: { type: string, minLength: 1 }
+        nullable: { type: boolean }
+        defaultValue: { type: ["string", "null"] }
+        checkExpression: { type: ["string", "null"] }
+        allowedValues:
+          type: array
+          items: { type: string }
+        definition: { type: string }
+
+    DomainUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        dataType: { type: string, minLength: 1 }
+        nullable: { type: boolean }
+        defaultValue: { type: ["string", "null"] }
+        checkExpression: { type: ["string", "null"] }
+        allowedValues:
+          type: array
+          items: { type: string }
+        definition: { type: string }
+
+    SubmodelMember:
+      type: object
+      required: [entityId, x, y]
+      properties:
+        entityId: { type: integer }
+        x: { type: number }
+        y: { type: number }
+
+    Submodel:
+      type: object
+      required: [id, diagramId, name, definition, members]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        name: { type: string }
+        definition: { type: string }
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/SubmodelMember" }
+
+    SubmodelInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        definition: { type: string }
+        entityIds:
+          type: array
+          items: { type: integer }
+
+    SubmodelUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        definition: { type: string }
+        addEntityIds:
+          type: array
+          items: { type: integer }
+        removeEntityIds:
+          type: array
+          items: { type: integer }
 
     Finding:
       type: object

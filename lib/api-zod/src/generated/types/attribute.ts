@@ -23,4 +23,9 @@ export interface Attribute {
   ordinal: number;
   /** @nullable */
   sourceAttributeId?: number | null;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues: string[];
+  /** @nullable */
+  domainId?: number | null;
 }

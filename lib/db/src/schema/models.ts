@@ -70,6 +70,59 @@ export const attributesTable = pgTable("diagram_attributes", {
   definition: text("definition").notNull().default(""),
   ordinal: integer("ordinal").notNull().default(0),
   sourceAttributeId: integer("source_attribute_id"),
+  checkExpression: text("check_expression"),
+  allowedValues: jsonb("allowed_values").$type<string[]>().notNull().default([]),
+  domainId: integer("domain_id"),
+});
+
+/** Named keys and indexes on a table: ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check. */
+export const constraintsTable = pgTable("diagram_constraints", {
+  id: serial("id").primaryKey(),
+  entityId: integer("entity_id")
+    .notNull()
+    .references(() => entitiesTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  kind: text("kind").notNull(), // ak | ie | check
+  attributeIds: jsonb("attribute_ids").$type<number[]>().notNull().default([]),
+  expression: text("expression"),
+});
+
+/** Model-level reusable column definitions. */
+export const domainsTable = pgTable("model_domains", {
+  id: serial("id").primaryKey(),
+  modelId: integer("model_id")
+    .notNull()
+    .references(() => modelsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  dataType: text("data_type").notNull(),
+  nullable: boolean("nullable").notNull().default(true),
+  defaultValue: text("default_value"),
+  checkExpression: text("check_expression"),
+  allowedValues: jsonb("allowed_values").$type<string[]>().notNull().default([]),
+  definition: text("definition").notNull().default(""),
+});
+
+/** Subject-area views of a diagram with their own member list and layout. */
+export const submodelsTable = pgTable("diagram_submodels", {
+  id: serial("id").primaryKey(),
+  diagramId: integer("diagram_id")
+    .notNull()
+    .references(() => diagramsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  definition: text("definition").notNull().default(""),
+  sourceSubmodelId: integer("source_submodel_id"),
+});
+
+export const submodelMembersTable = pgTable("diagram_submodel_members", {
+  id: serial("id").primaryKey(),
+  submodelId: integer("submodel_id")
+    .notNull()
+    .references(() => submodelsTable.id, { onDelete: "cascade" }),
+  entityId: integer("entity_id")
+    .notNull()
+    .references(() => entitiesTable.id, { onDelete: "cascade" }),
+  x: doublePrecision("x").notNull().default(0),
+  y: doublePrecision("y").notNull().default(0),
 });
 
 export type ColumnPairRow = { parentAttributeId: number; childAttributeId: number };
@@ -116,3 +169,7 @@ export type EntityRow = typeof entitiesTable.$inferSelect;
 export type AttributeRow = typeof attributesTable.$inferSelect;
 export type RelationshipRow = typeof relationshipsTable.$inferSelect;
 export type ChangeRow = typeof changesTable.$inferSelect;
+export type ConstraintRow = typeof constraintsTable.$inferSelect;
+export type DomainRow = typeof domainsTable.$inferSelect;
+export type SubmodelRow = typeof submodelsTable.$inferSelect;
+export type SubmodelMemberRow = typeof submodelMembersTable.$inferSelect;

@@ -163,6 +163,33 @@ export interface Attribute {
   ordinal: number;
   /** @nullable */
   sourceAttributeId?: number | null;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues: string[];
+  /** @nullable */
+  domainId?: number | null;
+}
+
+/**
+ * ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint
+ */
+export type ConstraintKind = typeof ConstraintKind[keyof typeof ConstraintKind];
+
+
+export const ConstraintKind = {
+  ak: 'ak',
+  ie: 'ie',
+  check: 'check',
+} as const;
+
+export interface Constraint {
+  id: number;
+  entityId: number;
+  name: string;
+  kind: ConstraintKind;
+  attributeIds: number[];
+  /** @nullable */
+  expression?: string | null;
 }
 
 /**
@@ -190,6 +217,7 @@ export interface Entity {
   /** Target-specific physical options (partitionBy, clusterBy, distribution, tablespace, scdType, ...) */
   options: EntityOptions;
   attributes: Attribute[];
+  constraints: Constraint[];
 }
 
 /**
@@ -222,10 +250,42 @@ export interface Relationship {
   columnPairs: ColumnPair[];
 }
 
+export interface SubmodelMember {
+  entityId: number;
+  x: number;
+  y: number;
+}
+
+export interface Submodel {
+  id: number;
+  diagramId: number;
+  name: string;
+  definition: string;
+  members: SubmodelMember[];
+}
+
+export interface Domain {
+  id: number;
+  modelId: number;
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  /** @nullable */
+  defaultValue?: string | null;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues: string[];
+  definition: string;
+  /** Number of attributes bound to this domain across the model */
+  usageCount: number;
+}
+
 export interface Diagram {
   diagram: DiagramSummary;
   entities: Entity[];
   relationships: Relationship[];
+  submodels: Submodel[];
+  domains: Domain[];
 }
 
 export interface DiagramUpdate {
@@ -240,6 +300,11 @@ export type LayoutInputPositionsItem = {
 };
 
 export interface LayoutInput {
+  /**
+     * Save positions for this submodel's layout instead of the main diagram
+     * @nullable
+     */
+  submodelId?: number | null;
   positions: LayoutInputPositionsItem[];
 }
 
@@ -257,6 +322,11 @@ export interface EntityInput {
   /** @nullable */
   color?: string | null;
   options?: EntityInputOptions;
+  /**
+     * Also add the new entity to this submodel
+     * @nullable
+     */
+  submodelId?: number | null;
 }
 
 export type EntityUpdateOptions = {[key: string]: string};
@@ -285,6 +355,14 @@ export interface AttributeInput {
   defaultValue?: string | null;
   definition?: string;
   ordinal?: number;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues?: string[];
+  /**
+     * Bind to a domain (copies its definition); null unbinds
+     * @nullable
+     */
+  domainId?: number | null;
 }
 
 export interface AttributeUpdate {
@@ -299,6 +377,14 @@ export interface AttributeUpdate {
   defaultValue?: string | null;
   definition?: string;
   ordinal?: number;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues?: string[];
+  /**
+     * Bind to a domain (copies its definition); null unbinds
+     * @nullable
+     */
+  domainId?: number | null;
 }
 
 export interface RelationshipInput {
@@ -346,6 +432,8 @@ export const ChangeEntryObjectType = {
   attribute: 'attribute',
   relationship: 'relationship',
   diagram: 'diagram',
+  constraint: 'constraint',
+  domain: 'domain',
 } as const;
 
 export interface ChangeEntry {
@@ -364,6 +452,65 @@ export interface ChangeEntry {
   summary: string;
   reviewed: boolean;
   createdAt: string;
+}
+
+export interface ConstraintInput {
+  name?: string;
+  kind: ConstraintKind;
+  attributeIds?: number[];
+  /** @nullable */
+  expression?: string | null;
+}
+
+export interface ConstraintUpdate {
+  /** @minLength 1 */
+  name?: string;
+  attributeIds?: number[];
+  /** @nullable */
+  expression?: string | null;
+}
+
+export interface DomainInput {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  dataType: string;
+  nullable?: boolean;
+  /** @nullable */
+  defaultValue?: string | null;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues?: string[];
+  definition?: string;
+}
+
+export interface DomainUpdate {
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  dataType?: string;
+  nullable?: boolean;
+  /** @nullable */
+  defaultValue?: string | null;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues?: string[];
+  definition?: string;
+}
+
+export interface SubmodelInput {
+  /** @minLength 1 */
+  name: string;
+  definition?: string;
+  entityIds?: number[];
+}
+
+export interface SubmodelUpdate {
+  /** @minLength 1 */
+  name?: string;
+  definition?: string;
+  addEntityIds?: number[];
+  removeEntityIds?: number[];
 }
 
 export type FindingSeverity = typeof FindingSeverity[keyof typeof FindingSeverity];

@@ -7,7 +7,10 @@ import {
   decisionsTable,
   targetsTable,
   practicesTable,
+  submodelsTable,
+  submodelMembersTable,
   type DiagramRow,
+  type ConstraintRow,
   type EntityRow,
   type AttributeRow,
   type RelationshipRow,
@@ -28,13 +31,16 @@ import {
   unreviewedUserChanges,
   markChangesReviewed,
   getDiagramRow,
+  createConstraint,
+  deleteConstraint,
+  listSubmodels,
 } from "./modelStore";
 import { persistGraph, type GraphTableSpec, type GraphRelSpec } from "./persist";
 import { formatsForFamily } from "./targetPacks";
 import { runLint } from "./lint";
 import { logger } from "./logger";
 
-type Graph = { entities: EntityRow[]; attributes: AttributeRow[]; relationships: RelationshipRow[] };
+type Graph = { entities: EntityRow[]; attributes: AttributeRow[]; relationships: RelationshipRow[]; constraints?: ConstraintRow[] };
 
 // ---------------- knowledge + model description ----------------
 
@@ -85,9 +91,20 @@ export function describeGraph(g: Graph, opts: { includeDefinitions?: boolean } =
       const flags = [a.isPrimaryKey ? "PK" : "", fk.has(a.id) ? "FK" : "", a.isUnique ? "UQ" : "", a.nullable ? "NULL" : "NOT NULL"]
         .filter(Boolean)
         .join(" ");
+      const checks = [
+        a.allowedValues?.length ? `IN (${a.allowedValues.map((v) => `'${v}'`).join(", ")})` : "",
+        a.checkExpression ? `CHECK (${a.checkExpression})` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
       out.push(
-        `  - ${a.name} ${a.dataType} ${flags}${a.defaultValue ? ` DEFAULT ${a.defaultValue}` : ""}${opts.includeDefinitions !== false && a.definition ? ` -- ${a.definition}` : ""}`,
+        `  - ${a.name} ${a.dataType} ${flags}${a.defaultValue ? ` DEFAULT ${a.defaultValue}` : ""}${checks ? ` ${checks}` : ""}${opts.includeDefinitions !== false && a.definition ? ` -- ${a.definition}` : ""}`,
       );
+    }
+    for (const c of (g.constraints ?? []).filter((x) => x.entityId === e.id)) {
+      const cols = (c.attributeIds ?? []).map((id) => attrs.get(id)?.name).filter(Boolean).join(", ");
+      const label = c.kind === "ak" ? "AK (unique)" : c.kind === "ie" ? "IE (index)" : "CHECK";
+      out.push(`  * ${label} ${c.name}${cols ? ` (${cols})` : ""}${c.expression ? ` CHECK (${c.expression})` : ""}`);
     }
   }
   for (const r of g.relationships) {
@@ -226,7 +243,11 @@ type AiOp =
   | { op: "update_column"; table: string; column: string; set: { name?: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string | null; definition?: string } }
   | { op: "drop_column"; table: string; column: string }
   | { op: "add_relationship"; parent: string; child: string; identifying?: boolean; cardinality?: string; parentOptional?: boolean; columns?: [string, string][] }
-  | { op: "drop_relationship"; parent: string; child: string };
+  | { op: "drop_relationship"; parent: string; child: string }
+  | { op: "add_key"; table: string; name?: string; columns: string[] }
+  | { op: "add_index"; table: string; name?: string; columns: string[] }
+  | { op: "add_check"; table: string; name?: string; expression: string }
+  | { op: "drop_constraint"; table: string; name: string };
 
 const ROLES = ["entity", "fact", "dimension", "bridge", "reference", "staging", "associative"];
 const CARDS = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
@@ -383,6 +404,38 @@ async function applyOperations(diagramId: number, ops: AiOp[]): Promise<{ change
           if (r) changes.push(r.change);
           break;
         }
+        case "add_key":
+        case "add_index":
+        case "add_check": {
+          const e = findEntity(g, op.table);
+          if (!e) throw new Error(`table ${op.table} not found`);
+          const cols = op.op === "add_check" ? [] : op.columns ?? [];
+          const ids = cols.map((cn) => {
+            const a = g.attributes.find((x) => x.entityId === e.id && x.name.toLowerCase() === cn.toLowerCase());
+            if (!a) throw new Error(`column ${op.table}.${cn} not found`);
+            return a.id;
+          });
+          const r = await createConstraint(
+            e.id,
+            {
+              name: op.name,
+              kind: op.op === "add_key" ? "ak" : op.op === "add_index" ? "ie" : "check",
+              attributeIds: ids,
+              expression: op.op === "add_check" ? op.expression : null,
+            },
+            "architect",
+          );
+          if (r) changes.push(r.change);
+          break;
+        }
+        case "drop_constraint": {
+          const e = findEntity(g, op.table);
+          const c = e && (g.constraints ?? []).find((x) => x.entityId === e.id && x.name.toLowerCase() === op.name.toLowerCase());
+          if (!c) throw new Error(`key/index/check ${op.table}.${op.name} not found`);
+          const r = await deleteConstraint(c.id, "architect");
+          if (r) changes.push(r.change);
+          break;
+        }
         default:
           throw new Error(`unknown operation ${(op as { op: string }).op}`);
       }
@@ -401,7 +454,11 @@ const OPS_SPEC = `Operations you may return (applied in order; reference tables 
 - {"op":"update_column","table":"name","column":"name","set":{"name?":"...","type?":"...","nullable?":true,"pk?":false,"unique?":false,"default?":null,"definition?":"..."}}
 - {"op":"drop_column","table":"name","column":"name"}
 - {"op":"add_relationship","parent":"table","child":"table","identifying":false,"cardinality":"zero-or-more|one-or-more|zero-or-one|exactly-one","parentOptional":false,"columns":[["parent_col","child_col"]]}  (omit columns to migrate the parent's primary key into the child automatically)
-- {"op":"drop_relationship","parent":"table","child":"table"}`;
+- {"op":"drop_relationship","parent":"table","child":"table"}
+- {"op":"add_key","table":"name","name":"optional constraint name","columns":["col1","col2"]}  (alternate key = unique constraint, may be composite)
+- {"op":"add_index","table":"name","name":"optional index name","columns":["col1"]}  (non-unique index / inversion entry)
+- {"op":"add_check","table":"name","name":"optional","expression":"SQL boolean expression"}
+- {"op":"drop_constraint","table":"name","name":"key, index or check name"}`;
 
 function architectSystem(target: TargetRow, pack: string, d: DiagramRow) {
   const fmt = formatsForFamily(target.family).find((f) => f.id === d.outputFormat);
@@ -433,6 +490,7 @@ type ConversionResult = {
     source?: string | null;
     options?: Record<string, string>;
     columns?: AiColumn[];
+    keys?: { name?: string | null; kind?: string; columns?: string[]; expression?: string | null }[];
   }[];
   relationships?: {
     parent: string;
@@ -472,12 +530,12 @@ Return JSON with this shape:
 {
   "approach": "one sentence: normalized vs dimensional and why",
   "summary": "Markdown message to the user (5-12 lines): what you built, the key decisions, and anything they should look at",
-  "tables": [{"name":"physical_name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}]}],
+  "tables": [{"name":"physical_name","schema":"schema or null","role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}],"keys":[{"name":"physical name","kind":"ak|ie|check","columns":["physical_col"],"expression":"for check only"}]}],
   "relationships": [{"parent":"physical_parent","child":"physical_child","identifying":false,"cardinality":"zero-or-more","parentOptional":false,"columns":[["parent_col","child_col"]]}],
   "decisions": [{"object":"table or table.column","title":"short decision","rationale":"why, 1-2 sentences","practice":"practice title or null"}],
   "findings": [{"object":"table or table.column","severity":"info|warning|critical","message":"open question or risk for the user","suggestion":"..."}]
 }
-Every column must be listed (including foreign key columns). Record 6-25 decisions covering the important choices (type mappings with precision implications, keys, naming changes, SCD, partitioning, denormalization). Only add findings for genuine open questions.`;
+Every column must be listed (including foreign key columns). Carry logical alternate keys (AK), indexes (IE) and table checks into "keys" using physical column names, adapting them to what ${target.name} supports, and add indexes your practices call for. Column-level allowed values and checks are copied from the source attribute automatically. Record 6-25 decisions covering the important choices (type mappings with precision implications, keys, naming changes, SCD, partitioning, denormalization). Only add findings for genuine open questions.`;
 
     const text = await complete({ system, prompt, maxOutputTokens: 32000 });
     const parsed = extractJson<ConversionResult>(text);
@@ -504,6 +562,7 @@ Every column must be listed (including foreign key columns). Record 6-25 decisio
             const sa = se && an ? logical.attributes.find((a) => a.entityId === se.id && a.name.toLowerCase() === an.toLowerCase()) : undefined;
             sourceAttributeId = sa?.id ?? null;
           }
+          const sa = sourceAttributeId ? logical.attributes.find((a) => a.id === sourceAttributeId) : undefined;
           return {
             name: c.name,
             dataType: c.type,
@@ -513,8 +572,19 @@ Every column must be listed (including foreign key columns). Record 6-25 decisio
             defaultValue: c.default ?? null,
             definition: c.definition ?? "",
             sourceAttributeId,
+            checkExpression: sa?.checkExpression ?? null,
+            allowedValues: sa?.allowedValues ?? [],
+            domainId: sa?.domainId ?? null,
           };
         }),
+        constraints: (t.keys ?? [])
+          .filter((k) => ["ak", "ie", "check"].includes(k.kind ?? ""))
+          .map((k) => ({
+            name: k.name ?? null,
+            kind: k.kind as "ak" | "ie" | "check",
+            columns: k.columns ?? [],
+            expression: k.expression ?? null,
+          })),
       };
     });
     const qn = (name: string) => {
@@ -534,6 +604,7 @@ Every column must be listed (including foreign key columns). Record 6-25 decisio
 
     const res = await persistGraph(physicalDiagramId, tables, rels);
     const g = await loadDiagramGraph(physicalDiagramId);
+    await copySubmodels(logicalDiagramId, physicalDiagramId, g.entities);
     await saveDecisions(physicalDiagramId, g, parsed.decisions);
     await saveArchitectFindings(physicalDiagramId, g, parsed.findings);
     const summary =
@@ -555,6 +626,22 @@ Every column must be listed (including foreign key columns). Record 6-25 decisio
       .update(diagramsTable)
       .set({ status: "failed", statusMessage: message })
       .where(eq(diagramsTable.id, physicalDiagramId));
+  }
+}
+
+/** Recreate the logical diagram's submodels on the physical diagram, mapping tables via sourceEntityId. */
+async function copySubmodels(logicalDiagramId: number, physicalDiagramId: number, physicalEntities: EntityRow[]) {
+  const subs = await listSubmodels(logicalDiagramId);
+  for (const s of subs) {
+    const members = s.members.flatMap((m) =>
+      physicalEntities.filter((e) => e.sourceEntityId === m.entityId).map((e) => ({ entityId: e.id, x: e.x, y: e.y })),
+    );
+    if (!members.length) continue;
+    const [ns] = await db
+      .insert(submodelsTable)
+      .values({ diagramId: physicalDiagramId, name: s.name, definition: s.definition, sourceSubmodelId: s.id })
+      .returning();
+    await db.insert(submodelMembersTable).values(members.map((m) => ({ ...m, submodelId: ns!.id })));
   }
 }
 

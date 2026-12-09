@@ -22,8 +22,25 @@ import {
   UpdateModelResponse,
   CreatePhysicalDiagramBody,
   CreatePhysicalDiagramResponse,
+  ListDomainsResponse,
+  CreateDomainBody,
+  CreateDomainResponse,
+  UpdateDomainBody,
+  UpdateDomainResponse,
 } from "@workspace/api-zod";
-import { getModelDetail, serializeChange, summarizeDiagram, targetNames } from "../lib/modelStore";
+import {
+  getModelDetail,
+  serializeChange,
+  summarizeDiagram,
+  targetNames,
+  listDomains,
+  createDomain,
+  updateDomain,
+  deleteDomain,
+  serializeDomain,
+  getDiagramRow,
+} from "../lib/modelStore";
+import { domainsTable } from "@workspace/db";
 import { parseDdl } from "../lib/importers/ddl";
 import { parseExcel, buildExcelTemplate } from "../lib/importers/excel";
 import { persistGraph } from "../lib/persist";
@@ -238,6 +255,54 @@ router.post("/models/:modelId/physical", async (req, res): Promise<void> => {
     instructions: input.instructions,
   });
   res.status(202).json(CreatePhysicalDiagramResponse.parse(await summarizeDiagram(d!)));
+});
+
+
+// ---------- domains ----------
+
+async function relintDiagrams(ids: number[]) {
+  for (const id of ids) {
+    const d = await getDiagramRow(id);
+    if (!d) continue;
+    const t = d.targetId ? await loadTarget(d.targetId) : null;
+    await runLint(d, t?.family ?? null);
+  }
+}
+
+router.get("/models/:modelId/domains", async (req, res): Promise<void> => {
+  const id = intParam(req, "modelId");
+  if (!id) return fail(res, 404, "Model not found");
+  res.json(ListDomainsResponse.parse(await listDomains(id)));
+});
+
+router.post("/models/:modelId/domains", async (req, res): Promise<void> => {
+  const id = intParam(req, "modelId");
+  const input = body(CreateDomainBody, req, res);
+  if (!input) return;
+  const [m] = id ? await db.select().from(modelsTable).where(eq(modelsTable.id, id)) : [];
+  if (!m) return fail(res, 404, "Model not found");
+  const existing = await db.select().from(domainsTable).where(eq(domainsTable.modelId, m.id));
+  if (existing.some((d) => d.name.toLowerCase() === input.name.trim().toLowerCase())) return fail(res, 400, `A domain named ${input.name} already exists`);
+  const d = await createDomain(m.id, { ...input, name: input.name.trim() }, "user");
+  res.status(201).json(CreateDomainResponse.parse(serializeDomain(d, 0)));
+});
+
+router.patch("/domains/:domainId", async (req, res): Promise<void> => {
+  const id = intParam(req, "domainId");
+  const input = body(UpdateDomainBody, req, res);
+  if (!input) return;
+  const r = id ? await updateDomain(id, input, "user") : null;
+  if (!r) return fail(res, 404, "Domain not found");
+  await relintDiagrams(r.touchedDiagrams);
+  res.json(UpdateDomainResponse.parse(serializeDomain(r.domain, r.usageCount)));
+});
+
+router.delete("/domains/:domainId", async (req, res): Promise<void> => {
+  const id = intParam(req, "domainId");
+  const r = id ? await deleteDomain(id, "user") : null;
+  if (!r) return fail(res, 404, "Domain not found");
+  await relintDiagrams(r.touchedDiagrams);
+  res.status(204).end();
 });
 
 export default router;

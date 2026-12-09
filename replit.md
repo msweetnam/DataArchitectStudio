@@ -28,11 +28,15 @@ An ER/Studio-style data modeling tool: import a logical model (DDL or Excel), ed
 - Every edit writes a change_log row with before/after snapshots; undo replays the snapshot. User edits start `reviewed=false`; the frontend calls `/diagrams/:id/review` after ~4s idle and the architect pushes back on questionable edits.
 - Target knowledge (persona, naming, type mappings, practices) is data and editable in the UI. Output generators are code, keyed by target `family` (`postgres`, `fabric`); a new family needs a generator.
 - Physical conversion runs in-process in the background; diagrams stuck in `converting` are marked failed on server start.
+- Keys/indexes/checks live in `diagram_constraints` (kind `ak` | `ie` | `check`); column-level checks and allowed values sit on the attribute. Deleting an attribute strips it from constraints and drops AK/IE left with no columns.
+- Domains are model-level. Editing a domain pushes nullability/default/check/allowed values to every bound attribute, but data type only to logical attributes (physical columns keep their mapped type). Domain changes are logged on the logical diagram.
+- Submodels are view-only subsets of a diagram with their own member positions; they are not in the change log or undo. Conversion copies submodels to the physical diagram.
 
 ## Product
 
 - Import DDL (Postgres/SQL Server/MySQL/Oracle-ish) or Excel (downloadable template); sample "Retail Orders" model is seeded.
 - ER workbench: crow's-foot notation, key migration on relationship create, findings overlay, history/undo, output panel.
+- Alternate keys (AK), inversion entries (IE), check constraints and allowed-value lists; reusable domains; submodels (subject-area views with their own layout).
 - Targets: PostgreSQL DDL; OneLake → Lakehouse Spark SQL, Lakehouse PySpark notebook, Warehouse T-SQL.
 - Settings: built-in Replit AI (Anthropic, billed to Replit credits), or own Anthropic/OpenAI keys, or AWS Bedrock.
 

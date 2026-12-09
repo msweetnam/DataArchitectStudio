@@ -5,6 +5,7 @@ import dagre from "@dagrejs/dagre";
 import { AlertTriangle, Plus } from "lucide-react";
 import type { Entity, Relationship, Attribute, Finding } from "@workspace/api-client-react";
 import { useWb, ROLE_COLOR } from "./ctx";
+import { keyMarkers } from "./keys";
 
 export type EntityNodeT = Node<{ entity: Entity }, "entity">;
 export type RelEdgeT = Edge<{ rel: Relationship }, "rel">;
@@ -17,25 +18,31 @@ function worst(fs: Finding[] | undefined) {
 }
 const SEV = { critical: "hsl(352 70% 44%)", warning: "hsl(38 85% 45%)", info: "hsl(190 60% 32%)" } as const;
 
-function AttrRow({ a, entityId }: { a: Attribute; entityId: number }) {
+function AttrRow({ a, entityId, keys }: { a: Attribute; entityId: number; keys: string[] }) {
   const { selection, select, findingsByAttr } = useWb();
   const sel = selection?.type === "attribute" && selection.id === a.id;
   const w = worst(findingsByAttr.get(a.id));
+  const marks: { t: string; c: string }[] = [
+    ...(a.isPrimaryKey ? [{ t: "PK", c: "text-primary" }] : []),
+    ...(a.isForeignKey ? [{ t: "FK", c: "text-[hsl(var(--teal))]" }] : []),
+    ...keys.map((k) => ({ t: k, c: "text-muted-foreground" })),
+    ...(!a.isPrimaryKey && !a.isForeignKey && !keys.length && a.isUnique ? [{ t: "UQ", c: "text-muted-foreground" }] : []),
+  ];
+  const hasRule = !!a.checkExpression || a.allowedValues.length > 0;
   return (
     <div
       onClick={(e) => { e.stopPropagation(); select({ type: "attribute", id: a.id, entityId }); }}
       data-testid={`node-attr-${a.id}`}
       title={findingsByAttr.get(a.id)?.map((f) => f.message).join("\n")}
-      className={`grid grid-cols-[22px_1fr_auto_22px] items-center gap-1 px-1.5 h-[19px] text-[11.5px] cursor-default ${sel ? "bg-primary/12 shadow-[inset_2px_0_0_hsl(var(--vermilion))]" : "hover:bg-secondary/70"}`}
+      className={`grid grid-cols-[26px_1fr_auto_22px] items-center gap-1 px-1.5 h-[19px] text-[11.5px] cursor-default ${sel ? "bg-primary/12 shadow-[inset_2px_0_0_hsl(var(--vermilion))]" : "hover:bg-secondary/70"}`}
       style={w ? { boxShadow: `inset 0 -1.5px 0 ${SEV[w]}` } : undefined}
     >
-      <span className="font-mono text-[8.5px] font-semibold leading-none flex flex-col">
-        {a.isPrimaryKey && <span className="text-primary">PK</span>}
-        {a.isForeignKey && <span className="text-[hsl(var(--teal))]">FK</span>}
-        {!a.isPrimaryKey && !a.isForeignKey && a.isUnique && <span className="text-muted-foreground">UQ</span>}
+      <span className="font-mono text-[8px] font-semibold leading-none flex flex-col" title={marks.map((m) => m.t).join(", ")} data-testid={`marks-attr-${a.id}`}>
+        {marks.slice(0, 2).map((m) => <span key={m.t} className={m.c}>{m.t}{marks.length > 2 && m === marks[1] ? "+" : ""}</span>)}
       </span>
-      <span className={`truncate ${a.isPrimaryKey ? "font-semibold" : ""} ${a.nullable ? "" : ""}`}>
+      <span className={`truncate ${a.isPrimaryKey ? "font-semibold" : ""}`}>
         {a.name}
+        {hasRule && <span className="ml-1 font-mono text-[8px] text-[hsl(var(--teal))]" title={[a.checkExpression && `CHECK ${a.checkExpression}`, a.allowedValues.length && `IN (${a.allowedValues.join(", ")})`].filter(Boolean).join("\n")}>ck</span>}
         {w && <AlertTriangle className="inline w-2.5 h-2.5 ml-1 -mt-0.5" style={{ color: SEV[w] }} />}
       </span>
       <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[96px]">{a.dataType}</span>
@@ -53,6 +60,8 @@ export const EntityNode = memo(function EntityNode({ data }: NodeProps<EntityNod
   const fs = findingsByEntity.get(e.id);
   const w = worst(fs);
   const role = ROLE_COLOR[e.role] ?? ROLE_COLOR.entity;
+  const km = keyMarkers(e);
+  const row = (a: Attribute) => <AttrRow key={a.id} a={a} entityId={e.id} keys={km.get(a.id) ?? []} />;
   return (
     <div className="er-entity bg-card border border-foreground/70 rounded-[3px] shadow-[0_1px_0_hsl(var(--foreground)/0.08),0_6px_16px_-10px_hsl(var(--foreground)/0.35)] group" style={{ width: NODE_W }} data-testid={`node-entity-${e.id}`}>
       <Handle type="target" position={Position.Left} className="!w-2 !h-2 !min-w-0 !bg-transparent !border-0" style={{ top: 12 }} />
@@ -77,8 +86,8 @@ export const EntityNode = memo(function EntityNode({ data }: NodeProps<EntityNod
           </button>
         </span>
       </div>
-      <div className="py-px min-h-[10px]">{pk.map((a) => <AttrRow key={a.id} a={a} entityId={e.id} />)}</div>
-      <div className="border-t border-foreground/50 py-px min-h-[12px]">{rest.map((a) => <AttrRow key={a.id} a={a} entityId={e.id} />)}</div>
+      <div className="py-px min-h-[10px]">{pk.map(row)}</div>
+      <div className="border-t border-foreground/50 py-px min-h-[12px]">{rest.map(row)}</div>
       <Handle type="source" position={Position.Right} className="!w-2.5 !h-2.5 !min-w-0 !rounded-full !bg-card !border-[1.5px] !border-primary opacity-0 group-hover:opacity-100" style={{ top: 12 }} title="Drag to another entity to relate" />
     </div>
   );

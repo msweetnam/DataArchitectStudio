@@ -1,6 +1,6 @@
-import type { EntityRow, AttributeRow, RelationshipRow } from "@workspace/db";
+import type { EntityRow, AttributeRow, RelationshipRow, ConstraintRow } from "@workspace/db";
 
-type Graph = { entities: EntityRow[]; attributes: AttributeRow[]; relationships: RelationshipRow[] };
+type Graph = { entities: EntityRow[]; attributes: AttributeRow[]; relationships: RelationshipRow[]; constraints?: ConstraintRow[] };
 
 const PG_RESERVED = new Set([
   "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "both", "case", "cast", "check",
@@ -36,6 +36,21 @@ function byId(g: Graph) {
   const ents = new Map(g.entities.map((e) => [e.id, e]));
   const attrs = new Map(g.attributes.map((a) => [a.id, a]));
   return { ents, attrs };
+}
+function consOf(g: Graph, e: EntityRow, kind: "ak" | "ie" | "check") {
+  return (g.constraints ?? []).filter((c) => c.entityId === e.id && c.kind === kind);
+}
+function colNames(g: Graph, c: ConstraintRow): string[] {
+  const { attrs } = byId(g);
+  return (c.attributeIds ?? []).map((id) => attrs.get(id)?.name).filter((n): n is string => !!n);
+}
+/** Column-level check text: allowed values become an IN list, combined with any custom expression. */
+function columnCheck(a: AttributeRow, ident: (s: string) => string): string | null {
+  const parts: string[] = [];
+  if (a.allowedValues?.length) parts.push(`${ident(a.name)} IN (${a.allowedValues.map(sqlString).join(", ")})`);
+  if (a.checkExpression) parts.push(a.checkExpression);
+  if (!parts.length) return null;
+  return parts.length === 1 ? parts[0]! : parts.map((p) => `(${p})`).join(" AND ");
 }
 function sortedEntities(g: Graph) {
   return [...g.entities].sort((a, b) => (a.schemaName ?? "").localeCompare(b.schemaName ?? "") || a.name.localeCompare(b.name));
@@ -108,6 +123,17 @@ function postgresDdl(g: Graph, title: string): string {
     for (const u of cols.filter((a) => a.isUnique && !a.isPrimaryKey)) {
       lines.push(`    CONSTRAINT ${pgIdent(`uq_${e.name}_${u.name}`)} UNIQUE (${pgIdent(u.name)})`);
     }
+    for (const k of consOf(g, e, "ak")) {
+      const cn = colNames(g, k);
+      if (cn.length) lines.push(`    CONSTRAINT ${pgIdent(k.name)} UNIQUE (${cn.map(pgIdent).join(", ")})`);
+    }
+    for (const a of cols) {
+      const ck = columnCheck(a, pgIdent);
+      if (ck) lines.push(`    CONSTRAINT ${pgIdent(`ck_${e.name}_${a.name}`.slice(0, 63))} CHECK (${ck})`);
+    }
+    for (const k of consOf(g, e, "check")) {
+      if (k.expression) lines.push(`    CONSTRAINT ${pgIdent(k.name)} CHECK (${k.expression})`);
+    }
     let stmt = `CREATE TABLE ${q(e)} (\n${lines.join(",\n")}\n)`;
     const part = e.options?.["partitionBy"];
     if (part) stmt += `\nPARTITION BY ${/^(range|list|hash)\s*\(/i.test(part) ? part : `RANGE (${part})`}`;
@@ -121,6 +147,18 @@ function postgresDdl(g: Graph, title: string): string {
 
   const fks: string[] = [];
   const idx: string[] = [];
+  const userIdx: string[] = [];
+  const indexed = new Set<string>();
+  for (const e of sortedEntities(g)) {
+    for (const k of consOf(g, e, "ie")) {
+      const cn = colNames(g, k);
+      if (!cn.length) continue;
+      indexed.add(`${e.id}:${(k.attributeIds ?? []).join(",")}`);
+      userIdx.push(`CREATE INDEX ${pgIdent(k.name)} ON ${q(e)} (${cn.map(pgIdent).join(", ")});`);
+    }
+    // Leading columns of AKs are already indexed by their unique index.
+    for (const k of consOf(g, e, "ak")) indexed.add(`${e.id}:${(k.attributeIds ?? []).join(",")}`);
+  }
   for (const r of g.relationships) {
     const p = ents.get(r.parentEntityId);
     const c = ents.get(r.childEntityId);
@@ -133,12 +171,17 @@ function postgresDdl(g: Graph, title: string): string {
     );
     const childPk = attrsOf(g, c).filter((a) => a.isPrimaryKey);
     const leadsPk = childPk.length > 0 && childPk[0]!.id === pairs[0]!.childAttributeId;
-    if (!leadsPk) {
+    const alreadyIndexed = [...indexed].some((key) => {
+      const [eid, ids] = key.split(":");
+      return Number(eid) === c.id && ids!.split(",")[0] === String(pairs[0]!.childAttributeId);
+    });
+    if (!leadsPk && !alreadyIndexed) {
       const colNames = pairs.map((x) => attrs.get(x.childAttributeId)!.name);
       idx.push(`CREATE INDEX ${pgIdent(`ix_${c.name}_${colNames.join("_")}`.slice(0, 63))} ON ${q(c)} (${cc});`);
     }
   }
   if (fks.length) out.push("-- Foreign keys", ...fks, "");
+  if (userIdx.length) out.push("-- Indexes (inversion entries)", ...userIdx, "");
   if (idx.length) out.push("-- Indexes on foreign key columns", ...idx, "");
   return out.join("\n");
 }
@@ -163,7 +206,20 @@ function sparkStatements(g: Graph): { name: string; sql: string }[] {
     if (e.options?.["scdType"]) props.push(`'scd_type' = ${sqlString(e.options["scdType"])}`);
     const pk = attrsOf(g, e).filter((a) => a.isPrimaryKey);
     if (pk.length) props.push(`'primary_key' = ${sqlString(pk.map((a) => a.name).join(","))}`);
+    const aks = consOf(g, e, "ak").map((k) => `${k.name}(${colNames(g, k).join(",")})`);
+    if (aks.length) props.push(`'alternate_keys' = ${sqlString(aks.join(";"))}`);
     if (props.length) s += `\nTBLPROPERTIES (${props.join(", ")})`;
+    s += ";";
+    const checks: string[] = [];
+    for (const a of attrsOf(g, e)) {
+      const ck = columnCheck(a, sparkIdent);
+      if (ck) checks.push(`ALTER TABLE ${name} ADD CONSTRAINT ${sparkIdent(`ck_${e.name}_${a.name}`)} CHECK (${ck});`);
+    }
+    for (const k of consOf(g, e, "check")) {
+      if (k.expression) checks.push(`ALTER TABLE ${name} ADD CONSTRAINT ${sparkIdent(k.name)} CHECK (${k.expression});`);
+    }
+    const ies = consOf(g, e, "ie").map((k) => `-- Index ${k.name} (${colNames(g, k).join(", ")}): Delta has no secondary indexes; consider Z-ORDER / liquid clustering on these columns.`);
+    if (checks.length || ies.length) s += "\n" + [...checks, ...ies].join("\n");
     const fkNotes = g.relationships
       .filter((r) => r.childEntityId === e.id)
       .map((r) => {
@@ -173,7 +229,7 @@ function sparkStatements(g: Graph): { name: string; sql: string }[] {
         return `-- FK (not enforced): (${pairs.map((x) => attrs.get(x.childAttributeId)!.name).join(", ")}) -> ${p.name}(${pairs.map((x) => attrs.get(x.parentAttributeId)!.name).join(", ")})`;
       })
       .filter(Boolean);
-    return { name, sql: (fkNotes.length ? fkNotes.join("\n") + "\n" : "") + s + ";" };
+    return { name, sql: (fkNotes.length ? fkNotes.join("\n") + "\n" : "") + s };
   });
 }
 
@@ -197,9 +253,16 @@ function pysparkNotebook(g: Graph, title: string): string {
     "ddl_statements = [",
   ];
   for (const s of stmts) {
-    lines.push(`    ("${s.name}", """`);
-    lines.push(s.sql.replace(/;$/, ""));
-    lines.push('"""),');
+    // One spark.sql() call per statement; comment lines are dropped.
+    const parts = s.sql
+      .split(/;\s*(?:\n|$)/)
+      .map((p) => p.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").trim())
+      .filter(Boolean);
+    for (const p of parts) {
+      lines.push(`    ("${s.name}", """`);
+      lines.push(p);
+      lines.push('"""),');
+    }
   }
   lines.push("]", "", "for table_name, ddl in ddl_statements:", "    print(f\"Creating {table_name}\")", "    spark.sql(ddl)", "");
   lines.push('spark.sql("SHOW TABLES").show(truncate=False)');
@@ -223,6 +286,7 @@ function warehouseDdl(g: Graph, title: string): string {
   }
   if (schemas.length) out.push("GO", "");
   const constraints: string[] = [];
+  const unsupported: string[] = [];
   for (const e of sortedEntities(g)) {
     const cols = attrsOf(g, e);
     const lines = cols.map((a) => `    ${tsqlIdent(a.name)} ${toWarehouseType(a.dataType)} ${a.nullable ? "NULL" : "NOT NULL"}`);
@@ -238,6 +302,23 @@ function warehouseDdl(g: Graph, title: string): string {
         `ALTER TABLE ${q(e)} ADD CONSTRAINT ${tsqlIdent(`uq_${e.name}_${u.name}`)} UNIQUE NONCLUSTERED (${tsqlIdent(u.name)}) NOT ENFORCED;`,
       );
     }
+    for (const k of consOf(g, e, "ak")) {
+      const cn = colNames(g, k);
+      if (cn.length)
+        constraints.push(
+          `ALTER TABLE ${q(e)} ADD CONSTRAINT ${tsqlIdent(k.name)} UNIQUE NONCLUSTERED (${cn.map(tsqlIdent).join(", ")}) NOT ENFORCED;`,
+        );
+    }
+    for (const a of cols) {
+      const ck = columnCheck(a, tsqlIdent);
+      if (ck) unsupported.push(`-- CHECK on ${e.name}.${a.name} not supported in Fabric Warehouse: ${ck}`);
+    }
+    for (const k of consOf(g, e, "check")) {
+      if (k.expression) unsupported.push(`-- CHECK ${k.name} on ${e.name} not supported in Fabric Warehouse: ${k.expression}`);
+    }
+    for (const k of consOf(g, e, "ie")) {
+      unsupported.push(`-- Index ${k.name} on ${e.name} (${colNames(g, k).join(", ")}): Fabric Warehouse has no user-defined indexes; rely on automatic statistics.`);
+    }
   }
   for (const r of g.relationships) {
     const p = ents.get(r.parentEntityId);
@@ -249,6 +330,7 @@ function warehouseDdl(g: Graph, title: string): string {
     );
   }
   if (constraints.length) out.push("-- Informational constraints", ...constraints, "");
+  if (unsupported.length) out.push("-- Not supported by Fabric Warehouse (enforce in pipelines or semantic layer)", ...unsupported, "");
   return out.join("\n");
 }
 
@@ -262,7 +344,15 @@ function genericDdl(g: Graph, title: string): string {
     const lines = cols.map((a) => `    ${a.name} ${a.dataType}${a.nullable ? "" : " NOT NULL"}`);
     const pk = cols.filter((a) => a.isPrimaryKey);
     if (pk.length) lines.push(`    PRIMARY KEY (${pk.map((a) => a.name).join(", ")})`);
-    out.push(`CREATE TABLE ${e.name} (\n${lines.join(",\n")}\n);`, "");
+    for (const k of consOf(g, e, "ak")) lines.push(`    CONSTRAINT ${k.name} UNIQUE (${colNames(g, k).join(", ")})`);
+    for (const a of cols) {
+      const ck = columnCheck(a, (x) => x);
+      if (ck) lines.push(`    CHECK (${ck})`);
+    }
+    for (const k of consOf(g, e, "check")) if (k.expression) lines.push(`    CONSTRAINT ${k.name} CHECK (${k.expression})`);
+    out.push(`CREATE TABLE ${e.name} (\n${lines.join(",\n")}\n);`);
+    for (const k of consOf(g, e, "ie")) out.push(`CREATE INDEX ${k.name} ON ${e.name} (${colNames(g, k).join(", ")});`);
+    out.push("");
   }
   for (const r of g.relationships) {
     const p = ents.get(r.parentEntityId);

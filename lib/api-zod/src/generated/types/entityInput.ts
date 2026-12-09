@@ -20,4 +20,9 @@ export interface EntityInput {
   /** @nullable */
   color?: string | null;
   options?: EntityInputOptions;
+  /**
+     * Also add the new entity to this submodel
+     * @nullable
+     */
+  submodelId?: number | null;
 }

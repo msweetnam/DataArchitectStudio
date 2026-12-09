@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { db, findingsTable, type DiagramRow, type FindingRow } from "@workspace/db";
+import { db, findingsTable, domainsTable, type DiagramRow, type FindingRow } from "@workspace/db";
 import { loadDiagramGraph } from "./modelStore";
 import { isPgReserved, toSparkType } from "./generators";
 
@@ -17,7 +17,8 @@ const FLOATY = /^(real|float|float4|float8|double|double precision)\b/i;
 const WAREHOUSE_UNSUPPORTED = /^(nvarchar|nchar|datetime$|datetime\b(?!2)|smalldatetime|datetimeoffset|money|smallmoney|text|ntext|image|xml|sql_variant|tinyint|geography|geometry|hierarchyid)/i;
 
 export async function computeIssues(d: DiagramRow, family: string | null): Promise<Issue[]> {
-  const { entities, attributes, relationships } = await loadDiagramGraph(d.id);
+  const { entities, attributes, relationships, constraints } = await loadDiagramGraph(d.id);
+  const domains = new Map((await db.select().from(domainsTable).where(eq(domainsTable.modelId, d.modelId))).map((x) => [x.id, x]));
   const issues: Issue[] = [];
   const attrsById = new Map(attributes.map((a) => [a.id, a]));
   const physical = d.kind === "physical";
@@ -53,6 +54,18 @@ export async function computeIssues(d: DiagramRow, family: string | null): Promi
         });
       }
       seen.set(k, a.id);
+
+      const dom = a.domainId ? domains.get(a.domainId) : undefined;
+      if (dom && !physical && dom.dataType.trim().toLowerCase() !== a.dataType.trim().toLowerCase()) {
+        issues.push({
+          entityId: e.id,
+          attributeId: a.id,
+          severity: "warning",
+          ruleId: "domain-drift",
+          message: `${e.name}.${a.name} is bound to domain ${dom.name} (${dom.dataType}) but is ${a.dataType}.`,
+          suggestion: `Change it back to ${dom.dataType} or unbind it from the domain.`,
+        });
+      }
 
       if (MONEY.test(a.name) && FLOATY.test(a.dataType.trim())) {
         issues.push({
@@ -137,6 +150,78 @@ export async function computeIssues(d: DiagramRow, family: string | null): Promi
             suggestion: "Use snake_case; special characters need Delta column mapping, which not all Fabric engines support.",
           });
         }
+      }
+    }
+  }
+
+  // Alternate keys, indexes and checks.
+  for (const e of entities) {
+    const cons = constraints.filter((c) => c.entityId === e.id);
+    if (!cons.length) continue;
+    const pkKey = attributes
+      .filter((a) => a.entityId === e.id && a.isPrimaryKey)
+      .map((a) => a.id)
+      .sort((x, y) => x - y)
+      .join(",");
+    const sig = (ids: number[]) => [...ids].sort((x, y) => x - y).join(",");
+    const aks = cons.filter((c) => c.kind === "ak");
+    const ies = cons.filter((c) => c.kind === "ie");
+    const checks = cons.filter((c) => c.kind === "check");
+    const dupPk = aks.filter((c) => pkKey && sig(c.attributeIds ?? []) === pkKey);
+    if (dupPk.length) {
+      issues.push({
+        entityId: e.id, attributeId: null, severity: "warning", ruleId: "ak-duplicates-pk",
+        message: `${e.name}: alternate key ${dupPk.map((c) => c.name).join(", ")} has the same columns as the primary key.`,
+        suggestion: "Remove the redundant alternate key.",
+      });
+    }
+    const seenIdx = new Map<string, string>();
+    const dups: string[] = [];
+    for (const c of [...aks, ...ies]) {
+      // Exact same ordered column list = duplicate index.
+      const k = (c.attributeIds ?? []).join(",");
+      if (seenIdx.has(k)) dups.push(`${c.name} = ${seenIdx.get(k)}`);
+      else seenIdx.set(k, c.name);
+    }
+    if (dups.length) {
+      issues.push({
+        entityId: e.id, attributeId: null, severity: "warning", ruleId: "duplicate-index",
+        message: `${e.name} has duplicate keys/indexes: ${dups.join("; ")}.`,
+        suggestion: "Drop the duplicate; it costs writes and storage for no benefit.",
+      });
+    }
+    const redundant = ies.filter((c) => pkKey && (c.attributeIds ?? []).join(",") === pkKey);
+    if (redundant.length) {
+      issues.push({
+        entityId: e.id, attributeId: null, severity: "info", ruleId: "index-duplicates-pk",
+        message: `${e.name}: index ${redundant.map((c) => c.name).join(", ")} repeats the primary key.`,
+        suggestion: "The primary key is already indexed; remove the extra index.",
+      });
+    }
+    if (physical && family === "fabric") {
+      if (ies.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "info", ruleId: "fabric-no-indexes",
+          message: `${e.name} has ${ies.length} index(es), which Fabric ${warehouse ? "Warehouse" : "Lakehouse"} cannot create.`,
+          suggestion: warehouse
+            ? "Remove them; Fabric Warehouse relies on automatic statistics."
+            : "Use Z-ORDER or liquid clustering on these columns instead.",
+        });
+      }
+    }
+  }
+  if (physical && family === "fabric" && warehouse) {
+    for (const e of entities) {
+      const names = [
+        ...constraints.filter((c) => c.entityId === e.id && c.kind === "check").map((c) => c.name),
+        ...attributes.filter((a) => a.entityId === e.id && (a.checkExpression || a.allowedValues?.length)).map((a) => a.name),
+      ];
+      if (names.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "fabric-wh-no-check",
+          message: `${e.name} has check constraints (${names.join(", ")}), which Fabric Warehouse does not support.`,
+          suggestion: "Enforce these rules in the load pipeline or as data quality tests.",
+        });
       }
     }
   }

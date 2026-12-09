@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Trash2, Plus, X, AlertTriangle } from "lucide-react";
+import { Trash2, Plus, X, AlertTriangle, Link2, Unlink } from "lucide-react";
 import type { Entity, Relationship, Cardinality, EntityRole } from "@workspace/api-client-react";
 import { useWb } from "./ctx";
 import { Switch } from "@/components/ui/switch";
+import { KeysSection, SubmodelMembership } from "./keys";
+import { parseList } from "./domains";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -67,6 +69,8 @@ function EntityProps({ e }: { e: Entity }) {
           <datalist id="opt-keys">{["partitionBy", "clusterBy", "distribution", "tablespace", "scdType", "fillfactor", "zorderBy", "storage"].map((o) => <option key={o} value={o} />)}</datalist>
         </div>
       </div>
+      <KeysSection e={e} />
+      <SubmodelMembership e={e} />
       {fs.length > 0 && <div className="pt-2 space-y-1">{fs.map((f) => <div key={f.id} className="flex gap-1.5 text-[11.5px]"><AlertTriangle className="w-3 h-3 mt-0.5 text-primary shrink-0" />{f.message}</div>)}</div>}
       <div className="flex gap-1 pt-3">
         <button className="flex-1 h-6 border rounded-[2px] text-[11.5px] hover:bg-secondary flex items-center justify-center gap-1" data-testid="button-prop-add-attr" onClick={() => ops.createAttribute(e.id, { name: `new_column_${e.attributes.length + 1}`, dataType: isPhysical ? "varchar(100)" : "String(100)", nullable: true, ordinal: e.attributes.length + 1 }, (id) => select({ type: "attribute", id, entityId: e.id }))}><Plus className="w-3 h-3" /> Attribute</button>
@@ -77,26 +81,49 @@ function EntityProps({ e }: { e: Entity }) {
 }
 
 function AttrProps({ e, id }: { e: Entity; id: number }) {
-  const { ops, confirm, select, typeSuggestions, findingsByAttr } = useWb();
+  const { ops, confirm, select, typeSuggestions, findingsByAttr, domains, isPhysical, openDomain } = useWb();
   const a = e.attributes.find((x) => x.id === id);
   if (!a) return <div className="text-muted-foreground">Attribute no longer exists.</div>;
   const fs = findingsByAttr.get(a.id) ?? [];
-  const toggles: [string, boolean, (v: boolean) => void][] = [
-    ["Primary key", a.isPrimaryKey, (v) => ops.updateAttribute(a.id, { isPrimaryKey: v, ...(v ? { nullable: false } : {}) })],
-    ["Nullable", a.nullable, (v) => ops.updateAttribute(a.id, { nullable: v })],
-    ["Unique", a.isUnique, (v) => ops.updateAttribute(a.id, { isUnique: v })],
+  const dom = a.domainId ? domains.find((d) => d.id === a.domainId) : undefined;
+  // Fields a bound domain controls are read-only here; physical columns keep their own type.
+  const bound = !!dom;
+  const typeLocked = bound && !isPhysical;
+  const toggles: [string, boolean, (v: boolean) => void, boolean][] = [
+    ["Primary key", a.isPrimaryKey, (v) => ops.updateAttribute(a.id, { isPrimaryKey: v, ...(v ? { nullable: false } : {}) }), false],
+    ["Nullable", a.nullable, (v) => ops.updateAttribute(a.id, { nullable: v }), bound],
+    ["Unique", a.isUnique, (v) => ops.updateAttribute(a.id, { isUnique: v }), false],
   ];
+  const ro = "w-full h-6 px-1.5 flex items-center bg-secondary/50 border border-dashed rounded-[2px] font-mono text-[12px] text-muted-foreground truncate";
   return (
     <div className="space-y-1">
       <div className="font-mono text-[10.5px] text-muted-foreground pb-1">{e.name}.{a.name}{a.isForeignKey && <span className="ml-1 text-[hsl(var(--teal))]">FK (migrated)</span>}</div>
       <Field label="Name"><Commit key={`n${a.id}${a.name}`} value={a.name} mono testId="input-prop-attr-name" onCommit={(x) => x.trim() && ops.updateAttribute(a.id, { name: x.trim() })} /></Field>
-      <Field label="Data type"><Commit key={`t${a.id}${a.dataType}`} value={a.dataType} mono list="type-sugg" testId="input-prop-attr-type" onCommit={(x) => x.trim() && ops.updateAttribute(a.id, { dataType: x.trim() })} /></Field>
+      <Field label="Domain">
+        <div className="flex gap-1 items-center">
+          <select data-testid="select-prop-attr-domain" value={a.domainId ?? ""} onChange={(x) => {
+            const v = x.target.value;
+            if (v === "__new") openDomain("new");
+            else ops.updateAttribute(a.id, { domainId: v ? Number(v) : null });
+          }} className="flex-1 min-w-0 h-6 bg-card border rounded-[2px] text-[12px] px-1">
+            <option value="">(none)</option>
+            {domains.map((d) => <option key={d.id} value={d.id}>{d.name} · {d.dataType}</option>)}
+            <option value="__new">New domain…</option>
+          </select>
+          {dom && <button title={`Edit domain ${dom.name}`} onClick={() => openDomain(dom.id)} className="text-muted-foreground hover:text-primary" data-testid="button-edit-attr-domain"><Link2 className="w-3.5 h-3.5" /></button>}
+          {dom && <button title="Unbind from domain (keeps current values)" onClick={() => ops.updateAttribute(a.id, { domainId: null })} className="text-muted-foreground hover:text-destructive" data-testid="button-unbind-domain"><Unlink className="w-3.5 h-3.5" /></button>}
+        </div>
+      </Field>
+      <Field label="Data type">{typeLocked ? <div className={ro} title={`Set by domain ${dom!.name}`} data-testid="text-prop-attr-type">{a.dataType}</div> : <Commit key={`t${a.id}${a.dataType}`} value={a.dataType} mono list="type-sugg" testId="input-prop-attr-type" onCommit={(x) => x.trim() && ops.updateAttribute(a.id, { dataType: x.trim() })} />}</Field>
       <datalist id="type-sugg">{typeSuggestions.map((t) => <option key={t} value={t} />)}</datalist>
-      {toggles.map(([l, val, fn]) => (
-        <Field key={l} label={l}><Switch checked={val} onCheckedChange={fn} data-testid={`switch-prop-${l.toLowerCase().replace(" ", "-")}`} className="scale-75 origin-left" /></Field>
+      {toggles.map(([l, val, fn, locked]) => (
+        <Field key={l} label={l}><Switch checked={val} disabled={locked} onCheckedChange={fn} data-testid={`switch-prop-${l.toLowerCase().replace(" ", "-")}`} className="scale-75 origin-left" /></Field>
       ))}
-      <Field label="Default"><Commit key={`d${a.id}${a.defaultValue}`} value={a.defaultValue ?? ""} mono testId="input-prop-attr-default" placeholder="none" onCommit={(x) => ops.updateAttribute(a.id, { defaultValue: x || null })} /></Field>
+      <Field label="Default">{bound ? <div className={ro}>{a.defaultValue ?? "none"}</div> : <Commit key={`d${a.id}${a.defaultValue}`} value={a.defaultValue ?? ""} mono testId="input-prop-attr-default" placeholder="none" onCommit={(x) => ops.updateAttribute(a.id, { defaultValue: x || null })} />}</Field>
+      <Field label="Allowed">{bound ? <div className={ro}>{a.allowedValues.join(", ") || "any"}</div> : <Commit key={`v${a.id}${a.allowedValues.join(",")}`} value={a.allowedValues.join(", ")} mono testId="input-prop-attr-allowed" placeholder="any (comma separated list)" onCommit={(x) => ops.updateAttribute(a.id, { allowedValues: parseList(x) })} />}</Field>
+      <Field label="Check">{bound ? <div className={ro}>{a.checkExpression ?? "none"}</div> : <Commit key={`c${a.id}${a.checkExpression}`} value={a.checkExpression ?? ""} mono testId="input-prop-attr-check" placeholder={`${a.name} > 0`} onCommit={(x) => ops.updateAttribute(a.id, { checkExpression: x.trim() || null })} />}</Field>
       <Field label="Definition"><Commit key={`def${a.id}${a.definition}`} value={a.definition} multiline testId="input-prop-attr-definition" onCommit={(x) => ops.updateAttribute(a.id, { definition: x })} /></Field>
+      {bound && <p className="text-[10.5px] text-muted-foreground leading-snug">Nullability, default, allowed values and check{isPhysical ? "" : ", and data type"} come from domain <span className="font-mono">{dom!.name}</span>. Edit the domain or unbind to change them.</p>}
       {fs.length > 0 && <div className="pt-2 space-y-1">{fs.map((f) => <div key={f.id} className="flex gap-1.5 text-[11.5px]"><AlertTriangle className="w-3 h-3 mt-0.5 text-primary shrink-0" /><span>{f.message}{f.suggestion && <span className="block text-muted-foreground">{f.suggestion}</span>}</span></div>)}</div>}
       <div className="flex gap-1 pt-3">
         <button className="flex-1 h-6 border rounded-[2px] text-[11.5px] hover:bg-secondary" onClick={() => select({ type: "entity", id: e.id })}>Back to {e.name}</button>

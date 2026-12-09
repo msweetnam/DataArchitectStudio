@@ -14,4 +14,6 @@ export const ChangeEntryObjectType = {
   attribute: 'attribute',
   relationship: 'relationship',
   diagram: 'diagram',
+  constraint: 'constraint',
+  domain: 'domain',
 } as const;

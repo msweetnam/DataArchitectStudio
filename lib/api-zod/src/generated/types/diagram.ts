@@ -6,11 +6,15 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { DiagramSummary } from './diagramSummary';
+import type { Domain } from './domain';
 import type { Entity } from './entity';
 import type { Relationship } from './relationship';
+import type { Submodel } from './submodel';
 
 export interface Diagram {
   diagram: DiagramSummary;
   entities: Entity[];
   relationships: Relationship[];
+  submodels: Submodel[];
+  domains: Domain[];
 }

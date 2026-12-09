@@ -36,11 +36,17 @@ import type {
   AttributeInput,
   AttributeUpdate,
   ChangeEntry,
+  Constraint,
+  ConstraintInput,
+  ConstraintUpdate,
   DashboardSummary,
   Decision,
   Diagram,
   DiagramSummary,
   DiagramUpdate,
+  Domain,
+  DomainInput,
+  DomainUpdate,
   Entity,
   EntityInput,
   EntityUpdate,
@@ -64,6 +70,9 @@ import type {
   Relationship,
   RelationshipInput,
   RelationshipUpdate,
+  Submodel,
+  SubmodelInput,
+  SubmodelUpdate,
   Target,
   TargetDetail,
   TargetUpdate
@@ -1761,6 +1770,730 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getDeleteAttributeMutationOptions(options), queryClient);
+    }
+
+export const getCreateConstraintUrl = (entityId: number,) => {
+
+
+
+
+  return `/api/entities/${entityId}/constraints`
+}
+
+export const createConstraint = async (entityId: number,
+    constraintInput: ConstraintInput, options?: Parameters<typeof customFetch>[1]): Promise<Constraint> => {
+
+  return customFetch<Constraint>(getCreateConstraintUrl(entityId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(constraintInput)
+  }
+);}
+
+
+
+
+
+export const getCreateConstraintMutationKey = () => ['createConstraint'] as const;
+
+export const getCreateConstraintMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createConstraint>>, TError,CreateConstraintMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createConstraint>>, TError,CreateConstraintMutationVariables, TContext> => {
+
+const mutationKey = getCreateConstraintMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createConstraint>>, CreateConstraintMutationVariables> = (props) => {
+          const {entityId,data} = props ?? {};
+
+          return  createConstraint(entityId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateConstraintMutationResult = NonNullable<Awaited<ReturnType<typeof createConstraint>>>
+    export type CreateConstraintMutationBody = BodyType<ConstraintInput>
+    export type CreateConstraintMutationError = ErrorType<unknown>
+    export type CreateConstraintMutationVariables = {entityId: number;data: BodyType<ConstraintInput>}
+
+    export const useCreateConstraint = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createConstraint>>, TError,CreateConstraintMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createConstraint>>,
+        TError,
+        CreateConstraintMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateConstraintMutationOptions(options), queryClient);
+    }
+
+export const getUpdateConstraintUrl = (constraintId: number,) => {
+
+
+
+
+  return `/api/constraints/${constraintId}`
+}
+
+export const updateConstraint = async (constraintId: number,
+    constraintUpdate: ConstraintUpdate, options?: Parameters<typeof customFetch>[1]): Promise<Constraint> => {
+
+  return customFetch<Constraint>(getUpdateConstraintUrl(constraintId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(constraintUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateConstraintMutationKey = () => ['updateConstraint'] as const;
+
+export const getUpdateConstraintMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateConstraint>>, TError,UpdateConstraintMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateConstraint>>, TError,UpdateConstraintMutationVariables, TContext> => {
+
+const mutationKey = getUpdateConstraintMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateConstraint>>, UpdateConstraintMutationVariables> = (props) => {
+          const {constraintId,data} = props ?? {};
+
+          return  updateConstraint(constraintId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateConstraintMutationResult = NonNullable<Awaited<ReturnType<typeof updateConstraint>>>
+    export type UpdateConstraintMutationBody = BodyType<ConstraintUpdate>
+    export type UpdateConstraintMutationError = ErrorType<unknown>
+    export type UpdateConstraintMutationVariables = {constraintId: number;data: BodyType<ConstraintUpdate>}
+
+    export const useUpdateConstraint = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateConstraint>>, TError,UpdateConstraintMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateConstraint>>,
+        TError,
+        UpdateConstraintMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateConstraintMutationOptions(options), queryClient);
+    }
+
+export const getDeleteConstraintUrl = (constraintId: number,) => {
+
+
+
+
+  return `/api/constraints/${constraintId}`
+}
+
+export const deleteConstraint = async (constraintId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteConstraintUrl(constraintId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteConstraintMutationKey = () => ['deleteConstraint'] as const;
+
+export const getDeleteConstraintMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteConstraint>>, TError,DeleteConstraintMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteConstraint>>, TError,DeleteConstraintMutationVariables, TContext> => {
+
+const mutationKey = getDeleteConstraintMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteConstraint>>, DeleteConstraintMutationVariables> = (props) => {
+          const {constraintId} = props ?? {};
+
+          return  deleteConstraint(constraintId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteConstraintMutationResult = NonNullable<Awaited<ReturnType<typeof deleteConstraint>>>
+
+    export type DeleteConstraintMutationError = ErrorType<unknown>
+    export type DeleteConstraintMutationVariables = {constraintId: number}
+
+    export const useDeleteConstraint = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteConstraint>>, TError,DeleteConstraintMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteConstraint>>,
+        TError,
+        DeleteConstraintMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteConstraintMutationOptions(options), queryClient);
+    }
+
+export const getListDomainsUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/domains`
+}
+
+export const listDomains = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<Domain[]> => {
+
+  return customFetch<Domain[]>(getListDomainsUrl(modelId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListDomainsQueryKey = (modelId: number,) => {
+    return [
+    `/api/models/${modelId}/domains`
+    ] as const;
+    }
+
+
+export const getListDomainsQueryOptions = <TData = Awaited<ReturnType<typeof listDomains>>, TError = ErrorType<unknown>>(modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDomains>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListDomainsQueryKey(modelId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDomains>>> = ({ signal }) => listDomains(modelId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: modelId !== null && modelId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listDomains>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListDomainsQueryResult = NonNullable<Awaited<ReturnType<typeof listDomains>>>
+export type ListDomainsQueryError = ErrorType<unknown>
+
+
+export function useListDomains<TData = Awaited<ReturnType<typeof listDomains>>, TError = ErrorType<unknown>>(
+ modelId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDomains>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDomains>>,
+          TError,
+          Awaited<ReturnType<typeof listDomains>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListDomains<TData = Awaited<ReturnType<typeof listDomains>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDomains>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDomains>>,
+          TError,
+          Awaited<ReturnType<typeof listDomains>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListDomains<TData = Awaited<ReturnType<typeof listDomains>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDomains>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListDomains<TData = Awaited<ReturnType<typeof listDomains>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDomains>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListDomainsQueryOptions(modelId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateDomainUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/domains`
+}
+
+export const createDomain = async (modelId: number,
+    domainInput: DomainInput, options?: Parameters<typeof customFetch>[1]): Promise<Domain> => {
+
+  return customFetch<Domain>(getCreateDomainUrl(modelId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(domainInput)
+  }
+);}
+
+
+
+
+
+export const getCreateDomainMutationKey = () => ['createDomain'] as const;
+
+export const getCreateDomainMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createDomain>>, TError,CreateDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createDomain>>, TError,CreateDomainMutationVariables, TContext> => {
+
+const mutationKey = getCreateDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createDomain>>, CreateDomainMutationVariables> = (props) => {
+          const {modelId,data} = props ?? {};
+
+          return  createDomain(modelId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateDomainMutationResult = NonNullable<Awaited<ReturnType<typeof createDomain>>>
+    export type CreateDomainMutationBody = BodyType<DomainInput>
+    export type CreateDomainMutationError = ErrorType<unknown>
+    export type CreateDomainMutationVariables = {modelId: number;data: BodyType<DomainInput>}
+
+    export const useCreateDomain = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createDomain>>, TError,CreateDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createDomain>>,
+        TError,
+        CreateDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateDomainMutationOptions(options), queryClient);
+    }
+
+export const getUpdateDomainUrl = (domainId: number,) => {
+
+
+
+
+  return `/api/domains/${domainId}`
+}
+
+/**
+ * @summary Update a domain; changes propagate to every bound attribute
+ */
+export const updateDomain = async (domainId: number,
+    domainUpdate: DomainUpdate, options?: Parameters<typeof customFetch>[1]): Promise<Domain> => {
+
+  return customFetch<Domain>(getUpdateDomainUrl(domainId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(domainUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateDomainMutationKey = () => ['updateDomain'] as const;
+
+export const getUpdateDomainMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDomain>>, TError,UpdateDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDomain>>, TError,UpdateDomainMutationVariables, TContext> => {
+
+const mutationKey = getUpdateDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDomain>>, UpdateDomainMutationVariables> = (props) => {
+          const {domainId,data} = props ?? {};
+
+          return  updateDomain(domainId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDomainMutationResult = NonNullable<Awaited<ReturnType<typeof updateDomain>>>
+    export type UpdateDomainMutationBody = BodyType<DomainUpdate>
+    export type UpdateDomainMutationError = ErrorType<unknown>
+    export type UpdateDomainMutationVariables = {domainId: number;data: BodyType<DomainUpdate>}
+
+    /** @summary Update a domain; changes propagate to every bound attribute */
+export const useUpdateDomain = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDomain>>, TError,UpdateDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDomain>>,
+        TError,
+        UpdateDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateDomainMutationOptions(options), queryClient);
+    }
+
+export const getDeleteDomainUrl = (domainId: number,) => {
+
+
+
+
+  return `/api/domains/${domainId}`
+}
+
+/**
+ * @summary Delete a domain; bound attributes keep their values and become unbound
+ */
+export const deleteDomain = async (domainId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteDomainUrl(domainId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteDomainMutationKey = () => ['deleteDomain'] as const;
+
+export const getDeleteDomainMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteDomain>>, TError,DeleteDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteDomain>>, TError,DeleteDomainMutationVariables, TContext> => {
+
+const mutationKey = getDeleteDomainMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteDomain>>, DeleteDomainMutationVariables> = (props) => {
+          const {domainId} = props ?? {};
+
+          return  deleteDomain(domainId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteDomainMutationResult = NonNullable<Awaited<ReturnType<typeof deleteDomain>>>
+
+    export type DeleteDomainMutationError = ErrorType<unknown>
+    export type DeleteDomainMutationVariables = {domainId: number}
+
+    /** @summary Delete a domain; bound attributes keep their values and become unbound */
+export const useDeleteDomain = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteDomain>>, TError,DeleteDomainMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteDomain>>,
+        TError,
+        DeleteDomainMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteDomainMutationOptions(options), queryClient);
+    }
+
+export const getCreateSubmodelUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/submodels`
+}
+
+export const createSubmodel = async (diagramId: number,
+    submodelInput: SubmodelInput, options?: Parameters<typeof customFetch>[1]): Promise<Submodel> => {
+
+  return customFetch<Submodel>(getCreateSubmodelUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(submodelInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSubmodelMutationKey = () => ['createSubmodel'] as const;
+
+export const getCreateSubmodelMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSubmodel>>, TError,CreateSubmodelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSubmodel>>, TError,CreateSubmodelMutationVariables, TContext> => {
+
+const mutationKey = getCreateSubmodelMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSubmodel>>, CreateSubmodelMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  createSubmodel(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSubmodelMutationResult = NonNullable<Awaited<ReturnType<typeof createSubmodel>>>
+    export type CreateSubmodelMutationBody = BodyType<SubmodelInput>
+    export type CreateSubmodelMutationError = ErrorType<unknown>
+    export type CreateSubmodelMutationVariables = {diagramId: number;data: BodyType<SubmodelInput>}
+
+    export const useCreateSubmodel = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSubmodel>>, TError,CreateSubmodelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createSubmodel>>,
+        TError,
+        CreateSubmodelMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateSubmodelMutationOptions(options), queryClient);
+    }
+
+export const getUpdateSubmodelUrl = (submodelId: number,) => {
+
+
+
+
+  return `/api/submodels/${submodelId}`
+}
+
+export const updateSubmodel = async (submodelId: number,
+    submodelUpdate: SubmodelUpdate, options?: Parameters<typeof customFetch>[1]): Promise<Submodel> => {
+
+  return customFetch<Submodel>(getUpdateSubmodelUrl(submodelId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(submodelUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateSubmodelMutationKey = () => ['updateSubmodel'] as const;
+
+export const getUpdateSubmodelMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSubmodel>>, TError,UpdateSubmodelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateSubmodel>>, TError,UpdateSubmodelMutationVariables, TContext> => {
+
+const mutationKey = getUpdateSubmodelMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSubmodel>>, UpdateSubmodelMutationVariables> = (props) => {
+          const {submodelId,data} = props ?? {};
+
+          return  updateSubmodel(submodelId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateSubmodelMutationResult = NonNullable<Awaited<ReturnType<typeof updateSubmodel>>>
+    export type UpdateSubmodelMutationBody = BodyType<SubmodelUpdate>
+    export type UpdateSubmodelMutationError = ErrorType<unknown>
+    export type UpdateSubmodelMutationVariables = {submodelId: number;data: BodyType<SubmodelUpdate>}
+
+    export const useUpdateSubmodel = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSubmodel>>, TError,UpdateSubmodelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateSubmodel>>,
+        TError,
+        UpdateSubmodelMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateSubmodelMutationOptions(options), queryClient);
+    }
+
+export const getDeleteSubmodelUrl = (submodelId: number,) => {
+
+
+
+
+  return `/api/submodels/${submodelId}`
+}
+
+/**
+ * @summary Delete the submodel view only; entities stay in the diagram
+ */
+export const deleteSubmodel = async (submodelId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteSubmodelUrl(submodelId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteSubmodelMutationKey = () => ['deleteSubmodel'] as const;
+
+export const getDeleteSubmodelMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSubmodel>>, TError,DeleteSubmodelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteSubmodel>>, TError,DeleteSubmodelMutationVariables, TContext> => {
+
+const mutationKey = getDeleteSubmodelMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSubmodel>>, DeleteSubmodelMutationVariables> = (props) => {
+          const {submodelId} = props ?? {};
+
+          return  deleteSubmodel(submodelId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteSubmodelMutationResult = NonNullable<Awaited<ReturnType<typeof deleteSubmodel>>>
+
+    export type DeleteSubmodelMutationError = ErrorType<unknown>
+    export type DeleteSubmodelMutationVariables = {submodelId: number}
+
+    /** @summary Delete the submodel view only; entities stay in the diagram */
+export const useDeleteSubmodel = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSubmodel>>, TError,DeleteSubmodelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteSubmodel>>,
+        TError,
+        DeleteSubmodelMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteSubmodelMutationOptions(options), queryClient);
     }
 
 export const getCreateRelationshipUrl = (diagramId: number,) => {

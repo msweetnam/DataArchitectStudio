@@ -11,6 +11,15 @@ import {
   useUpdateRelationship,
   useDeleteRelationship,
   useReviewDiagramChanges,
+  useCreateConstraint,
+  useUpdateConstraint,
+  useDeleteConstraint,
+  useCreateDomain,
+  useUpdateDomain,
+  useDeleteDomain,
+  useCreateSubmodel,
+  useUpdateSubmodel,
+  useDeleteSubmodel,
   getGetDiagramQueryKey,
   getListDiagramChangesQueryKey,
   getListDiagramFindingsQueryKey,
@@ -18,7 +27,23 @@ import {
   getListDiagramDecisionsQueryKey,
   getGetModelQueryKey,
 } from "@workspace/api-client-react";
-import type { Finding, EntityInput, EntityUpdate, AttributeInput, AttributeUpdate, RelationshipInput, RelationshipUpdate } from "@workspace/api-client-react";
+import type {
+  Finding,
+  EntityInput,
+  EntityUpdate,
+  AttributeInput,
+  AttributeUpdate,
+  RelationshipInput,
+  RelationshipUpdate,
+  ConstraintInput,
+  ConstraintUpdate,
+  DomainInput,
+  DomainUpdate,
+  Domain,
+  Submodel,
+  SubmodelInput,
+  SubmodelUpdate,
+} from "@workspace/api-client-react";
 
 export type Selection =
   | { type: "entity"; id: number }
@@ -37,7 +62,19 @@ export type WbCtx = {
   confirm: (message: string, action: () => void) => void;
   focusEntity: (id: number) => void;
   typeSuggestions: string[];
+  modelId: number;
+  domains: Domain[];
+  submodels: Submodel[];
+  activeSubmodel: Submodel | null;
+  setActiveSubmodel: (id: number | null) => void;
+  openDomain: (id: number | "new") => void;
 };
+
+/** Error message from an API client error, falling back to a generic text. */
+export function apiError(e: unknown, fallback = "The change could not be saved."): string {
+  const d = (e as { data?: { error?: string } })?.data;
+  return d?.error ?? (e instanceof Error && e.message ? e.message : fallback);
+}
 
 export const WorkbenchContext = createContext<WbCtx | null>(null);
 export function useWb() {
@@ -103,7 +140,7 @@ export function useLiveReview(diagramId: number, enabled: boolean) {
   return { touch, armed, reviewing: review.isPending, error: review.isError };
 }
 
-export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit: () => void) {
+export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit: () => void, onError: (message: string) => void) {
   const ce = useCreateEntity();
   const ue = useUpdateEntity();
   const de = useDeleteEntity();
@@ -113,18 +150,31 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
   const cr = useCreateRelationship();
   const ur = useUpdateRelationship();
   const dr = useDeleteRelationship();
-  const r = useRef({ ce, ue, de, ca, ua, da, cr, ur, dr });
-  r.current = { ce, ue, de, ca, ua, da, cr, ur, dr };
-  const cbs = useRef({ invalidate, onEdit });
-  cbs.current = { invalidate, onEdit };
-  const done = <T,>(after?: (v: T) => void) => ({
+  const ck = useCreateConstraint();
+  const uk = useUpdateConstraint();
+  const dk = useDeleteConstraint();
+  const cd = useCreateDomain();
+  const ud = useUpdateDomain();
+  const dd = useDeleteDomain();
+  const cs = useCreateSubmodel();
+  const us = useUpdateSubmodel();
+  const ds = useDeleteSubmodel();
+  const r = useRef({ ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds });
+  r.current = { ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds };
+  const cbs = useRef({ invalidate, onEdit, onError });
+  cbs.current = { invalidate, onEdit, onError };
+  const done = <T,>(after?: (v: T) => void, review = true) => ({
     onSuccess: (v: T) => {
       cbs.current.invalidate();
-      cbs.current.onEdit();
+      if (review) cbs.current.onEdit();
       after?.(v);
     },
+    onError: (e: unknown) => {
+      cbs.current.onError(apiError(e));
+      cbs.current.invalidate();
+    },
   });
-  const pending = [ce, ue, de, ca, ua, da, cr, ur, dr].some((m) => m.isPending);
+  const pending = [ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds].some((m) => m.isPending);
   return {
     pending,
     createEntity: (data: EntityInput, after?: (id: number) => void) => r.current.ce.mutate({ diagramId, data }, done((e: { id: number }) => after?.(e.id))),
@@ -136,6 +186,15 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
     createRelationship: (data: RelationshipInput, after?: (id: number) => void) => r.current.cr.mutate({ diagramId, data }, done((x: { id: number }) => after?.(x.id))),
     updateRelationship: (relationshipId: number, data: RelationshipUpdate) => r.current.ur.mutate({ relationshipId, data }, done()),
     deleteRelationship: (relationshipId: number, after?: () => void) => r.current.dr.mutate({ relationshipId }, done(() => after?.())),
+    createConstraint: (entityId: number, data: ConstraintInput, after?: () => void) => r.current.ck.mutate({ entityId, data }, done(() => after?.())),
+    updateConstraint: (constraintId: number, data: ConstraintUpdate) => r.current.uk.mutate({ constraintId, data }, done()),
+    deleteConstraint: (constraintId: number) => r.current.dk.mutate({ constraintId }, done()),
+    createDomain: (modelId: number, data: DomainInput, after?: (id: number) => void) => r.current.cd.mutate({ modelId, data }, done((x: { id: number }) => after?.(x.id), false)),
+    updateDomain: (domainId: number, data: DomainUpdate, after?: () => void) => r.current.ud.mutate({ domainId, data }, done(() => after?.(), false)),
+    deleteDomain: (domainId: number, after?: () => void) => r.current.dd.mutate({ domainId }, done(() => after?.(), false)),
+    createSubmodel: (data: SubmodelInput, after?: (id: number) => void) => r.current.cs.mutate({ diagramId, data }, done((x: { id: number }) => after?.(x.id), false)),
+    updateSubmodel: (submodelId: number, data: SubmodelUpdate) => r.current.us.mutate({ submodelId, data }, done(undefined, false)),
+    deleteSubmodel: (submodelId: number, after?: () => void) => r.current.ds.mutate({ submodelId }, done(() => after?.(), false)),
   };
 }
 

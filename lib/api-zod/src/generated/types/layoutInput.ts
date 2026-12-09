@@ -8,5 +8,10 @@
 import type { LayoutInputPositionsItem } from './layoutInputPositionsItem';
 
 export interface LayoutInput {
+  /**
+     * Save positions for this submodel's layout instead of the main diagram
+     * @nullable
+     */
+  submodelId?: number | null;
   positions: LayoutInputPositionsItem[];
 }

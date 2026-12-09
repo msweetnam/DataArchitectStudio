@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { Attribute } from './attribute';
+import type { Constraint } from './constraint';
 import type { EntityOptions } from './entityOptions';
 import type { EntityRole } from './entityRole';
 
@@ -29,4 +30,5 @@ export interface Entity {
   /** Target-specific physical options (partitionBy, clusterBy, distribution, tablespace, scdType, ...) */
   options: EntityOptions;
   attributes: Attribute[];
+  constraints: Constraint[];
 }

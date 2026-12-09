@@ -9,7 +9,14 @@ import {
   changesTable,
   findingsTable,
   targetsTable,
+  constraintsTable,
+  domainsTable,
+  submodelsTable,
+  submodelMembersTable,
   type DiagramRow,
+  type ConstraintRow,
+  type DomainRow,
+  type SubmodelMemberRow,
   type EntityRow,
   type AttributeRow,
   type RelationshipRow,
@@ -35,10 +42,24 @@ export function serializeAttribute(a: AttributeRow, fkIds: Set<number>) {
     definition: a.definition,
     ordinal: a.ordinal,
     sourceAttributeId: a.sourceAttributeId,
+    checkExpression: a.checkExpression,
+    allowedValues: a.allowedValues ?? [],
+    domainId: a.domainId,
   };
 }
 
-export function serializeEntity(e: EntityRow, attrs: AttributeRow[], fkIds: Set<number>) {
+export function serializeConstraint(c: ConstraintRow) {
+  return {
+    id: c.id,
+    entityId: c.entityId,
+    name: c.name,
+    kind: c.kind as "ak",
+    attributeIds: c.attributeIds ?? [],
+    expression: c.expression,
+  };
+}
+
+export function serializeEntity(e: EntityRow, attrs: AttributeRow[], fkIds: Set<number>, constraints: ConstraintRow[] = []) {
   return {
     id: e.id,
     diagramId: e.diagramId,
@@ -55,6 +76,10 @@ export function serializeEntity(e: EntityRow, attrs: AttributeRow[], fkIds: Set<
       .filter((a) => a.entityId === e.id)
       .sort((a, b) => a.ordinal - b.ordinal || a.id - b.id)
       .map((a) => serializeAttribute(a, fkIds)),
+    constraints: constraints
+      .filter((c) => c.entityId === e.id)
+      .sort((a, b) => a.id - b.id)
+      .map(serializeConstraint),
   };
 }
 
@@ -104,7 +129,10 @@ export async function loadDiagramGraph(diagramId: number) {
     .from(relationshipsTable)
     .where(eq(relationshipsTable.diagramId, diagramId))
     .orderBy(asc(relationshipsTable.id));
-  return { entities, attributes, relationships };
+  const constraints = entityIds.length
+    ? await db.select().from(constraintsTable).where(inArray(constraintsTable.entityId, entityIds)).orderBy(asc(constraintsTable.id))
+    : [];
+  return { entities, attributes, relationships, constraints };
 }
 
 export function fkSet(relationships: RelationshipRow[]): Set<number> {
@@ -174,12 +202,14 @@ export async function getModelDetail(modelId: number) {
 export async function getFullDiagram(diagramId: number) {
   const [d] = await db.select().from(diagramsTable).where(eq(diagramsTable.id, diagramId));
   if (!d) return null;
-  const { entities, attributes, relationships } = await loadDiagramGraph(diagramId);
+  const { entities, attributes, relationships, constraints } = await loadDiagramGraph(diagramId);
   const fks = fkSet(relationships);
   return {
     diagram: await summarizeDiagram(d),
-    entities: entities.map((e) => serializeEntity(e, attributes, fks)),
+    entities: entities.map((e) => serializeEntity(e, attributes, fks, constraints)),
     relationships: relationships.map(serializeRelationship),
+    submodels: await listSubmodels(diagramId),
+    domains: await listDomains(d.modelId),
   };
 }
 
@@ -188,7 +218,7 @@ export async function getDiagramRow(diagramId: number) {
   return d ?? null;
 }
 
-async function touchDiagram(diagramId: number) {
+export async function touchDiagram(diagramId: number) {
   await db.update(diagramsTable).set({ updatedAt: new Date() }).where(eq(diagramsTable.id, diagramId));
   const d = await getDiagramRow(diagramId);
   if (d) await db.update(modelsTable).set({ updatedAt: new Date() }).where(eq(modelsTable.id, d.modelId));
@@ -196,11 +226,13 @@ async function touchDiagram(diagramId: number) {
 
 // ---------- change log ----------
 
-async function logChange(c: {
+export type ObjectType = "entity" | "attribute" | "relationship" | "diagram" | "constraint" | "domain";
+
+export async function logChange(c: {
   diagramId: number;
   actor: Actor;
   action: "create" | "update" | "delete" | "undo";
-  objectType: "entity" | "attribute" | "relationship" | "diagram";
+  objectType: ObjectType;
   objectId: number | null;
   objectName: string;
   summary: string;
@@ -227,7 +259,7 @@ function describeDiff(before: Record<string, unknown>, after: Record<string, unk
     const a = after[f];
     if (JSON.stringify(b) === JSON.stringify(a)) continue;
     const label =
-      f === "dataType" ? "type" : f === "isPrimaryKey" ? "primary key" : f === "isUnique" ? "unique" : f;
+      f === "dataType" ? "type" : f === "isPrimaryKey" ? "primary key" : f === "isUnique" ? "unique" : f === "checkExpression" ? "check" : f === "allowedValues" ? "allowed values" : f === "domainId" ? "domain" : f === "attributeIds" ? "columns" : f;
     if (typeof a === "boolean") out.push(`${label} ${a ? "on" : "off"}`);
     else if (f === "definition") out.push("definition updated");
     else out.push(`${label} ${JSON.stringify(b ?? null)} -> ${JSON.stringify(a ?? null)}`);
@@ -323,6 +355,8 @@ export async function deleteEntity(entityId: number, actor: Actor) {
         sql`(${relationshipsTable.parentEntityId} = ${entityId} OR ${relationshipsTable.childEntityId} = ${entityId})`,
       ),
     );
+  const cons = await db.select().from(constraintsTable).where(eq(constraintsTable.entityId, entityId));
+  const members = await db.select().from(submodelMembersTable).where(eq(submodelMembersTable.entityId, entityId));
   await db.delete(entitiesTable).where(eq(entitiesTable.id, entityId));
   const change = await logChange({
     diagramId: e.diagramId,
@@ -332,7 +366,7 @@ export async function deleteEntity(entityId: number, actor: Actor) {
     objectId: entityId,
     objectName: e.name,
     summary: `Deleted ${e.name}${rels.length ? ` and ${rels.length} relationship(s)` : ""}`,
-    before: { entity: e, attributes: attrs, relationships: rels },
+    before: { entity: e, attributes: attrs, relationships: rels, constraints: cons, members },
   });
   return { change };
 }
@@ -349,7 +383,33 @@ export type AttributePatch = Partial<{
   definition: string;
   ordinal: number;
   sourceAttributeId: number | null;
+  checkExpression: string | null;
+  allowedValues: string[];
+  domainId: number | null;
 }>;
+
+/** Fields a domain controls on its bound attributes. Physical attributes keep their own (target-specific) type. */
+export function domainFields(d: DomainRow, physical: boolean): AttributePatch {
+  return {
+    ...(physical ? {} : { dataType: d.dataType }),
+    nullable: d.nullable,
+    defaultValue: d.defaultValue,
+    checkExpression: d.checkExpression,
+    allowedValues: d.allowedValues ?? [],
+    ...(d.definition ? { definition: d.definition } : {}),
+  };
+}
+
+async function applyDomainBinding(diagramId: number, patch: AttributePatch): Promise<AttributePatch> {
+  if (!patch.domainId) return patch;
+  const [dom] = await db.select().from(domainsTable).where(eq(domainsTable.id, patch.domainId));
+  if (!dom) throw new Error("Domain not found");
+  const d = await getDiagramRow(diagramId);
+  if (!d || d.modelId !== dom.modelId) throw new Error("Domain belongs to another model");
+  const bound = domainFields(dom, d.kind === "physical");
+  if (patch.isPrimaryKey) bound.nullable = false;
+  return { ...patch, ...bound };
+}
 
 export async function createAttribute(
   entityId: number,
@@ -366,6 +426,7 @@ export async function createAttribute(
       .where(eq(attributesTable.entityId, entityId));
     ordinal = max + 1;
   }
+  input = await applyDomainBinding(e.diagramId, input) as typeof input;
   const isPk = input.isPrimaryKey ?? false;
   const [a] = await db
     .insert(attributesTable)
@@ -380,6 +441,9 @@ export async function createAttribute(
       definition: input.definition ?? "",
       ordinal,
       sourceAttributeId: input.sourceAttributeId ?? null,
+      checkExpression: input.checkExpression ?? null,
+      allowedValues: input.allowedValues ?? [],
+      domainId: input.domainId ?? null,
     })
     .returning();
   const change = await logChange({
@@ -399,8 +463,9 @@ export async function updateAttribute(attributeId: number, patch: AttributePatch
   const [before] = await db.select().from(attributesTable).where(eq(attributesTable.id, attributeId));
   if (!before) return null;
   const [e] = await db.select().from(entitiesTable).where(eq(entitiesTable.id, before.entityId));
-  const next = { ...patch };
-  if (next.isPrimaryKey === true) next.nullable = false;
+  const next = await applyDomainBinding(e!.diagramId, { ...patch });
+  const willBePk = next.isPrimaryKey ?? before.isPrimaryKey;
+  if (next.isPrimaryKey === true || (willBePk && next.nullable !== undefined)) next.nullable = false;
   const [after] = await db.update(attributesTable).set(next).where(eq(attributesTable.id, attributeId)).returning();
   const diffs = describeDiff(before, after!, [
     "name",
@@ -410,6 +475,9 @@ export async function updateAttribute(attributeId: number, patch: AttributePatch
     "isUnique",
     "defaultValue",
     "definition",
+    "checkExpression",
+    "allowedValues",
+    "domainId",
   ]);
   let change: ChangeRow | null = null;
   if (diffs.length) {
@@ -453,6 +521,14 @@ export async function deleteAttribute(attributeId: number, actor: Actor) {
     );
     await db.update(relationshipsTable).set({ columnPairs: pairs }).where(eq(relationshipsTable.id, r.id));
   }
+  const cons = (await db.select().from(constraintsTable).where(eq(constraintsTable.entityId, a.entityId))).filter((c) =>
+    (c.attributeIds ?? []).includes(attributeId),
+  );
+  for (const c of cons) {
+    const ids = (c.attributeIds ?? []).filter((x) => x !== attributeId);
+    if (ids.length === 0 && c.kind !== "check") await db.delete(constraintsTable).where(eq(constraintsTable.id, c.id));
+    else await db.update(constraintsTable).set({ attributeIds: ids }).where(eq(constraintsTable.id, c.id));
+  }
   await db.delete(attributesTable).where(eq(attributesTable.id, attributeId));
   const change = await logChange({
     diagramId: e!.diagramId,
@@ -461,8 +537,8 @@ export async function deleteAttribute(attributeId: number, actor: Actor) {
     objectType: "attribute",
     objectId: attributeId,
     objectName: `${e!.name}.${a.name}`,
-    summary: `Deleted ${e!.name}.${a.name}`,
-    before: { attribute: a, relationships: affected },
+    summary: `Deleted ${e!.name}.${a.name}${cons.length ? ` (removed from ${cons.map((c) => c.name).join(", ")})` : ""}`,
+    before: { attribute: a, relationships: affected, constraints: cons },
   });
   return { change };
 }
@@ -601,7 +677,19 @@ type Snapshot = {
   relationship?: RelationshipRow;
   relationships?: RelationshipRow[];
   createdAttributes?: AttributeRow[];
+  constraint?: ConstraintRow;
+  constraints?: ConstraintRow[];
+  members?: SubmodelMemberRow[];
+  domain?: DomainRow;
+  boundAttributes?: AttributeRow[];
 };
+
+async function restoreConstraints(rows: ConstraintRow[] | undefined) {
+  for (const c of rows ?? []) {
+    const { id, ...rest } = c;
+    await db.insert(constraintsTable).values(c).onConflictDoUpdate({ target: constraintsTable.id, set: rest });
+  }
+}
 
 function revive<T extends Record<string, unknown>>(row: T): T {
   // JSON round-trip turns dates into strings; our snapshotted rows have no dates except none. Keep as-is.
@@ -631,6 +719,11 @@ export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
       await db.delete(entitiesTable).where(eq(entitiesTable.id, last.objectId));
     } else if (last.objectType === "attribute" && last.objectId) {
       await db.delete(attributesTable).where(eq(attributesTable.id, last.objectId));
+    } else if (last.objectType === "constraint" && last.objectId) {
+      await db.delete(constraintsTable).where(eq(constraintsTable.id, last.objectId));
+    } else if (last.objectType === "domain" && last.objectId) {
+      await db.update(attributesTable).set({ domainId: null }).where(eq(attributesTable.domainId, last.objectId));
+      await db.delete(domainsTable).where(eq(domainsTable.id, last.objectId));
     } else if (last.objectType === "relationship" && last.objectId) {
       await db.delete(relationshipsTable).where(eq(relationshipsTable.id, last.objectId));
       const created = after.createdAttributes ?? [];
@@ -648,6 +741,15 @@ export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
     } else if (before.relationship) {
       const { id, ...rest } = before.relationship;
       await db.update(relationshipsTable).set(revive(rest)).where(eq(relationshipsTable.id, id));
+    } else if (before.constraint) {
+      await restoreConstraints([before.constraint]);
+    } else if (before.domain) {
+      const { id, ...rest } = before.domain;
+      await db.update(domainsTable).set(rest).where(eq(domainsTable.id, id));
+      for (const a of before.boundAttributes ?? []) {
+        const { id: aid, ...arest } = a;
+        await db.update(attributesTable).set(arest).where(eq(attributesTable.id, aid));
+      }
     }
   } else if (last.action === "delete") {
     if (before.entity) {
@@ -656,6 +758,8 @@ export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
       for (const r of before.relationships ?? []) {
         await db.insert(relationshipsTable).values(r).onConflictDoNothing();
       }
+      await restoreConstraints(before.constraints);
+      for (const m of before.members ?? []) await db.insert(submodelMembersTable).values(m).onConflictDoNothing();
     } else if (before.attribute) {
       await db.insert(attributesTable).values(before.attribute).onConflictDoNothing();
       for (const r of before.relationships ?? []) {
@@ -664,6 +768,13 @@ export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
           .set({ columnPairs: r.columnPairs })
           .where(eq(relationshipsTable.id, r.id));
       }
+      await restoreConstraints(before.constraints);
+    } else if (before.constraint) {
+      await restoreConstraints([before.constraint]);
+    } else if (before.domain) {
+      await db.insert(domainsTable).values(before.domain).onConflictDoNothing();
+      const ids = (before.boundAttributes ?? []).map((a) => a.id);
+      if (ids.length) await db.update(attributesTable).set({ domainId: before.domain.id }).where(inArray(attributesTable.id, ids));
     } else if (before.relationship) {
       await db.insert(relationshipsTable).values(before.relationship).onConflictDoNothing();
     }
@@ -695,4 +806,308 @@ export async function unreviewedUserChanges(diagramId: number) {
       and(eq(changesTable.diagramId, diagramId), eq(changesTable.reviewed, false), eq(changesTable.actor, "user")),
     )
     .orderBy(asc(changesTable.id));
+}
+
+// ---------- constraints (alternate keys, inversion entries, checks) ----------
+
+export type ConstraintInput = { name?: string; kind: "ak" | "ie" | "check"; attributeIds?: number[]; expression?: string | null };
+
+function constraintLabel(kind: string) {
+  return kind === "ak" ? "alternate key" : kind === "ie" ? "index" : "check";
+}
+
+async function validConstraintAttrs(entityId: number, ids: number[]) {
+  const attrs = await db.select().from(attributesTable).where(eq(attributesTable.entityId, entityId));
+  const known = new Set(attrs.map((a) => a.id));
+  const bad = ids.filter((x) => !known.has(x));
+  if (bad.length) throw new Error("Constraint columns must belong to the same table");
+  return attrs;
+}
+
+export async function createConstraint(entityId: number, input: ConstraintInput, actor: Actor) {
+  const [e] = await db.select().from(entitiesTable).where(eq(entitiesTable.id, entityId));
+  if (!e) return null;
+  const ids = [...new Set(input.attributeIds ?? [])];
+  const attrs = await validConstraintAttrs(entityId, ids);
+  if (input.kind === "check" && !input.expression?.trim()) throw new Error("A check constraint needs an expression");
+  if (input.kind !== "check" && ids.length === 0) throw new Error("Pick at least one column");
+  const existing = await db.select().from(constraintsTable).where(eq(constraintsTable.entityId, entityId));
+  const prefix = input.kind === "ak" ? "ak" : input.kind === "ie" ? "ix" : "ck";
+  let name = input.name?.trim();
+  if (!name) {
+    const cols = ids.map((x) => attrs.find((a) => a.id === x)!.name);
+    name = `${prefix}_${e.name}${cols.length ? `_${cols.join("_")}` : ""}`.slice(0, 63);
+    let n = 2;
+    const base = name;
+    while (existing.some((c) => c.name.toLowerCase() === name!.toLowerCase())) name = `${base}_${n++}`;
+  }
+  const [c] = await db
+    .insert(constraintsTable)
+    .values({ entityId, name, kind: input.kind, attributeIds: ids, expression: input.expression?.trim() || null })
+    .returning();
+  const cols = ids.map((x) => attrs.find((a) => a.id === x)!.name).join(", ");
+  const change = await logChange({
+    diagramId: e.diagramId,
+    actor,
+    action: "create",
+    objectType: "constraint",
+    objectId: c!.id,
+    objectName: `${e.name}.${c!.name}`,
+    summary: `Added ${constraintLabel(c!.kind)} ${c!.name} on ${e.name}${input.kind === "check" ? ` CHECK (${c!.expression})` : ` (${cols})`}`,
+    after: { constraint: c },
+  });
+  return { constraint: c!, entity: e, change };
+}
+
+export async function updateConstraint(
+  constraintId: number,
+  patch: Partial<{ name: string; attributeIds: number[]; expression: string | null }>,
+  actor: Actor,
+) {
+  const [before] = await db.select().from(constraintsTable).where(eq(constraintsTable.id, constraintId));
+  if (!before) return null;
+  const [e] = await db.select().from(entitiesTable).where(eq(entitiesTable.id, before.entityId));
+  const next = { ...patch };
+  if (next.attributeIds) {
+    next.attributeIds = [...new Set(next.attributeIds)];
+    await validConstraintAttrs(before.entityId, next.attributeIds);
+    if (before.kind !== "check" && next.attributeIds.length === 0) throw new Error("Pick at least one column");
+  }
+  if (next.expression !== undefined) next.expression = next.expression?.trim() || null;
+  if (before.kind === "check" && next.expression === null) throw new Error("A check constraint needs an expression");
+  const [after] = await db.update(constraintsTable).set(next).where(eq(constraintsTable.id, constraintId)).returning();
+  const diffs = describeDiff(before, after!, ["name", "attributeIds", "expression"]);
+  let change: ChangeRow | null = null;
+  if (diffs.length) {
+    change = await logChange({
+      diagramId: e!.diagramId,
+      actor,
+      action: "update",
+      objectType: "constraint",
+      objectId: constraintId,
+      objectName: `${e!.name}.${after!.name}`,
+      summary: `Changed ${constraintLabel(before.kind)} ${before.name}: ${diffs.join(", ")}`,
+      before: { constraint: before },
+      after: { constraint: after },
+    });
+  }
+  return { constraint: after!, entity: e!, change };
+}
+
+export async function deleteConstraint(constraintId: number, actor: Actor) {
+  const [c] = await db.select().from(constraintsTable).where(eq(constraintsTable.id, constraintId));
+  if (!c) return null;
+  const [e] = await db.select().from(entitiesTable).where(eq(entitiesTable.id, c.entityId));
+  await db.delete(constraintsTable).where(eq(constraintsTable.id, constraintId));
+  const change = await logChange({
+    diagramId: e!.diagramId,
+    actor,
+    action: "delete",
+    objectType: "constraint",
+    objectId: constraintId,
+    objectName: `${e!.name}.${c.name}`,
+    summary: `Deleted ${constraintLabel(c.kind)} ${c.name} on ${e!.name}`,
+    before: { constraint: c },
+  });
+  return { change, entity: e! };
+}
+
+// ---------- domains ----------
+
+export type DomainPatch = Partial<{
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  defaultValue: string | null;
+  checkExpression: string | null;
+  allowedValues: string[];
+  definition: string;
+}>;
+
+export async function listDomains(modelId: number) {
+  const rows = await db.select().from(domainsTable).where(eq(domainsTable.modelId, modelId)).orderBy(asc(domainsTable.name));
+  const counts = rows.length
+    ? await db
+        .select({ domainId: attributesTable.domainId, count: sql<number>`count(*)::int` })
+        .from(attributesTable)
+        .where(inArray(attributesTable.domainId, rows.map((r) => r.id)))
+        .groupBy(attributesTable.domainId)
+    : [];
+  const byId = new Map(counts.map((c) => [c.domainId, c.count]));
+  return rows.map((d) => serializeDomain(d, byId.get(d.id) ?? 0));
+}
+
+export function serializeDomain(d: DomainRow, usageCount: number) {
+  return {
+    id: d.id,
+    modelId: d.modelId,
+    name: d.name,
+    dataType: d.dataType,
+    nullable: d.nullable,
+    defaultValue: d.defaultValue,
+    checkExpression: d.checkExpression,
+    allowedValues: d.allowedValues ?? [],
+    definition: d.definition,
+    usageCount,
+  };
+}
+
+/** Domain changes are logged (and undone) on the model's logical diagram. */
+async function logicalDiagramId(modelId: number): Promise<number | null> {
+  const [d] = await db
+    .select()
+    .from(diagramsTable)
+    .where(and(eq(diagramsTable.modelId, modelId), eq(diagramsTable.kind, "logical")))
+    .orderBy(asc(diagramsTable.id))
+    .limit(1);
+  return d?.id ?? null;
+}
+
+async function boundAttributes(domainId: number) {
+  return db.select().from(attributesTable).where(eq(attributesTable.domainId, domainId));
+}
+
+/** Diagram ids touched by a set of attributes, for relinting. */
+export async function diagramsOfAttributes(attrs: AttributeRow[]): Promise<number[]> {
+  const entityIds = [...new Set(attrs.map((a) => a.entityId))];
+  if (!entityIds.length) return [];
+  const rows = await db.select({ diagramId: entitiesTable.diagramId }).from(entitiesTable).where(inArray(entitiesTable.id, entityIds));
+  return [...new Set(rows.map((r) => r.diagramId))];
+}
+
+export async function createDomain(modelId: number, input: DomainPatch & { name: string; dataType: string }, actor: Actor) {
+  const [d] = await db
+    .insert(domainsTable)
+    .values({
+      modelId,
+      name: input.name,
+      dataType: input.dataType,
+      nullable: input.nullable ?? true,
+      defaultValue: input.defaultValue ?? null,
+      checkExpression: input.checkExpression ?? null,
+      allowedValues: input.allowedValues ?? [],
+      definition: input.definition ?? "",
+    })
+    .returning();
+  const diagramId = await logicalDiagramId(modelId);
+  if (diagramId) {
+    await logChange({
+      diagramId,
+      actor,
+      action: "create",
+      objectType: "domain",
+      objectId: d!.id,
+      objectName: d!.name,
+      summary: `Added domain ${d!.name} ${d!.dataType}`,
+      after: { domain: d },
+    });
+  }
+  return d!;
+}
+
+export async function updateDomain(domainId: number, patch: DomainPatch, actor: Actor) {
+  const [before] = await db.select().from(domainsTable).where(eq(domainsTable.id, domainId));
+  if (!before) return null;
+  const bound = await boundAttributes(domainId);
+  const [after] = await db.update(domainsTable).set(patch).where(eq(domainsTable.id, domainId)).returning();
+  const diffs = describeDiff(before, after!, ["name", "dataType", "nullable", "defaultValue", "checkExpression", "allowedValues", "definition"]);
+  if (!diffs.length) return { domain: after!, touchedDiagrams: [] as number[], usageCount: bound.length };
+  // Propagate to bound attributes; physical ones keep their own type.
+  const diagramKinds = new Map<number, string>();
+  const touched = await diagramsOfAttributes(bound);
+  for (const id of touched) diagramKinds.set(id, (await getDiagramRow(id))?.kind ?? "logical");
+  const entRows = bound.length
+    ? await db.select().from(entitiesTable).where(inArray(entitiesTable.id, [...new Set(bound.map((a) => a.entityId))]))
+    : [];
+  const entDiagram = new Map(entRows.map((e) => [e.id, e.diagramId]));
+  for (const a of bound) {
+    const physical = diagramKinds.get(entDiagram.get(a.entityId)!) === "physical";
+    const f = domainFields(after!, physical);
+    if (a.isPrimaryKey) f.nullable = false;
+    await db.update(attributesTable).set(f).where(eq(attributesTable.id, a.id));
+  }
+  const diagramId = await logicalDiagramId(before.modelId);
+  if (diagramId) {
+    await logChange({
+      diagramId,
+      actor,
+      action: "update",
+      objectType: "domain",
+      objectId: domainId,
+      objectName: after!.name,
+      summary: `Changed domain ${before.name}: ${diffs.join(", ")}${bound.length ? `; updated ${bound.length} bound attribute(s)` : ""}`,
+      before: { domain: before, boundAttributes: bound },
+      after: { domain: after },
+    });
+  }
+  for (const id of touched) await touchDiagram(id);
+  return { domain: after!, touchedDiagrams: touched, usageCount: bound.length };
+}
+
+export async function deleteDomain(domainId: number, actor: Actor) {
+  const [d] = await db.select().from(domainsTable).where(eq(domainsTable.id, domainId));
+  if (!d) return null;
+  const bound = await boundAttributes(domainId);
+  await db.update(attributesTable).set({ domainId: null }).where(eq(attributesTable.domainId, domainId));
+  await db.delete(domainsTable).where(eq(domainsTable.id, domainId));
+  const diagramId = await logicalDiagramId(d.modelId);
+  if (diagramId) {
+    await logChange({
+      diagramId,
+      actor,
+      action: "delete",
+      objectType: "domain",
+      objectId: domainId,
+      objectName: d.name,
+      summary: `Deleted domain ${d.name}${bound.length ? `; ${bound.length} attribute(s) unbound` : ""}`,
+      before: { domain: d, boundAttributes: bound },
+    });
+  }
+  return { touchedDiagrams: await diagramsOfAttributes(bound) };
+}
+
+// ---------- submodels (views; not part of the change log) ----------
+
+export async function listSubmodels(diagramId: number) {
+  const subs = await db.select().from(submodelsTable).where(eq(submodelsTable.diagramId, diagramId)).orderBy(asc(submodelsTable.id));
+  if (!subs.length) return [];
+  const members = await db
+    .select()
+    .from(submodelMembersTable)
+    .where(inArray(submodelMembersTable.submodelId, subs.map((s) => s.id)))
+    .orderBy(asc(submodelMembersTable.id));
+  return subs.map((s) => ({
+    id: s.id,
+    diagramId: s.diagramId,
+    name: s.name,
+    definition: s.definition,
+    members: members.filter((m) => m.submodelId === s.id).map((m) => ({ entityId: m.entityId, x: m.x, y: m.y })),
+  }));
+}
+
+export async function getSubmodel(submodelId: number) {
+  const [s] = await db.select().from(submodelsTable).where(eq(submodelsTable.id, submodelId));
+  if (!s) return null;
+  return (await listSubmodels(s.diagramId)).find((x) => x.id === submodelId) ?? null;
+}
+
+/** Add entities to a submodel, placing them at their main-diagram position. */
+export async function addSubmodelMembers(submodelId: number, diagramId: number, entityIds: number[]) {
+  if (!entityIds.length) return;
+  const ents = await db
+    .select()
+    .from(entitiesTable)
+    .where(and(eq(entitiesTable.diagramId, diagramId), inArray(entitiesTable.id, entityIds)));
+  const existing = new Set(
+    (await db.select().from(submodelMembersTable).where(eq(submodelMembersTable.submodelId, submodelId))).map((m) => m.entityId),
+  );
+  const rows = ents.filter((e) => !existing.has(e.id)).map((e) => ({ submodelId, entityId: e.id, x: e.x, y: e.y }));
+  if (rows.length) await db.insert(submodelMembersTable).values(rows);
+}
+
+export async function removeSubmodelMembers(submodelId: number, entityIds: number[]) {
+  if (!entityIds.length) return;
+  await db
+    .delete(submodelMembersTable)
+    .where(and(eq(submodelMembersTable.submodelId, submodelId), inArray(submodelMembersTable.entityId, entityIds)));
 }

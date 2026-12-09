@@ -1,4 +1,4 @@
-import type { ParsedModel, ParsedTable, ParsedColumn, ParsedRelationship } from "./types";
+import type { ParsedModel, ParsedTable, ParsedColumn, ParsedRelationship, ParsedConstraint } from "./types";
 
 /**
  * Tolerant CREATE TABLE / ALTER TABLE parser covering PostgreSQL, SQL Server,
@@ -170,6 +170,8 @@ function parseColumn(def: string): { col: ParsedColumn; ref: { table: string; co
   const dm = tail.match(/\bDEFAULT\s+((?:\([^)]*\)|'[^']*'|[^\s,]+)(?:\s*::\s*[\w ]+)?)/i);
   const cm = tail.match(/\bCOMMENT\s+'((?:[^']|'')*)'/i);
   const rm = tail.match(new RegExp(`\\bREFERENCES\\s+(${QUALIFIED})\\s*(?:\\(([^)]*)\\))?`, "i"));
+  const check = extractCheck(tail);
+  const allowed = check ? allowedValuesOf(check, name) : null;
   return {
     col: {
       name,
@@ -179,9 +181,56 @@ function parseColumn(def: string): { col: ParsedColumn; ref: { table: string; co
       isUnique,
       defaultValue: dm ? dm[1]!.trim() : null,
       definition: cm ? cm[1]!.replace(/''/g, "'") : "",
+      checkExpression: check && !allowed ? check : null,
+      allowedValues: allowed ?? [],
     },
     ref: rm ? { table: rm[1]!, columns: rm[2] ? parseIdentList(rm[2]) : [] } : null,
   };
+}
+
+/** Return the expression inside the first CHECK ( ... ) in s, or null. */
+function extractCheck(s: string): string | null {
+  const m = /\bCHECK\s*\(/i.exec(s);
+  if (!m) return null;
+  const open = m.index + m[0].length - 1;
+  const close = matchParen(s, open);
+  if (close === -1) return null;
+  return s.slice(open + 1, close).replace(/\s+/g, " ").trim();
+}
+
+/** Recognize `col IN ('a','b')` (optionally parenthesized) as an allowed-values list. */
+function allowedValuesOf(expr: string, column: string): string[] | null {
+  const m = expr.match(new RegExp(`^\\(?\\s*(${IDENT})\\s+IN\\s*\\(((?:\\s*'(?:[^']|'')*'\\s*,?)+)\\)\\s*\\)?$`, "i"));
+  if (!m || unquote(m[1]!).toLowerCase() !== column.toLowerCase()) return null;
+  return [...m[2]!.matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1]!.replace(/''/g, "'"));
+}
+
+function addConstraint(t: ParsedTable, c: ParsedConstraint) {
+  (t.constraints ??= []).push(c);
+}
+
+/** Table-level UNIQUE: single column sets the flag; composite becomes a named alternate key. */
+function addUnique(t: ParsedTable, cols: string[], name: string | null) {
+  if (cols.length === 1 && !name) {
+    const c = t.columns.find((x) => x.name.toLowerCase() === cols[0]!.toLowerCase());
+    if (c) {
+      c.isUnique = true;
+      return;
+    }
+  }
+  addConstraint(t, { name, kind: "ak", columns: cols });
+}
+
+/** Table-level CHECK: a single-column IN list becomes allowed values on that column. */
+function addCheck(t: ParsedTable, expr: string, name: string | null) {
+  for (const c of t.columns) {
+    const allowed = allowedValuesOf(expr, c.name);
+    if (allowed && !c.allowedValues?.length) {
+      c.allowedValues = allowed;
+      return;
+    }
+  }
+  addConstraint(t, { name, kind: "check", columns: [], expression: expr });
 }
 
 function tableKey(schema: string | null, name: string) {
@@ -239,13 +288,15 @@ export function parseDdl(sql: string): ParsedModel {
             childColumns: parseIdentList(m[1]!),
             parentColumns: m[3] ? parseIdentList(m[3]) : [],
           });
-        } else if ((m = body.match(/^UNIQUE\s*(?:KEY|INDEX|CLUSTERED|NONCLUSTERED)?\s*(?:\w+\s*)?\(([^)]*)\)/i))) {
-          const cols = parseIdentList(m[1]!);
-          if (cols.length === 1) {
-            const c = table.columns.find((x) => x.name.toLowerCase() === cols[0]!.toLowerCase());
-            if (c) c.isUnique = true;
-          }
-        } else if (/^(CHECK|INDEX|KEY|FULLTEXT|SPATIAL|EXCLUDE|PERIOD|LIKE)\b/i.test(body)) {
+        } else if ((m = body.match(/^UNIQUE\s*(?:KEY|INDEX|CLUSTERED|NONCLUSTERED)?\s*(\w+\s*)?\(([^)]*)\)/i))) {
+          const nm = constraintName ? unquote(constraintName) : m[1]?.trim() || null;
+          addUnique(table, parseIdentList(m[2]!), nm);
+        } else if (/^CHECK\b/i.test(body)) {
+          const expr = extractCheck(body);
+          if (expr) addCheck(table, expr, constraintName ? unquote(constraintName) : null);
+        } else if ((m = body.match(new RegExp(`^(?:INDEX|KEY)\\s+(?:(${IDENT})\\s*)?\\(([^)]*)\\)`, "i")))) {
+          addConstraint(table, { name: m[1] ? unquote(m[1]) : null, kind: "ie", columns: parseIdentList(m[2]!) });
+        } else if (/^(INDEX|KEY|FULLTEXT|SPATIAL|EXCLUDE|PERIOD|LIKE)\b/i.test(body)) {
           // ignore
         } else {
           const parsed = parseColumn(item);
@@ -298,12 +349,28 @@ export function parseDdl(sql: string): ParsedModel {
           }
         }
       } else if (table && (m = body.match(/^UNIQUE\s*(?:NONCLUSTERED|CLUSTERED)?\s*\(([^)]*)\)/i))) {
-        const cols = parseIdentList(m[1]!);
-        if (cols.length === 1) {
-          const c = table.columns.find((x) => x.name.toLowerCase() === cols[0]!.toLowerCase());
-          if (c) c.isUnique = true;
-        }
+        addUnique(table, parseIdentList(m[1]!), constraintName ? unquote(constraintName) : null);
+      } else if (table && /^CHECK\b/i.test(body)) {
+        const expr = extractCheck(body);
+        if (expr) addCheck(table, expr, constraintName ? unquote(constraintName) : null);
       }
+      continue;
+    }
+
+    const im = stmt.match(
+      new RegExp(
+        `^CREATE\\s+(UNIQUE\\s+)?(?:(?:CLUSTERED|NONCLUSTERED)\\s+)?INDEX\\s+(?:CONCURRENTLY\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?(${QUALIFIED})\\s+ON\\s+(?:ONLY\\s+)?(${QUALIFIED})\\s*(?:USING\\s+\\w+\\s*)?\\(([^)]*)\\)`,
+        "i",
+      ),
+    );
+    if (im) {
+      const table = find(im[3]!);
+      if (table) {
+        const name = splitQualified(im[2]!).name;
+        const cols = parseIdentList(im[4]!);
+        if (im[1]) addConstraint(table, { name, kind: "ak", columns: cols });
+        else addConstraint(table, { name, kind: "ie", columns: cols });
+      } else warnings.push(`Skipped index ${im[2]}: table ${im[3]} not found`);
       continue;
     }
 
@@ -336,7 +403,7 @@ export function parseDdl(sql: string): ParsedModel {
     }
     resolved.push({ ...r, childTable: qualifiedName(child), parentTable: qualifiedName(parent) });
   }
-  if (skipped) warnings.push(`Ignored ${skipped} statement(s) that are not tables or keys (indexes, views, inserts, ...)`);
+  if (skipped) warnings.push(`Ignored ${skipped} statement(s) that are not tables, keys or indexes (views, inserts, ...)`);
   if (!tables.length) warnings.push("No CREATE TABLE statements were found.");
   return { tables, relationships: resolved, warnings };
 }

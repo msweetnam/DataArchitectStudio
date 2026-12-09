@@ -18,4 +18,12 @@ export interface AttributeUpdate {
   defaultValue?: string | null;
   definition?: string;
   ordinal?: number;
+  /** @nullable */
+  checkExpression?: string | null;
+  allowedValues?: string[];
+  /**
+     * Bind to a domain (copies its definition); null unbinds
+     * @nullable
+     */
+  domainId?: number | null;
 }

@@ -1,4 +1,4 @@
-import { db, entitiesTable, attributesTable, relationshipsTable, type ColumnPairRow } from "@workspace/db";
+import { db, entitiesTable, attributesTable, relationshipsTable, constraintsTable, type ColumnPairRow } from "@workspace/db";
 
 export type GraphTableSpec = {
   name: string;
@@ -16,7 +16,11 @@ export type GraphTableSpec = {
     defaultValue: string | null;
     definition: string;
     sourceAttributeId?: number | null;
+    checkExpression?: string | null;
+    allowedValues?: string[];
+    domainId?: number | null;
   }[];
+  constraints?: { name: string | null; kind: "ak" | "ie" | "check"; columns: string[]; expression?: string | null }[];
 };
 
 export type GraphRelSpec = {
@@ -150,11 +154,32 @@ export async function persistGraph(
               definition: c.definition,
               ordinal: j,
               sourceAttributeId: c.sourceAttributeId ?? null,
+              checkExpression: c.checkExpression ?? null,
+              allowedValues: c.allowedValues ?? [],
+              domainId: c.domainId ?? null,
             })),
           )
           .returning()
       : [];
     attrByEntity.set(e!.id, inserted);
+    const used = new Set<string>();
+    for (const k of t.constraints ?? []) {
+      const ids: number[] = [];
+      for (const cn of k.columns) {
+        const a = inserted.find((x) => x.name.toLowerCase() === cn.toLowerCase());
+        if (a) ids.push(a.id);
+        else warnings.push(`${t.name}: ${k.kind === "ie" ? "index" : "key"} column ${cn} not found`);
+      }
+      if (k.kind !== "check" && !ids.length) continue;
+      if (k.kind === "check" && !k.expression) continue;
+      const prefix = k.kind === "ak" ? "ak" : k.kind === "ie" ? "ix" : "ck";
+      let name = k.name ?? `${prefix}_${t.name}${k.columns.length ? `_${k.columns.join("_")}` : ""}`.slice(0, 63);
+      const base = name;
+      let n = 2;
+      while (used.has(name.toLowerCase())) name = `${base}_${n++}`;
+      used.add(name.toLowerCase());
+      await db.insert(constraintsTable).values({ entityId: e!.id, name, kind: k.kind, attributeIds: ids, expression: k.expression ?? null });
+    }
   }
 
   let relationshipCount = 0;

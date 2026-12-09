@@ -47,7 +47,7 @@ export const ListRecentActivityResponseItem = zod.object({
   "modelId": zod.int().nullish(),
   "actor": zod.enum(['user', 'architect', 'import', 'system']),
   "action": zod.enum(['create', 'update', 'delete', 'undo']),
-  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
   "objectId": zod.int().nullish(),
   "objectName": zod.string(),
   "summary": zod.string(),
@@ -304,7 +304,18 @@ export const GetDiagramResponse = zod.object({
   "defaultValue": zod.string().nullish(),
   "definition": zod.string(),
   "ordinal": zod.int(),
-  "sourceAttributeId": zod.int().nullish()
+  "sourceAttributeId": zod.int().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "domainId": zod.int().nullish()
+})),
+  "constraints": zod.array(zod.object({
+  "id": zod.int(),
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "kind": zod.enum(['ak', 'ie', 'check']).describe('ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint'),
+  "attributeIds": zod.array(zod.int()),
+  "expression": zod.string().nullish()
 }))
 })),
   "relationships": zod.array(zod.object({
@@ -320,6 +331,29 @@ export const GetDiagramResponse = zod.object({
   "parentAttributeId": zod.int(),
   "childAttributeId": zod.int()
 }))
+})),
+  "submodels": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "members": zod.array(zod.object({
+  "entityId": zod.int(),
+  "x": zod.number(),
+  "y": zod.number()
+}))
+})),
+  "domains": zod.array(zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "name": zod.string(),
+  "dataType": zod.string(),
+  "nullable": zod.boolean(),
+  "defaultValue": zod.string().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "definition": zod.string(),
+  "usageCount": zod.int().describe('Number of attributes bound to this domain across the model')
 }))
 })
 
@@ -368,6 +402,7 @@ export const SaveDiagramLayoutParams = zod.object({
 })
 
 export const SaveDiagramLayoutBody = zod.object({
+  "submodelId": zod.int().nullish().describe('Save positions for this submodel\'s layout instead of the main diagram'),
   "positions": zod.array(zod.object({
   "entityId": zod.int(),
   "x": zod.number(),
@@ -394,7 +429,8 @@ export const CreateEntityBody = zod.object({
   "x": zod.number().optional(),
   "y": zod.number().optional(),
   "color": zod.string().nullish(),
-  "options": zod.record(zod.string(), zod.string()).optional()
+  "options": zod.record(zod.string(), zod.string()).optional(),
+  "submodelId": zod.int().nullish().describe('Also add the new entity to this submodel')
 })
 
 export const CreateEntityResponse = zod.object({
@@ -421,7 +457,18 @@ export const CreateEntityResponse = zod.object({
   "defaultValue": zod.string().nullish(),
   "definition": zod.string(),
   "ordinal": zod.int(),
-  "sourceAttributeId": zod.int().nullish()
+  "sourceAttributeId": zod.int().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "domainId": zod.int().nullish()
+})),
+  "constraints": zod.array(zod.object({
+  "id": zod.int(),
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "kind": zod.enum(['ak', 'ie', 'check']).describe('ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint'),
+  "attributeIds": zod.array(zod.int()),
+  "expression": zod.string().nullish()
 }))
 })
 
@@ -467,7 +514,18 @@ export const UpdateEntityResponse = zod.object({
   "defaultValue": zod.string().nullish(),
   "definition": zod.string(),
   "ordinal": zod.int(),
-  "sourceAttributeId": zod.int().nullish()
+  "sourceAttributeId": zod.int().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "domainId": zod.int().nullish()
+})),
+  "constraints": zod.array(zod.object({
+  "id": zod.int(),
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "kind": zod.enum(['ak', 'ie', 'check']).describe('ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint'),
+  "attributeIds": zod.array(zod.int()),
+  "expression": zod.string().nullish()
 }))
 })
 
@@ -497,7 +555,10 @@ export const CreateAttributeBody = zod.object({
   "isUnique": zod.boolean().optional(),
   "defaultValue": zod.string().nullish(),
   "definition": zod.string().optional(),
-  "ordinal": zod.int().optional()
+  "ordinal": zod.int().optional(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()).optional(),
+  "domainId": zod.int().nullish().describe('Bind to a domain (copies its definition); null unbinds')
 })
 
 export const CreateAttributeResponse = zod.object({
@@ -512,7 +573,10 @@ export const CreateAttributeResponse = zod.object({
   "defaultValue": zod.string().nullish(),
   "definition": zod.string(),
   "ordinal": zod.int(),
-  "sourceAttributeId": zod.int().nullish()
+  "sourceAttributeId": zod.int().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "domainId": zod.int().nullish()
 })
 
 
@@ -534,7 +598,10 @@ export const UpdateAttributeBody = zod.object({
   "isUnique": zod.boolean().optional(),
   "defaultValue": zod.string().nullish(),
   "definition": zod.string().optional(),
-  "ordinal": zod.int().optional()
+  "ordinal": zod.int().optional(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()).optional(),
+  "domainId": zod.int().nullish().describe('Bind to a domain (copies its definition); null unbinds')
 })
 
 export const UpdateAttributeResponse = zod.object({
@@ -549,7 +616,10 @@ export const UpdateAttributeResponse = zod.object({
   "defaultValue": zod.string().nullish(),
   "definition": zod.string(),
   "ordinal": zod.int(),
-  "sourceAttributeId": zod.int().nullish()
+  "sourceAttributeId": zod.int().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "domainId": zod.int().nullish()
 })
 
 
@@ -558,6 +628,223 @@ export const DeleteAttributeParams = zod.object({
 })
 
 export const DeleteAttributeResponse = zod.void()
+
+
+export const CreateConstraintParams = zod.object({
+  "entityId": zod.coerce.number().int()
+})
+
+export const CreateConstraintBody = zod.object({
+  "name": zod.string().optional(),
+  "kind": zod.enum(['ak', 'ie', 'check']).describe('ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint'),
+  "attributeIds": zod.array(zod.int()).optional(),
+  "expression": zod.string().nullish()
+})
+
+export const CreateConstraintResponse = zod.object({
+  "id": zod.int(),
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "kind": zod.enum(['ak', 'ie', 'check']).describe('ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint'),
+  "attributeIds": zod.array(zod.int()),
+  "expression": zod.string().nullish()
+})
+
+
+export const UpdateConstraintParams = zod.object({
+  "constraintId": zod.coerce.number().int()
+})
+
+export const updateConstraintBodyNameMin = 1;
+
+
+
+export const UpdateConstraintBody = zod.object({
+  "name": zod.string().min(updateConstraintBodyNameMin).optional(),
+  "attributeIds": zod.array(zod.int()).optional(),
+  "expression": zod.string().nullish()
+})
+
+export const UpdateConstraintResponse = zod.object({
+  "id": zod.int(),
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "kind": zod.enum(['ak', 'ie', 'check']).describe('ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check constraint'),
+  "attributeIds": zod.array(zod.int()),
+  "expression": zod.string().nullish()
+})
+
+
+export const DeleteConstraintParams = zod.object({
+  "constraintId": zod.coerce.number().int()
+})
+
+export const DeleteConstraintResponse = zod.void()
+
+
+export const ListDomainsParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const ListDomainsResponseItem = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "name": zod.string(),
+  "dataType": zod.string(),
+  "nullable": zod.boolean(),
+  "defaultValue": zod.string().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "definition": zod.string(),
+  "usageCount": zod.int().describe('Number of attributes bound to this domain across the model')
+})
+export const ListDomainsResponse = zod.array(ListDomainsResponseItem)
+
+
+export const CreateDomainParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const createDomainBodyNameMin = 1;
+
+export const createDomainBodyDataTypeMin = 1;
+
+
+
+export const CreateDomainBody = zod.object({
+  "name": zod.string().min(createDomainBodyNameMin),
+  "dataType": zod.string().min(createDomainBodyDataTypeMin),
+  "nullable": zod.boolean().optional(),
+  "defaultValue": zod.string().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()).optional(),
+  "definition": zod.string().optional()
+})
+
+export const CreateDomainResponse = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "name": zod.string(),
+  "dataType": zod.string(),
+  "nullable": zod.boolean(),
+  "defaultValue": zod.string().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "definition": zod.string(),
+  "usageCount": zod.int().describe('Number of attributes bound to this domain across the model')
+})
+
+
+/**
+ * @summary Update a domain; changes propagate to every bound attribute
+ */
+export const UpdateDomainParams = zod.object({
+  "domainId": zod.coerce.number().int()
+})
+
+export const updateDomainBodyNameMin = 1;
+
+export const updateDomainBodyDataTypeMin = 1;
+
+
+
+export const UpdateDomainBody = zod.object({
+  "name": zod.string().min(updateDomainBodyNameMin).optional(),
+  "dataType": zod.string().min(updateDomainBodyDataTypeMin).optional(),
+  "nullable": zod.boolean().optional(),
+  "defaultValue": zod.string().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()).optional(),
+  "definition": zod.string().optional()
+})
+
+export const UpdateDomainResponse = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "name": zod.string(),
+  "dataType": zod.string(),
+  "nullable": zod.boolean(),
+  "defaultValue": zod.string().nullish(),
+  "checkExpression": zod.string().nullish(),
+  "allowedValues": zod.array(zod.string()),
+  "definition": zod.string(),
+  "usageCount": zod.int().describe('Number of attributes bound to this domain across the model')
+})
+
+
+/**
+ * @summary Delete a domain; bound attributes keep their values and become unbound
+ */
+export const DeleteDomainParams = zod.object({
+  "domainId": zod.coerce.number().int()
+})
+
+export const DeleteDomainResponse = zod.void()
+
+
+export const CreateSubmodelParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const createSubmodelBodyNameMin = 1;
+
+
+
+export const CreateSubmodelBody = zod.object({
+  "name": zod.string().min(createSubmodelBodyNameMin),
+  "definition": zod.string().optional(),
+  "entityIds": zod.array(zod.int()).optional()
+})
+
+export const CreateSubmodelResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "members": zod.array(zod.object({
+  "entityId": zod.int(),
+  "x": zod.number(),
+  "y": zod.number()
+}))
+})
+
+
+export const UpdateSubmodelParams = zod.object({
+  "submodelId": zod.coerce.number().int()
+})
+
+export const updateSubmodelBodyNameMin = 1;
+
+
+
+export const UpdateSubmodelBody = zod.object({
+  "name": zod.string().min(updateSubmodelBodyNameMin).optional(),
+  "definition": zod.string().optional(),
+  "addEntityIds": zod.array(zod.int()).optional(),
+  "removeEntityIds": zod.array(zod.int()).optional()
+})
+
+export const UpdateSubmodelResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "members": zod.array(zod.object({
+  "entityId": zod.int(),
+  "x": zod.number(),
+  "y": zod.number()
+}))
+})
+
+
+/**
+ * @summary Delete the submodel view only; entities stay in the diagram
+ */
+export const DeleteSubmodelParams = zod.object({
+  "submodelId": zod.coerce.number().int()
+})
+
+export const DeleteSubmodelResponse = zod.void()
 
 
 /**
@@ -641,7 +928,7 @@ export const ListDiagramChangesResponseItem = zod.object({
   "modelId": zod.int().nullish(),
   "actor": zod.enum(['user', 'architect', 'import', 'system']),
   "action": zod.enum(['create', 'update', 'delete', 'undo']),
-  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
   "objectId": zod.int().nullish(),
   "objectName": zod.string(),
   "summary": zod.string(),
@@ -662,7 +949,7 @@ export const UndoLastChangeResponse = zod.object({
   "modelId": zod.int().nullish(),
   "actor": zod.enum(['user', 'architect', 'import', 'system']),
   "action": zod.enum(['create', 'update', 'delete', 'undo']),
-  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
   "objectId": zod.int().nullish(),
   "objectName": zod.string(),
   "summary": zod.string(),
@@ -764,7 +1051,7 @@ export const SendArchitectMessageResponse = zod.object({
   "modelId": zod.int().nullish(),
   "actor": zod.enum(['user', 'architect', 'import', 'system']),
   "action": zod.enum(['create', 'update', 'delete', 'undo']),
-  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
   "objectId": zod.int().nullish(),
   "objectName": zod.string(),
   "summary": zod.string(),
@@ -797,7 +1084,7 @@ export const ReviewDiagramChangesResponse = zod.object({
   "modelId": zod.int().nullish(),
   "actor": zod.enum(['user', 'architect', 'import', 'system']),
   "action": zod.enum(['create', 'update', 'delete', 'undo']),
-  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'diagram', 'constraint', 'domain']),
   "objectId": zod.int().nullish(),
   "objectName": zod.string(),
   "summary": zod.string(),
