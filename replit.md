@@ -54,4 +54,6 @@ An ER/Studio-style data modeling tool: import a logical model (DDL or Excel), ed
 
 ## Gotchas
 
+- Generated DDL: every constraint/index name goes through the per-script name registry in `generators.ts` (unique across the script, cut to 63 bytes / 128 chars with a hash). The PySpark notebook embeds statements built from the model (never split SQL text) in escaped triple-quoted strings; Spark string literals escape backslashes. `test/ddl.test.ts` runs the generated PostgreSQL DDL inside BEGIN/ROLLBACK and executes the notebook under Python with a stub `spark`.
+
 - `zod` must stay external in `artifacts/api-server/build.mjs`: bundling mixes `zod`, `zod/v4` and `zod/v4/mini` (from the AI SDK) and crashes at startup with "Class2 is not a constructor".

@@ -574,7 +574,13 @@ router.get("/diagrams/:diagramId/output/:format", async (req, res): Promise<void
     formats.find((f) => f.id === d.outputFormat) ??
     formats[0]!;
   const g = await loadDiagramGraph(d.id);
-  const out = generate(fmt.id, g, d.name);
+  const critical = await db
+    .select()
+    .from(findingsTable)
+    .where(and(eq(findingsTable.diagramId, d.id), eq(findingsTable.status, "open"), eq(findingsTable.severity, "critical")));
+  const entName = new Map(g.entities.map((e) => [e.id, e.name]));
+  const criticalFindings = critical.map((f) => (f.entityId && entName.has(f.entityId) && !f.message.includes(entName.get(f.entityId)!) ? `${entName.get(f.entityId)}: ${f.message}` : f.message));
+  const out = generate(fmt.id, g, d.name, { criticalFindings });
   const slug = d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "model";
   res.json(
     GenerateDiagramOutputResponse.parse({

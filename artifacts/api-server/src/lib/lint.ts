@@ -1,7 +1,8 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db, findingsTable, domainsTable, type DiagramRow, type FindingRow } from "@workspace/db";
 import { loadDiagramGraph } from "./modelStore";
-import { isPgReserved, toSparkType } from "./generators";
+import { isPgReserved, toSparkType, partitionColumns, PG_NAME_BYTES, TSQL_NAME_CHARS, type Graph } from "./generators";
+import type { DomainRow } from "@workspace/db";
 import { layerOf, listTransformations } from "./medallion";
 
 type Issue = {
@@ -18,13 +19,25 @@ const FLOATY = /^(real|float|float4|float8|double|double precision)\b/i;
 const WAREHOUSE_UNSUPPORTED = /^(nvarchar|nchar|datetime$|datetime\b(?!2)|smalldatetime|datetimeoffset|money|smallmoney|text|ntext|image|xml|sql_variant|tinyint|geography|geometry|hierarchyid)/i;
 
 export async function computeIssues(d: DiagramRow, family: string | null): Promise<Issue[]> {
-  const { entities, attributes, relationships, constraints } = await loadDiagramGraph(d.id);
+  const g = await loadDiagramGraph(d.id);
   const domains = new Map((await db.select().from(domainsTable).where(eq(domainsTable.modelId, d.modelId))).map((x) => [x.id, x]));
+  const issues = graphIssues(g, { physical: d.kind === "physical", family, outputFormat: d.outputFormat ?? null, domains });
+  if (d.architecture === "medallion") issues.push(...(await medallionIssues(d.id, g.entities, g.attributes)));
+  return issues;
+}
+
+export type LintContext = { physical: boolean; family: string | null; outputFormat: string | null; domains?: Map<number, DomainRow> };
+
+/** Rule-based findings for a diagram graph (everything except the medallion checks, which need transformations). */
+export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
+  const { entities, attributes, relationships } = g;
+  const constraints = g.constraints ?? [];
+  const { physical, family } = ctx;
+  const domains = ctx.domains ?? new Map<number, DomainRow>();
   const issues: Issue[] = [];
   const attrsById = new Map(attributes.map((a) => [a.id, a]));
-  const physical = d.kind === "physical";
-  const lakehouse = d.outputFormat?.startsWith("fabric-lakehouse") ?? false;
-  const warehouse = d.outputFormat === "fabric-warehouse-tsql";
+  const lakehouse = ctx.outputFormat?.startsWith("fabric-lakehouse") ?? false;
+  const warehouse = ctx.outputFormat === "fabric-warehouse-tsql";
 
   for (const e of entities) {
     const cols = attributes.filter((a) => a.entityId === e.id);
@@ -245,7 +258,175 @@ export async function computeIssues(d: DiagramRow, family: string | null): Promi
       }
     }
   }
-  if (d.architecture === "medallion") issues.push(...(await medallionIssues(d.id, entities, attributes)));
+  issues.push(...structureIssues(g, ctx));
+  return issues;
+}
+
+const snake = (n: string) => n.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9_]+/g, "_").toLowerCase();
+
+/** Table names, key targets, identifier length, FK nullability, partitioning and Warehouse precision. */
+function structureIssues(g: Graph, ctx: LintContext): Issue[] {
+  const { entities, attributes, relationships } = g;
+  const constraints = g.constraints ?? [];
+  const issues: Issue[] = [];
+  const { physical, family } = ctx;
+  const postgres = physical && family === "postgres";
+  const warehouse = physical && ctx.outputFormat === "fabric-warehouse-tsql";
+  const attrsById = new Map(attributes.map((a) => [a.id, a]));
+  const entsById = new Map(entities.map((e) => [e.id, e]));
+  const colsOf = (id: number) => attributes.filter((a) => a.entityId === id);
+  const noun = physical ? "table" : "entity";
+  const label = (e: { name: string; schemaName: string | null }) => (e.schemaName ? `${e.schemaName}.${e.name}` : e.name);
+
+  // Two tables with the same name in the same schema.
+  const seenTables = new Map<string, number>();
+  for (const e of entities) {
+    const k = `${(e.schemaName ?? "").toLowerCase()}.${e.name.toLowerCase()}`;
+    if (seenTables.has(k)) {
+      issues.push({
+        entityId: e.id, attributeId: null, severity: "critical", ruleId: "duplicate-table",
+        message: `Two ${noun === "table" ? "tables" : "entities"} are named ${label(e)}${e.schemaName ? "" : " (no schema)"}.`,
+        suggestion: `Rename one of them or move it to another schema; the second CREATE TABLE fails.`,
+      });
+    } else seenTables.set(k, e.id);
+  }
+
+  // Table names: snake_case and reserved words (columns are checked above).
+  if (postgres) {
+    for (const e of entities) {
+      if (!/^[a-z_][a-z0-9_]*$/.test(e.name)) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "pg-naming",
+          message: `Table ${e.name} is not lowercase snake_case and will require quoting.`,
+          suggestion: `Rename to ${snake(e.name)}.`,
+        });
+      }
+      if (isPgReserved(e.name)) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "pg-reserved",
+          message: `Table ${e.name} is a reserved word in PostgreSQL.`,
+          suggestion: `Rename it, e.g. ${e.name}s or ${e.name}_record, to avoid quoting.`,
+        });
+      }
+    }
+  }
+
+  // Identifiers longer than the platform limit.
+  if (postgres || warehouse) {
+    const tooLong = (n: string) => (postgres ? Buffer.byteLength(n, "utf8") > PG_NAME_BYTES : [...n].length > TSQL_NAME_CHARS);
+    const limit = postgres ? `${PG_NAME_BYTES} bytes in PostgreSQL` : `${TSQL_NAME_CHARS} characters in Fabric Warehouse`;
+    const fix = postgres ? "PostgreSQL silently truncates it, which can make two names collide." : "The CREATE statement fails.";
+    for (const e of entities) {
+      if (tooLong(e.name))
+        issues.push({ entityId: e.id, attributeId: null, severity: "warning", ruleId: "identifier-too-long", message: `Table name ${e.name} is longer than ${limit}.`, suggestion: `Shorten it. ${fix}` });
+      for (const a of colsOf(e.id))
+        if (tooLong(a.name))
+          issues.push({ entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "identifier-too-long", message: `Column ${e.name}.${a.name} is longer than ${limit}.`, suggestion: `Shorten it. ${fix}` });
+      const longCons = constraints.filter((c) => c.entityId === e.id && tooLong(c.name)).map((c) => c.name);
+      if (longCons.length)
+        issues.push({ entityId: e.id, attributeId: null, severity: "warning", ruleId: "constraint-name-too-long", message: `${e.name}: key/index name ${longCons.join(", ")} is longer than ${limit}.`, suggestion: "Shorten it. The generated script shortens it with a hash suffix otherwise." });
+    }
+  }
+
+  // Foreign keys must reference the parent's primary key or a unique key; FK nullability must match the relationship.
+  const sig = (ids: number[]) => [...new Set(ids)].sort((x, y) => x - y).join(",");
+  for (const r of relationships) {
+    const p = entsById.get(r.parentEntityId);
+    const c = entsById.get(r.childEntityId);
+    const pairs = (r.columnPairs ?? []).filter((x) => attrsById.has(x.parentAttributeId) && attrsById.has(x.childAttributeId));
+    if (!p || !c || !pairs.length) continue;
+    const parentCols = colsOf(p.id);
+    const keys = [
+      sig(parentCols.filter((a) => a.isPrimaryKey).map((a) => a.id)),
+      ...parentCols.filter((a) => a.isUnique).map((a) => String(a.id)),
+      ...constraints.filter((k) => k.entityId === p.id && k.kind === "ak").map((k) => sig(k.attributeIds ?? [])),
+    ].filter(Boolean);
+    const ref = sig(pairs.map((x) => x.parentAttributeId));
+    if (!keys.includes(ref)) {
+      const pc = pairs.map((x) => attrsById.get(x.parentAttributeId)!.name).join(", ");
+      const cc = pairs.map((x) => attrsById.get(x.childAttributeId)!.name).join(", ");
+      issues.push({
+        entityId: c.id, attributeId: pairs.length === 1 ? pairs[0]!.childAttributeId : null,
+        severity: family === "fabric" || !physical ? "warning" : "critical", ruleId: "fk-target-not-key",
+        message: `Foreign key ${c.name} (${cc}) references ${p.name} (${pc}), which is neither its primary key nor a unique key.`,
+        suggestion: family === "fabric"
+          ? `Point it at the primary key of ${p.name}, or declare (${pc}) as an alternate key so the relationship's grain is clear.`
+          : `Point it at the primary key of ${p.name}, or add an alternate key on ${p.name} (${pc}); PostgreSQL rejects the foreign key otherwise.`,
+      });
+    }
+    for (const x of pairs) {
+      const ca = attrsById.get(x.childAttributeId)!;
+      if (r.parentOptional && !ca.nullable && !ca.isPrimaryKey) {
+        issues.push({
+          entityId: c.id, attributeId: ca.id, severity: "warning", ruleId: "fk-nullability",
+          message: `${c.name}.${ca.name} is NOT NULL, but the relationship to ${p.name} says the parent is optional.`,
+          suggestion: `Make ${ca.name} nullable, or make the relationship mandatory.`,
+        });
+      } else if (!r.parentOptional && ca.nullable) {
+        issues.push({
+          entityId: c.id, attributeId: ca.id, severity: "warning", ruleId: "fk-nullability",
+          message: `${c.name}.${ca.name} allows NULL, but the relationship to ${p.name} says every ${c.name} row has a parent.`,
+          suggestion: `Make ${ca.name} NOT NULL (with an unknown-member row if needed), or mark the parent as optional.`,
+        });
+      }
+    }
+  }
+
+  // PostgreSQL partitioning: the partition column must exist and be part of the primary key and every unique key.
+  if (postgres) {
+    for (const e of entities) {
+      const raw = e.options?.["partitionBy"];
+      if (!raw?.trim()) continue;
+      const cols = colsOf(e.id);
+      const byName = new Map(cols.map((a) => [a.name.toLowerCase(), a]));
+      const partNames = partitionColumns(raw);
+      const missing = partNames.filter((n) => !byName.has(n.toLowerCase()));
+      if (missing.length || !partNames.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "critical", ruleId: "pg-partition-column-missing",
+          message: missing.length ? `${e.name} is partitioned by ${missing.join(", ")}, which ${missing.length === 1 ? "is not a column" : "are not columns"} of the table.` : `${e.name} has a partitionBy option (${raw}) that names no column.`,
+          suggestion: "Partition by an existing date or key column, or remove partitionBy.",
+        });
+        continue;
+      }
+      const partIds = partNames.map((n) => byName.get(n.toLowerCase())!.id);
+      const has = (ids: number[]) => partIds.every((id) => ids.includes(id));
+      const pk = cols.filter((a) => a.isPrimaryKey).map((a) => a.id);
+      if (pk.length && !has(pk)) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "critical", ruleId: "pg-partition-pk",
+          message: `${e.name} is partitioned by ${partNames.join(", ")}, but its primary key (${cols.filter((a) => a.isPrimaryKey).map((a) => a.name).join(", ")}) does not include ${partNames.length === 1 ? "it" : "them"}. PostgreSQL will not create the table.`,
+          suggestion: `Add ${partNames.join(", ")} to the primary key.`,
+        });
+      }
+      const badUnique = [
+        ...cols.filter((a) => a.isUnique && !a.isPrimaryKey && !has([a.id])).map((a) => `unique ${a.name}`),
+        ...constraints.filter((k) => k.entityId === e.id && k.kind === "ak" && !has(k.attributeIds ?? [])).map((k) => `key ${k.name}`),
+      ];
+      if (badUnique.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "critical", ruleId: "pg-partition-unique",
+          message: `${e.name} is partitioned by ${partNames.join(", ")}, but ${badUnique.join(", ")} ${badUnique.length === 1 ? "does" : "do"} not include it. PostgreSQL will not create the table.`,
+          suggestion: `Add ${partNames.join(", ")} to ${badUnique.length === 1 ? "that key" : "those keys"}, or drop the uniqueness.`,
+        });
+      }
+    }
+  }
+
+  // Fabric Warehouse: datetime2 precision is at most 6.
+  if (warehouse) {
+    for (const a of attributes) {
+      const m = a.dataType.trim().match(/^datetime2\s*\(\s*(\d+)\s*\)/i);
+      if (m && Number(m[1]) > 6) {
+        const e = entsById.get(a.entityId);
+        issues.push({
+          entityId: a.entityId, attributeId: a.id, severity: "critical", ruleId: "fabric-wh-datetime2-precision",
+          message: `${e?.name}.${a.name} is ${a.dataType}; Fabric Warehouse supports datetime2 precision up to 6.`,
+          suggestion: "Use datetime2(6).",
+        });
+      }
+    }
+  }
   return issues;
 }
 
