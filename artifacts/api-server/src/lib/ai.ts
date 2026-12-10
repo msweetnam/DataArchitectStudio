@@ -120,6 +120,8 @@ export async function complete(opts: {
   maxOutputTokens?: number;
   /** Called with the text generated so far, at most every few seconds. */
   onProgress?: (textSoFar: string) => void;
+  /** Aborts the AI request (used to cancel a running conversion). */
+  abortSignal?: AbortSignal;
 }): Promise<string> {
   const model = await getLanguageModel();
   // Stream so long generations (large conversions) don't hit idle timeouts.
@@ -130,6 +132,7 @@ export async function complete(opts: {
     prompt: opts.prompt,
     maxOutputTokens: opts.maxOutputTokens ?? 8192,
     maxRetries: 2,
+    abortSignal: opts.abortSignal,
     onError: ({ error }: { error: unknown }) => {
       streamError = error;
     },

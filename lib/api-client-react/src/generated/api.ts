@@ -61,6 +61,7 @@ import type {
   FindingUpdate,
   GeneratedOutput,
   HealthStatus,
+  IdResult,
   LayoutInput,
   ListRecentActivityParams,
   ModelDetail,
@@ -78,6 +79,14 @@ import type {
   Relationship,
   RelationshipInput,
   RelationshipUpdate,
+  SourceAddResult,
+  SourceFieldUpdate,
+  SourceLinkInput,
+  SourceLinkStatusUpdate,
+  SourceRemovePreview,
+  SourceRereadResult,
+  SourceTableUpdate,
+  SourcesView,
   Submodel,
   SubmodelInput,
   SubmodelUpdate,
@@ -3598,6 +3607,78 @@ export const useSendArchitectMessage = <TError = ErrorType<ErrorResponse>,
       return useMutation(getSendArchitectMessageMutationOptions(options), queryClient);
     }
 
+export const getCancelConversionUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/cancel`
+}
+
+/**
+ * @summary Stop a running physical conversion. The AI request is aborted and the diagram is marked cancelled.
+ */
+export const cancelConversion = async (diagramId: number, options?: Parameters<typeof customFetch>[1]): Promise<DiagramSummary> => {
+
+  return customFetch<DiagramSummary>(getCancelConversionUrl(diagramId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelConversionMutationKey = () => ['cancelConversion'] as const;
+
+export const getCancelConversionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelConversion>>, TError,CancelConversionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelConversion>>, TError,CancelConversionMutationVariables, TContext> => {
+
+const mutationKey = getCancelConversionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelConversion>>, CancelConversionMutationVariables> = (props) => {
+          const {diagramId} = props ?? {};
+
+          return  cancelConversion(diagramId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelConversionMutationResult = NonNullable<Awaited<ReturnType<typeof cancelConversion>>>
+
+    export type CancelConversionMutationError = ErrorType<ErrorResponse>
+    export type CancelConversionMutationVariables = {diagramId: number}
+
+    /** @summary Stop a running physical conversion. The AI request is aborted and the diagram is marked cancelled. */
+export const useCancelConversion = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelConversion>>, TError,CancelConversionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelConversion>>,
+        TError,
+        CancelConversionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelConversionMutationOptions(options), queryClient);
+    }
+
 export const getReviewDiagramChangesUrl = (diagramId: number,) => {
 
 
@@ -5190,5 +5271,849 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getTestAiSettingsMutationOptions(options), queryClient);
+    }
+
+export const getListSourcesUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/sources`
+}
+
+/**
+ * @summary Every source of a model with its tables, fields and links.
+ */
+export const listSources = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<SourcesView> => {
+
+  return customFetch<SourcesView>(getListSourcesUrl(modelId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListSourcesQueryKey = (modelId: number,) => {
+    return [
+    `/api/models/${modelId}/sources`
+    ] as const;
+    }
+
+
+export const getListSourcesQueryOptions = <TData = Awaited<ReturnType<typeof listSources>>, TError = ErrorType<unknown>>(modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSources>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListSourcesQueryKey(modelId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSources>>> = ({ signal }) => listSources(modelId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: modelId !== null && modelId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSources>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListSourcesQueryResult = NonNullable<Awaited<ReturnType<typeof listSources>>>
+export type ListSourcesQueryError = ErrorType<unknown>
+
+
+/** @summary Every source of a model with its tables, fields and links. */
+export function useListSources<TData = Awaited<ReturnType<typeof listSources>>, TError = ErrorType<unknown>>(
+ modelId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSources>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSources>>,
+          TError,
+          Awaited<ReturnType<typeof listSources>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every source of a model with its tables, fields and links. */
+export function useListSources<TData = Awaited<ReturnType<typeof listSources>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSources>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSources>>,
+          TError,
+          Awaited<ReturnType<typeof listSources>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every source of a model with its tables, fields and links. */
+export function useListSources<TData = Awaited<ReturnType<typeof listSources>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSources>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every source of a model with its tables, fields and links. */
+export function useListSources<TData = Awaited<ReturnType<typeof listSources>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSources>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListSourcesQueryOptions(modelId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAddSourceUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/sources`
+}
+
+/**
+ * @summary Add one file as a source. The body is the file's bytes (or the start of a large delimited file); the query string carries fileName and, when only the start is sent, totalBytes.
+ */
+export const addSource = async (modelId: number,
+    addSourceBody: Blob, options?: Parameters<typeof customFetch>[1]): Promise<SourceAddResult> => {
+
+  return customFetch<SourceAddResult>(getAddSourceUrl(modelId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/octet-stream' }, options?.headers),
+    body: addSourceBody
+  }
+);}
+
+
+
+
+
+export const getAddSourceMutationKey = () => ['addSource'] as const;
+
+export const getAddSourceMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addSource>>, TError,AddSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof addSource>>, TError,AddSourceMutationVariables, TContext> => {
+
+const mutationKey = getAddSourceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addSource>>, AddSourceMutationVariables> = (props) => {
+          const {modelId,data} = props ?? {};
+
+          return  addSource(modelId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddSourceMutationResult = NonNullable<Awaited<ReturnType<typeof addSource>>>
+    export type AddSourceMutationBody = BodyType<Blob>
+    export type AddSourceMutationError = ErrorType<ErrorResponse>
+    export type AddSourceMutationVariables = {modelId: number;data: BodyType<Blob>}
+
+    /** @summary Add one file as a source. The body is the file's bytes (or the start of a large delimited file); the query string carries fileName and, when only the start is sent, totalBytes. */
+export const useAddSource = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addSource>>, TError,AddSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof addSource>>,
+        TError,
+        AddSourceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAddSourceMutationOptions(options), queryClient);
+    }
+
+export const getRereadSourceUrl = (sourceId: number,) => {
+
+
+
+
+  return `/api/sources/${sourceId}/reread`
+}
+
+/**
+ * @summary Re-read a source from a newer version of its file (query string fileName, optional totalBytes). Returns what changed.
+ */
+export const rereadSource = async (sourceId: number,
+    rereadSourceBody: Blob, options?: Parameters<typeof customFetch>[1]): Promise<SourceRereadResult> => {
+
+  return customFetch<SourceRereadResult>(getRereadSourceUrl(sourceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/octet-stream' }, options?.headers),
+    body: rereadSourceBody
+  }
+);}
+
+
+
+
+
+export const getRereadSourceMutationKey = () => ['rereadSource'] as const;
+
+export const getRereadSourceMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rereadSource>>, TError,RereadSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof rereadSource>>, TError,RereadSourceMutationVariables, TContext> => {
+
+const mutationKey = getRereadSourceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rereadSource>>, RereadSourceMutationVariables> = (props) => {
+          const {sourceId,data} = props ?? {};
+
+          return  rereadSource(sourceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RereadSourceMutationResult = NonNullable<Awaited<ReturnType<typeof rereadSource>>>
+    export type RereadSourceMutationBody = BodyType<Blob>
+    export type RereadSourceMutationError = ErrorType<unknown>
+    export type RereadSourceMutationVariables = {sourceId: number;data: BodyType<Blob>}
+
+    /** @summary Re-read a source from a newer version of its file (query string fileName, optional totalBytes). Returns what changed. */
+export const useRereadSource = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rereadSource>>, TError,RereadSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof rereadSource>>,
+        TError,
+        RereadSourceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRereadSourceMutationOptions(options), queryClient);
+    }
+
+export const getGetSourceRemovePreviewUrl = (sourceId: number,) => {
+
+
+
+
+  return `/api/sources/${sourceId}/remove-preview`
+}
+
+/**
+ * @summary What removing the source would take out.
+ */
+export const getSourceRemovePreview = async (sourceId: number, options?: Parameters<typeof customFetch>[1]): Promise<SourceRemovePreview> => {
+
+  return customFetch<SourceRemovePreview>(getGetSourceRemovePreviewUrl(sourceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSourceRemovePreviewQueryKey = (sourceId: number,) => {
+    return [
+    `/api/sources/${sourceId}/remove-preview`
+    ] as const;
+    }
+
+
+export const getGetSourceRemovePreviewQueryOptions = <TData = Awaited<ReturnType<typeof getSourceRemovePreview>>, TError = ErrorType<unknown>>(sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceRemovePreview>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSourceRemovePreviewQueryKey(sourceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSourceRemovePreview>>> = ({ signal }) => getSourceRemovePreview(sourceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: sourceId !== null && sourceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSourceRemovePreview>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSourceRemovePreviewQueryResult = NonNullable<Awaited<ReturnType<typeof getSourceRemovePreview>>>
+export type GetSourceRemovePreviewQueryError = ErrorType<unknown>
+
+
+/** @summary What removing the source would take out. */
+export function useGetSourceRemovePreview<TData = Awaited<ReturnType<typeof getSourceRemovePreview>>, TError = ErrorType<unknown>>(
+ sourceId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceRemovePreview>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSourceRemovePreview>>,
+          TError,
+          Awaited<ReturnType<typeof getSourceRemovePreview>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary What removing the source would take out. */
+export function useGetSourceRemovePreview<TData = Awaited<ReturnType<typeof getSourceRemovePreview>>, TError = ErrorType<unknown>>(
+ sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceRemovePreview>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSourceRemovePreview>>,
+          TError,
+          Awaited<ReturnType<typeof getSourceRemovePreview>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary What removing the source would take out. */
+export function useGetSourceRemovePreview<TData = Awaited<ReturnType<typeof getSourceRemovePreview>>, TError = ErrorType<unknown>>(
+ sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceRemovePreview>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary What removing the source would take out. */
+export function useGetSourceRemovePreview<TData = Awaited<ReturnType<typeof getSourceRemovePreview>>, TError = ErrorType<unknown>>(
+ sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceRemovePreview>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSourceRemovePreviewQueryOptions(sourceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRemoveSourceUrl = (sourceId: number,) => {
+
+
+
+
+  return `/api/sources/${sourceId}`
+}
+
+/**
+ * @summary Remove a source. It can be restored (undo).
+ */
+export const removeSource = async (sourceId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getRemoveSourceUrl(sourceId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveSourceMutationKey = () => ['removeSource'] as const;
+
+export const getRemoveSourceMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSource>>, TError,RemoveSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeSource>>, TError,RemoveSourceMutationVariables, TContext> => {
+
+const mutationKey = getRemoveSourceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeSource>>, RemoveSourceMutationVariables> = (props) => {
+          const {sourceId} = props ?? {};
+
+          return  removeSource(sourceId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveSourceMutationResult = NonNullable<Awaited<ReturnType<typeof removeSource>>>
+
+    export type RemoveSourceMutationError = ErrorType<unknown>
+    export type RemoveSourceMutationVariables = {sourceId: number}
+
+    /** @summary Remove a source. It can be restored (undo). */
+export const useRemoveSource = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSource>>, TError,RemoveSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeSource>>,
+        TError,
+        RemoveSourceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemoveSourceMutationOptions(options), queryClient);
+    }
+
+export const getRestoreSourceUrl = (sourceId: number,) => {
+
+
+
+
+  return `/api/sources/${sourceId}/restore`
+}
+
+/**
+ * @summary Undo removing a source.
+ */
+export const restoreSource = async (sourceId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getRestoreSourceUrl(sourceId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRestoreSourceMutationKey = () => ['restoreSource'] as const;
+
+export const getRestoreSourceMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreSource>>, TError,RestoreSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreSource>>, TError,RestoreSourceMutationVariables, TContext> => {
+
+const mutationKey = getRestoreSourceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreSource>>, RestoreSourceMutationVariables> = (props) => {
+          const {sourceId} = props ?? {};
+
+          return  restoreSource(sourceId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreSourceMutationResult = NonNullable<Awaited<ReturnType<typeof restoreSource>>>
+
+    export type RestoreSourceMutationError = ErrorType<unknown>
+    export type RestoreSourceMutationVariables = {sourceId: number}
+
+    /** @summary Undo removing a source. */
+export const useRestoreSource = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreSource>>, TError,RestoreSourceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof restoreSource>>,
+        TError,
+        RestoreSourceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRestoreSourceMutationOptions(options), queryClient);
+    }
+
+export const getCorrectSourceTableUrl = (tableId: number,) => {
+
+
+
+
+  return `/api/source-tables/${tableId}`
+}
+
+export const correctSourceTable = async (tableId: number,
+    sourceTableUpdate: SourceTableUpdate, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getCorrectSourceTableUrl(tableId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(sourceTableUpdate)
+  }
+);}
+
+
+
+
+
+export const getCorrectSourceTableMutationKey = () => ['correctSourceTable'] as const;
+
+export const getCorrectSourceTableMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof correctSourceTable>>, TError,CorrectSourceTableMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof correctSourceTable>>, TError,CorrectSourceTableMutationVariables, TContext> => {
+
+const mutationKey = getCorrectSourceTableMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof correctSourceTable>>, CorrectSourceTableMutationVariables> = (props) => {
+          const {tableId,data} = props ?? {};
+
+          return  correctSourceTable(tableId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CorrectSourceTableMutationResult = NonNullable<Awaited<ReturnType<typeof correctSourceTable>>>
+    export type CorrectSourceTableMutationBody = BodyType<SourceTableUpdate>
+    export type CorrectSourceTableMutationError = ErrorType<unknown>
+    export type CorrectSourceTableMutationVariables = {tableId: number;data: BodyType<SourceTableUpdate>}
+
+    export const useCorrectSourceTable = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof correctSourceTable>>, TError,CorrectSourceTableMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof correctSourceTable>>,
+        TError,
+        CorrectSourceTableMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCorrectSourceTableMutationOptions(options), queryClient);
+    }
+
+export const getCorrectSourceFieldUrl = (fieldId: number,) => {
+
+
+
+
+  return `/api/source-fields/${fieldId}`
+}
+
+export const correctSourceField = async (fieldId: number,
+    sourceFieldUpdate: SourceFieldUpdate, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getCorrectSourceFieldUrl(fieldId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(sourceFieldUpdate)
+  }
+);}
+
+
+
+
+
+export const getCorrectSourceFieldMutationKey = () => ['correctSourceField'] as const;
+
+export const getCorrectSourceFieldMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof correctSourceField>>, TError,CorrectSourceFieldMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof correctSourceField>>, TError,CorrectSourceFieldMutationVariables, TContext> => {
+
+const mutationKey = getCorrectSourceFieldMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof correctSourceField>>, CorrectSourceFieldMutationVariables> = (props) => {
+          const {fieldId,data} = props ?? {};
+
+          return  correctSourceField(fieldId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CorrectSourceFieldMutationResult = NonNullable<Awaited<ReturnType<typeof correctSourceField>>>
+    export type CorrectSourceFieldMutationBody = BodyType<SourceFieldUpdate>
+    export type CorrectSourceFieldMutationError = ErrorType<unknown>
+    export type CorrectSourceFieldMutationVariables = {fieldId: number;data: BodyType<SourceFieldUpdate>}
+
+    export const useCorrectSourceField = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof correctSourceField>>, TError,CorrectSourceFieldMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof correctSourceField>>,
+        TError,
+        CorrectSourceFieldMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCorrectSourceFieldMutationOptions(options), queryClient);
+    }
+
+export const getCreateSourceLinkUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/source-links`
+}
+
+export const createSourceLink = async (modelId: number,
+    sourceLinkInput: SourceLinkInput, options?: Parameters<typeof customFetch>[1]): Promise<IdResult> => {
+
+  return customFetch<IdResult>(getCreateSourceLinkUrl(modelId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(sourceLinkInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSourceLinkMutationKey = () => ['createSourceLink'] as const;
+
+export const getCreateSourceLinkMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSourceLink>>, TError,CreateSourceLinkMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSourceLink>>, TError,CreateSourceLinkMutationVariables, TContext> => {
+
+const mutationKey = getCreateSourceLinkMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSourceLink>>, CreateSourceLinkMutationVariables> = (props) => {
+          const {modelId,data} = props ?? {};
+
+          return  createSourceLink(modelId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSourceLinkMutationResult = NonNullable<Awaited<ReturnType<typeof createSourceLink>>>
+    export type CreateSourceLinkMutationBody = BodyType<SourceLinkInput>
+    export type CreateSourceLinkMutationError = ErrorType<unknown>
+    export type CreateSourceLinkMutationVariables = {modelId: number;data: BodyType<SourceLinkInput>}
+
+    export const useCreateSourceLink = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSourceLink>>, TError,CreateSourceLinkMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createSourceLink>>,
+        TError,
+        CreateSourceLinkMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateSourceLinkMutationOptions(options), queryClient);
+    }
+
+export const getSetSourceLinkStatusUrl = (linkId: number,) => {
+
+
+
+
+  return `/api/source-links/${linkId}`
+}
+
+/**
+ * @summary Confirm or reject a link (or put it back to suggested).
+ */
+export const setSourceLinkStatus = async (linkId: number,
+    sourceLinkStatusUpdate: SourceLinkStatusUpdate, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getSetSourceLinkStatusUrl(linkId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(sourceLinkStatusUpdate)
+  }
+);}
+
+
+
+
+
+export const getSetSourceLinkStatusMutationKey = () => ['setSourceLinkStatus'] as const;
+
+export const getSetSourceLinkStatusMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSourceLinkStatus>>, TError,SetSourceLinkStatusMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setSourceLinkStatus>>, TError,SetSourceLinkStatusMutationVariables, TContext> => {
+
+const mutationKey = getSetSourceLinkStatusMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSourceLinkStatus>>, SetSourceLinkStatusMutationVariables> = (props) => {
+          const {linkId,data} = props ?? {};
+
+          return  setSourceLinkStatus(linkId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetSourceLinkStatusMutationResult = NonNullable<Awaited<ReturnType<typeof setSourceLinkStatus>>>
+    export type SetSourceLinkStatusMutationBody = BodyType<SourceLinkStatusUpdate>
+    export type SetSourceLinkStatusMutationError = ErrorType<unknown>
+    export type SetSourceLinkStatusMutationVariables = {linkId: number;data: BodyType<SourceLinkStatusUpdate>}
+
+    /** @summary Confirm or reject a link (or put it back to suggested). */
+export const useSetSourceLinkStatus = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSourceLinkStatus>>, TError,SetSourceLinkStatusMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setSourceLinkStatus>>,
+        TError,
+        SetSourceLinkStatusMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetSourceLinkStatusMutationOptions(options), queryClient);
+    }
+
+export const getDeleteSourceLinkUrl = (linkId: number,) => {
+
+
+
+
+  return `/api/source-links/${linkId}`
+}
+
+/**
+ * @summary Delete a link you added.
+ */
+export const deleteSourceLink = async (linkId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteSourceLinkUrl(linkId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteSourceLinkMutationKey = () => ['deleteSourceLink'] as const;
+
+export const getDeleteSourceLinkMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSourceLink>>, TError,DeleteSourceLinkMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteSourceLink>>, TError,DeleteSourceLinkMutationVariables, TContext> => {
+
+const mutationKey = getDeleteSourceLinkMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSourceLink>>, DeleteSourceLinkMutationVariables> = (props) => {
+          const {linkId} = props ?? {};
+
+          return  deleteSourceLink(linkId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteSourceLinkMutationResult = NonNullable<Awaited<ReturnType<typeof deleteSourceLink>>>
+
+    export type DeleteSourceLinkMutationError = ErrorType<unknown>
+    export type DeleteSourceLinkMutationVariables = {linkId: number}
+
+    /** @summary Delete a link you added. */
+export const useDeleteSourceLink = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSourceLink>>, TError,DeleteSourceLinkMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteSourceLink>>,
+        TError,
+        DeleteSourceLinkMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteSourceLinkMutationOptions(options), queryClient);
     }
 

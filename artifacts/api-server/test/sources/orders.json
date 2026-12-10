@@ -1,0 +1,32 @@
+[
+  {
+    "order_id": "SO-1001",
+    "customer_id": 1,
+    "ordered_at": "2024-05-01T10:15:00Z",
+    "ship_to": { "city": "London", "postal_code": "00123" },
+    "lines": [
+      { "line_no": 1, "sku": "BK-001", "quantity": 2, "unit_price": 19.99 },
+      { "line_no": 2, "sku": "BK-007", "quantity": 1, "unit_price": 45.00 }
+    ]
+  },
+  {
+    "order_id": "SO-1002",
+    "customer_id": 2,
+    "ordered_at": "2024-05-02T08:00:00Z",
+    "ship_to": { "city": "Boston", "postal_code": "02139" },
+    "lines": [
+      { "line_no": 1, "sku": "BK-003", "quantity": 5, "unit_price": 9.5 }
+    ]
+  },
+  {
+    "order_id": "SO-1003",
+    "customer_id": 1,
+    "ordered_at": "2024-05-03T14:30:00Z",
+    "ship_to": { "city": "London" },
+    "lines": [
+      { "line_no": 1, "sku": "BK-001", "quantity": 1, "unit_price": 19.99 },
+      { "line_no": 2, "sku": "BK-002", "quantity": 3, "unit_price": 12.25 },
+      { "line_no": 3, "sku": "BK-009", "quantity": 1, "unit_price": 30 }
+    ]
+  }
+]

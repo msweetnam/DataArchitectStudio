@@ -5,6 +5,7 @@ import { Pencil, Trash2, Wand2, ArrowRight, Loader2 } from "lucide-react";
 import {
   useGetModel,
   getGetModelQueryKey,
+  useCancelConversion,
   useUpdateModel,
   useDeleteModel,
   useListTargets,
@@ -21,9 +22,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ago } from "@/lib/text";
+import { SourcesSection } from "@/components/sources/section";
 
 export function StatusPill({ status }: { status: string }) {
-  const c = status === "ready" ? "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40" : status === "converting" ? "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/50" : "text-destructive border-destructive/40";
+  const c = status === "ready" ? "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40" : status === "converting" ? "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/50" : status === "cancelled" ? "text-muted-foreground border-border" : "text-destructive border-destructive/40";
   return (
     <span className={`inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-wider border px-1.5 rounded-[2px] ${c}`}>
       {status === "converting" && <span className="w-1.5 h-1.5 rounded-full bg-current pulse-dot" />}
@@ -109,6 +111,27 @@ export function GenerateDialog({ modelId, open, onOpenChange }: { modelId: numbe
   );
 }
 
+function CancelConversionButton({ d, modelId }: { d: DiagramSummary; modelId: number }) {
+  const qc = useQueryClient();
+  const cancel = useCancelConversion();
+  return (
+    <button
+      title="Stop the architect"
+      className="font-mono text-[9.5px] uppercase tracking-wider border rounded-[2px] px-1.5 hover:border-destructive hover:text-destructive disabled:opacity-50"
+      disabled={cancel.isPending}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!window.confirm(`Stop the architect designing "${d.name}"? Nothing it drafted so far is kept.`)) return;
+        cancel.mutate({ diagramId: d.id }, { onSuccess: () => qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) }) });
+      }}
+      data-testid={`button-cancel-conversion-${d.id}`}
+    >
+      Cancel
+    </button>
+  );
+}
+
 function DiagramRow({ d, modelId }: { d: DiagramSummary; modelId: number }) {
   return (
     <Link href={`/models/${modelId}/diagrams/${d.id}`} data-testid={`row-diagram-${d.id}`} className="grid grid-cols-[110px_1fr_70px_70px_70px_90px_20px] gap-2 items-center px-3 py-2.5 border-b last:border-0 hover:bg-secondary/60 group">
@@ -117,7 +140,10 @@ function DiagramRow({ d, modelId }: { d: DiagramSummary; modelId: number }) {
       <span className="font-mono text-right tabular-nums">{d.entityCount}</span>
       <span className="font-mono text-right tabular-nums">{d.relationshipCount}</span>
       <span className={`font-mono text-right tabular-nums ${d.openFindingCount ? "text-primary" : "text-muted-foreground"}`}>{d.openFindingCount}</span>
-      <span className="text-right"><StatusPill status={d.status} /></span>
+      <span className="text-right flex items-center justify-end gap-1.5">
+        {d.status === "converting" && <CancelConversionButton d={d} modelId={modelId} />}
+        <StatusPill status={d.status} />
+      </span>
       <ArrowRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary" />
     </Link>
   );
@@ -159,6 +185,7 @@ export default function ModelDetail() {
       </PageHeader>
       <div className="p-6 max-w-5xl space-y-6">
         {m.description && <p className="text-muted-foreground max-w-2xl">{m.description}</p>}
+        <SourcesSection modelId={m.id} />
         {[["Logical", logical], ["Physical", physical]].map(([label, list]) => (
           <section key={label as string}>
             <div className="flex items-baseline justify-between mb-2"><h2 className="eyebrow">{label as string} diagrams</h2><span className="font-mono text-[10px] text-muted-foreground">updated {ago(m.updatedAt)}</span></div>

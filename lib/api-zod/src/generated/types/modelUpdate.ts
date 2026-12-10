@@ -10,4 +10,6 @@ export interface ModelUpdate {
   /** @minLength 1 */
   name?: string;
   description?: string;
+  /** Keep a few sample values per source field. Off clears the ones already kept. */
+  keepSampleValues?: boolean;
 }

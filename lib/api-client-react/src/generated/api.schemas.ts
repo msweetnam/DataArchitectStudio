@@ -5,6 +5,275 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+export interface SourceProblem {
+  place: string;
+  message: string;
+}
+
+export type SourceKeyKind = typeof SourceKeyKind[keyof typeof SourceKeyKind];
+
+
+export const SourceKeyKind = {
+  primary: 'primary',
+  unique: 'unique',
+} as const;
+
+export interface SourceKey {
+  kind: SourceKeyKind;
+  /** @nullable */
+  name: string | null;
+  fields: string[];
+}
+
+export type FieldStatsKinds = {[key: string]: number};
+
+export interface FieldStats {
+  values: number;
+  empty: number;
+  distinct: number;
+  distinctCapped?: boolean;
+  minLength?: number;
+  maxLength?: number;
+  min?: string;
+  max?: string;
+  kinds?: FieldStatsKinds;
+}
+
+export type SourceFileKind = typeof SourceFileKind[keyof typeof SourceFileKind];
+
+
+export const SourceFileKind = {
+  csv: 'csv',
+  excel: 'excel',
+  ddl: 'ddl',
+  json: 'json',
+  xml: 'xml',
+} as const;
+
+export type SourceFileStructure = typeof SourceFileStructure[keyof typeof SourceFileStructure];
+
+
+export const SourceFileStructure = {
+  stated: 'stated',
+  inferred: 'inferred',
+  mixed: 'mixed',
+} as const;
+
+export interface SourceFile {
+  id: number;
+  modelId: number;
+  name: string;
+  fileName: string;
+  kind: SourceFileKind;
+  /** @nullable */
+  format: string | null;
+  structure: SourceFileStructure;
+  bytesTotal: number;
+  bytesRead: number;
+  rowsRead: number;
+  problems: SourceProblem[];
+  problemCount: number;
+  version: number;
+  tableCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SourceFieldTypeOrigin = typeof SourceFieldTypeOrigin[keyof typeof SourceFieldTypeOrigin];
+
+
+export const SourceFieldTypeOrigin = {
+  declared: 'declared',
+  inferred: 'inferred',
+} as const;
+
+export interface SourceField {
+  id: number;
+  sourceTableId: number;
+  name: string;
+  ordinal: number;
+  sourceType: string;
+  typeOrigin: SourceFieldTypeOrigin;
+  logicalType: string;
+  nullable: boolean;
+  isKey: boolean;
+  confidence: number;
+  confidenceNote: string;
+  samples: string[];
+  stats: FieldStats | null;
+  definition: string;
+  corrected: string[];
+}
+
+export type SourceTableStructure = typeof SourceTableStructure[keyof typeof SourceTableStructure];
+
+
+export const SourceTableStructure = {
+  stated: 'stated',
+  inferred: 'inferred',
+} as const;
+
+export interface SourceTable {
+  id: number;
+  sourceFileId: number;
+  name: string;
+  /** @nullable */
+  schemaName: string | null;
+  /** @nullable */
+  path: string | null;
+  /** @nullable */
+  parentTableId: number | null;
+  definition: string;
+  structure: SourceTableStructure;
+  /** @nullable */
+  rowCount: number | null;
+  keys: SourceKey[];
+  corrected: string[];
+  fields: SourceField[];
+}
+
+export type SourceLinkOrigin = typeof SourceLinkOrigin[keyof typeof SourceLinkOrigin];
+
+
+export const SourceLinkOrigin = {
+  declared: 'declared',
+  nested: 'nested',
+  suggested: 'suggested',
+  user: 'user',
+} as const;
+
+export type SourceLinkStatus = typeof SourceLinkStatus[keyof typeof SourceLinkStatus];
+
+
+export const SourceLinkStatus = {
+  suggested: 'suggested',
+  confirmed: 'confirmed',
+  rejected: 'rejected',
+} as const;
+
+export type SourceLinkDecidedBy = typeof SourceLinkDecidedBy[keyof typeof SourceLinkDecidedBy];
+
+
+export const SourceLinkDecidedBy = {
+  app: 'app',
+  user: 'user',
+} as const;
+
+export interface SourceLink {
+  id: number;
+  childTableId: number;
+  parentTableId: number;
+  childFieldIds: number[];
+  parentFieldIds: number[];
+  childTableName: string;
+  parentTableName: string;
+  origin: SourceLinkOrigin;
+  status: SourceLinkStatus;
+  decidedBy: SourceLinkDecidedBy;
+  score: number;
+  evidence: string[];
+}
+
+export interface SourcesView {
+  modelId: number;
+  keepSampleValues: boolean;
+  files: SourceFile[];
+  tables: SourceTable[];
+  links: SourceLink[];
+}
+
+export interface SourceAddResult {
+  source: SourceFile;
+}
+
+export type SourceRereadChangeKind = typeof SourceRereadChangeKind[keyof typeof SourceRereadChangeKind];
+
+
+export const SourceRereadChangeKind = {
+  added: 'added',
+  removed: 'removed',
+  changed: 'changed',
+} as const;
+
+export interface SourceRereadChange {
+  kind: SourceRereadChangeKind;
+  table: string;
+  /** @nullable */
+  field: string | null;
+  detail: string;
+}
+
+export interface SourceRereadResult {
+  source: SourceFile;
+  changes: SourceRereadChange[];
+  correctionsKept: string[];
+  correctionsLost: string[];
+}
+
+export type SourceRemovePreviewTablesItem = {
+  id: number;
+  name: string;
+  fieldCount: number;
+};
+
+export type SourceRemovePreviewLinksItem = SourceLink & {
+  crossSource: boolean;
+};
+
+export type SourceRemovePreviewDependentsItem = {
+  kind: string;
+  name: string;
+  problem: string;
+};
+
+export interface SourceRemovePreview {
+  sourceFileId: number;
+  fileName: string;
+  tables: SourceRemovePreviewTablesItem[];
+  links: SourceRemovePreviewLinksItem[];
+  dependents: SourceRemovePreviewDependentsItem[];
+}
+
+export interface SourceTableUpdate {
+  /** @minLength 1 */
+  name?: string;
+  definition?: string;
+}
+
+export interface SourceFieldUpdate {
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  logicalType?: string;
+  nullable?: boolean;
+  isKey?: boolean;
+  definition?: string;
+}
+
+export interface SourceLinkInput {
+  /** @minItems 1 */
+  childFieldIds: number[];
+  /** @minItems 1 */
+  parentFieldIds: number[];
+}
+
+export type SourceLinkStatusUpdateStatus = typeof SourceLinkStatusUpdateStatus[keyof typeof SourceLinkStatusUpdateStatus];
+
+
+export const SourceLinkStatusUpdateStatus = {
+  suggested: 'suggested',
+  confirmed: 'confirmed',
+  rejected: 'rejected',
+} as const;
+
+export interface SourceLinkStatusUpdate {
+  status: SourceLinkStatusUpdateStatus;
+}
+
+export interface IdResult {
+  id: number;
+}
+
 export interface HealthStatus {
   status: string;
 }
@@ -63,6 +332,7 @@ export const DiagramSummaryStatus = {
   ready: 'ready',
   converting: 'converting',
   failed: 'failed',
+  cancelled: 'cancelled',
 } as const;
 
 /**
@@ -110,6 +380,7 @@ export interface ModelDetail {
   description: string;
   /** @nullable */
   sourceType?: string | null;
+  keepSampleValues?: boolean;
   diagrams: DiagramSummary[];
   createdAt: string;
   updatedAt: string;
@@ -125,6 +396,8 @@ export interface ModelUpdate {
   /** @minLength 1 */
   name?: string;
   description?: string;
+  /** Keep a few sample values per source field. Off clears the ones already kept. */
+  keepSampleValues?: boolean;
 }
 
 export type ModelImportInputSourceType = typeof ModelImportInputSourceType[keyof typeof ModelImportInputSourceType];

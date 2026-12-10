@@ -1,0 +1,7 @@
+id,name,email,postal_code,signup_date,credit_limit,segment
+1,Ada Lovelace,ada@example.com,00123,2024-01-31,5000.00,Retail
+2,Grace Hopper,grace@example.com,02139,2024-02-15,12000.50,
+3,Alan Turing,alan@example.com,10001,2024-03-01,750.25,Wholesale
+4,Edsger Dijkstra,edsger@example.com,00501,2024-03-17,,Retail
+5,Barbara Liskov,barbara@example.com,94105,2024-04-02,3000.00,Retail
+6,Donald Knuth,don@example.com,94305,2024-04-20,8800.00,Wholesale

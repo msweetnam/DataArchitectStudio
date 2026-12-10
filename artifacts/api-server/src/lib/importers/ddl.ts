@@ -44,8 +44,15 @@ function findQuoteEnd(s: string, start: number, q: string): number {
   return s.length - 1;
 }
 
+const DOLLAR = /\$([A-Za-z_]\w*)?\$/y;
+
 function splitStatements(sql: string): string[] {
-  const text = sql.replace(/^\s*GO\s*$/gim, ";");
+  const text = sql
+    // pg_dump data blocks: COPY ... FROM stdin; <rows> \.
+    .replace(/^COPY\s[^;]*FROM\s+stdin;[\s\S]*?^\\\.\s*$/gim, ";")
+    .replace(/^\s*GO\s*$/gim, ";")
+    // SQL*Plus statement terminator
+    .replace(/^\s*\/\s*$/gm, ";");
   const out: string[] = [];
   let depth = 0;
   let cur = "";
@@ -60,6 +67,18 @@ function splitStatements(sql: string): string[] {
     if (c === "[") {
       const j = text.indexOf("]", i);
       if (j !== -1) {
+        cur += text.slice(i, j + 1);
+        i = j;
+        continue;
+      }
+    }
+    if (c === "$" && !/[\w$]/.test(text[i - 1] ?? "")) {
+      // PostgreSQL dollar quoting: $$ ... $$ or $tag$ ... $tag$
+      DOLLAR.lastIndex = i;
+      const m = DOLLAR.exec(text);
+      if (m) {
+        const end = text.indexOf(m[0], i + m[0].length);
+        const j = end === -1 ? text.length - 1 : end + m[0].length - 1;
         cur += text.slice(i, j + 1);
         i = j;
         continue;
@@ -150,7 +169,7 @@ function parseIdentList(s: string): string[] {
 }
 
 const COLUMN_STOP =
-  /\s+(NOT\s+NULL|NULL|DEFAULT|PRIMARY\s+KEY|REFERENCES|UNIQUE|CHECK|CONSTRAINT|COLLATE|GENERATED|IDENTITY|AUTO_INCREMENT|AUTOINCREMENT|COMMENT|ENCODE|SPARSE|ROWGUIDCOL|ON\s+UPDATE|WITH|CHARACTER\s+SET)\b/i;
+  /\s+(NOT\s+NULL|NULL|DEFAULT|PRIMARY\s+KEY|REFERENCES|UNIQUE|CHECK|CONSTRAINT|COLLATE|GENERATED|IDENTITY|AUTO_INCREMENT|AUTOINCREMENT|COMMENT|ENCODE|SPARSE|ROWGUIDCOL|ON\s+UPDATE|WITH(?!\s+(?:LOCAL\s+)?TIME\s+ZONE)|CHARACTER\s+SET|ENABLE|DISABLE|VISIBLE|INVISIBLE|MASKING\s+POLICY|TAG)\b/i;
 
 function parseColumn(def: string): { col: ParsedColumn; ref: { table: string; columns: string[] } | null } | null {
   const m = def.match(new RegExp(`^(${IDENT})\\s+([\\s\\S]*)$`));
@@ -161,7 +180,8 @@ function parseColumn(def: string): { col: ParsedColumn; ref: { table: string; co
   let dataType = (stop === -1 ? rest : rest.slice(0, stop)).trim();
   const tail = stop === -1 ? "" : rest.slice(stop);
   dataType = dataType.replace(/\s+/g, " ").replace(/\s*\(\s*/g, "(").replace(/\s*,\s*/g, ",").replace(/\s*\)/g, ")");
-  dataType = unquote(dataType);
+  // SSMS brackets every part of a type ([nvarchar](100)); quoted types also appear in Oracle and MySQL output
+  dataType = dataType.replace(/\[([^\]]+)\]/g, "$1").replace(/[`"]/g, "");
   let identity = "";
   if (/\bIDENTITY\b|\bGENERATED\b.*\bIDENTITY\b|\bAUTO_?INCREMENT\b/i.test(tail)) identity = " identity";
   const isPk = /\bPRIMARY\s+KEY\b/i.test(tail);
@@ -288,8 +308,8 @@ export function parseDdl(sql: string): ParsedModel {
             childColumns: parseIdentList(m[1]!),
             parentColumns: m[3] ? parseIdentList(m[3]) : [],
           });
-        } else if ((m = body.match(/^UNIQUE\s*(?:KEY|INDEX|CLUSTERED|NONCLUSTERED)?\s*(\w+\s*)?\(([^)]*)\)/i))) {
-          const nm = constraintName ? unquote(constraintName) : m[1]?.trim() || null;
+        } else if ((m = body.match(new RegExp(`^UNIQUE\\s*(?:KEY|INDEX|CLUSTERED|NONCLUSTERED)?\\s*(${IDENT}\\s*)?\\(([^)]*)\\)`, "i")))) {
+          const nm = constraintName ? unquote(constraintName) : m[1] ? unquote(m[1]) : null;
           addUnique(table, parseIdentList(m[2]!), nm);
         } else if (/^CHECK\b/i.test(body)) {
           const expr = extractCheck(body);

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Catalog xmlns="urn:example:catalog">
+  <Product sku="BK-001" active="true">
+    <Name>Modelling Data</Name>
+    <Price currency="USD">19.99</Price>
+    <Released>2023-09-01</Released>
+    <Tags><Tag>data</Tag><Tag>modelling</Tag></Tags>
+    <Supplier><Code>S01</Code><Country>UK</Country></Supplier>
+  </Product>
+  <Product sku="BK-002" active="false">
+    <Name>The Warehouse Toolkit</Name>
+    <Price currency="USD">12.25</Price>
+    <Released>2013-07-01</Released>
+    <Tags><Tag>kimball</Tag></Tags>
+    <Supplier><Code>S02</Code><Country>US</Country></Supplier>
+  </Product>
+  <Product sku="BK-003" active="true">
+    <Name>SQL Basics</Name>
+    <Price currency="EUR">9.50</Price>
+    <Released>2020-01-15</Released>
+    <Supplier><Code>S01</Code><Country>UK</Country></Supplier>
+  </Product>
+</Catalog>

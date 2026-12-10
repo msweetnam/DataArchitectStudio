@@ -36,6 +36,7 @@ import {
   GetDiagramResponse,
   UpdateDiagramBody,
   UpdateDiagramResponse,
+  CancelConversionResponse,
   SaveDiagramLayoutBody,
   CreateEntityBody,
   CreateEntityResponse,
@@ -100,7 +101,7 @@ import {
 import { runLint } from "../lib/lint";
 import { generate } from "../lib/generators";
 import { formatsForFamily } from "../lib/targetPacks";
-import { chat, review } from "../lib/architect";
+import { chat, review, cancelConversion } from "../lib/architect";
 import { AiNotConfiguredError, describeAiError } from "../lib/ai";
 import { body, fail, intParam, strParam } from "./util";
 
@@ -534,6 +535,14 @@ router.post("/diagrams/:diagramId/messages", async (req, res): Promise<void> => 
     req.log.error({ err }, "Architect chat failed");
     fail(res, err instanceof AiNotConfiguredError ? 400 : 502, describeAiError(err));
   }
+});
+
+router.post("/diagrams/:diagramId/cancel", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const d = id ? await getDiagramRow(id) : null;
+  if (!d) return fail(res, 404, "Diagram not found");
+  await cancelConversion(d.id);
+  res.json(CancelConversionResponse.parse(await summarizeDiagram((await getDiagramRow(d.id))!)));
 });
 
 router.post("/diagrams/:diagramId/review", async (req, res): Promise<void> => {

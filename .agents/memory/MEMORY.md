@@ -1,3 +1,4 @@
 - [Bundling + dev overlay quirks](api-bundling.md) — keep zod external; coerce AI option values to strings; ResizeObserver rAF wrapper in index.html prevents fake crashes.
 - [Compare/sync drift rules](compare-sync.md) — drift = changes since baseline/mark; undo of a sync batch must restore marks and lineage.
 - [Submodel hierarchy rules](submodel-hierarchy.md) — nesting, sibling exclusivity, drop-on-parent removes, layer-locked medallion submodels (user-specified).
+- [Sources & Demand spec](sources-part1.md) — deliver part by part with user sign-off; NUL-free keys, re-read uses original name, key-candidate distinct caps.

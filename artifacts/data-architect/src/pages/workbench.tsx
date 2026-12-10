@@ -18,6 +18,7 @@ import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, U
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
+  useCancelConversion,
   useGetModel,
   getGetModelQueryKey,
   useGetTarget,
@@ -94,6 +95,21 @@ function Workbench() {
     }
     prevStatus.current = status;
   }, [status, qc, modelId, diagramId, rf]);
+
+  const cancelConv = useCancelConversion();
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const doCancel = () =>
+    cancelConv.mutate(
+      { diagramId },
+      {
+        onSuccess: () => {
+          setConfirmCancel(false);
+          qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
+          qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
+        },
+        onError: () => toast({ title: "Could not cancel", description: "Try again in a moment.", variant: "destructive" }),
+      },
+    );
 
   const invalidate = useInvalidateDiagram(diagramId, modelId);
   const review = useLiveReview(diagramId, status === "ready");
@@ -504,13 +520,35 @@ function Workbench() {
                           </p>
                           <div className="relative h-[2px] bg-border overflow-hidden mt-4"><div className="scanbar absolute inset-y-0 w-1/3 bg-primary" /></div>
                           <ConversionProgress startedAt={d.diagram.createdAt} message={d.diagram.statusMessage} />
+                          <button
+                            className="mt-4 h-7 px-3 rounded-sm border text-[12px] hover:border-destructive hover:text-destructive disabled:opacity-50"
+                            onClick={() => setConfirmCancel(true)}
+                            disabled={cancelConv.isPending}
+                            data-testid="button-cancel-conversion"
+                          >
+                            Cancel design
+                          </button>
                         </div>
+                        <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
+                          <AlertDialogContent>
+                            <AlertDialogHeader>
+                              <AlertDialogTitle>Stop the architect?</AlertDialogTitle>
+                            </AlertDialogHeader>
+                            <p className="text-[13px] text-muted-foreground">The AI request is stopped right away and nothing it drafted so far is kept. You can start the design again from this diagram.</p>
+                            <AlertDialogFooter>
+                              <AlertDialogCancel data-testid="button-cancel-keep">Keep designing</AlertDialogCancel>
+                              <AlertDialogAction onClick={(e) => { e.preventDefault(); doCancel(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" data-testid="button-cancel-confirm">
+                                Stop it
+                              </AlertDialogAction>
+                            </AlertDialogFooter>
+                          </AlertDialogContent>
+                        </AlertDialog>
                       </div>
-                    ) : status === "failed" && entities.length === 0 ? (
-                      <div className="absolute inset-0 grid place-items-center" data-testid="status-failed">
+                    ) : (status === "failed" || status === "cancelled") && entities.length === 0 ? (
+                      <div className="absolute inset-0 grid place-items-center" data-testid={`status-${status}`}>
                         <div className="w-[400px]">
-                          <AlertOctagon className="w-5 h-5 text-destructive mb-2" />
-                          <div className="font-cond text-[20px] font-semibold">Conversion failed</div>
+                          {status === "failed" && <AlertOctagon className="w-5 h-5 text-destructive mb-2" />}
+                          <div className="font-cond text-[20px] font-semibold">{status === "cancelled" ? "Conversion cancelled" : "Conversion failed"}</div>
                           <p className="text-[12.5px] text-muted-foreground mt-1 whitespace-pre-wrap">{d.diagram.statusMessage ?? "The architect could not complete the design."}</p>
                           <div className="flex gap-2 mt-3">
                             <button className="h-7 px-3 rounded-sm bg-primary text-primary-foreground text-[12px]" onClick={() => setGenOpen(true)} data-testid="button-retry-convert">Try again</button>

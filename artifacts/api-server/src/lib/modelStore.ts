@@ -212,6 +212,7 @@ export async function getModelDetail(modelId: number) {
     name: m.name,
     description: m.description,
     sourceType: m.sourceType,
+    keepSampleValues: m.keepSampleValues,
     diagrams: ds,
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,

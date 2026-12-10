@@ -5,6 +5,7 @@ import diagramsRouter from "./diagrams";
 import targetsRouter from "./targets";
 import settingsRouter from "./settings";
 import compareRouter from "./compare";
+import sourcesRouter from "./sources";
 
 const router: IRouter = Router();
 
@@ -14,5 +15,6 @@ router.use(diagramsRouter);
 router.use(targetsRouter);
 router.use(settingsRouter);
 router.use(compareRouter);
+router.use(sourcesRouter);
 
 export default router;

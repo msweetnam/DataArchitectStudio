@@ -15,6 +15,7 @@ tags:
   - name: targets
   - name: settings
   - name: compare
+  - name: sources
 paths:
   /healthz:
     get:
@@ -761,6 +762,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /diagrams/{diagramId}/cancel:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: cancelConversion
+      tags: [architect]
+      summary: Stop a running physical conversion. The AI request is aborted and the diagram is marked cancelled.
+      responses:
+        "200":
+          description: The diagram after cancelling
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagramSummary" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /diagrams/{diagramId}/review:
     parameters:
       - name: diagramId
@@ -1141,8 +1164,406 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AiTestResult" }
 
+  /models/{modelId}/sources:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listSources
+      tags: [sources]
+      summary: Every source of a model with its tables, fields and links.
+      responses:
+        "200":
+          description: The model's sources
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourcesView" }
+    post:
+      operationId: addSource
+      tags: [sources]
+      summary: Add one file as a source. The body is the file's bytes (or the start of a large delimited file); the query string carries fileName and, when only the start is sent, totalBytes.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The new source
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceAddResult" }
+        "400":
+          description: Unsupported file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /sources/{sourceId}/reread:
+    parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: rereadSource
+      tags: [sources]
+      summary: Re-read a source from a newer version of its file (query string fileName, optional totalBytes). Returns what changed.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: What changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceRereadResult" }
+
+  /sources/{sourceId}/remove-preview:
+    parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getSourceRemovePreview
+      tags: [sources]
+      summary: What removing the source would take out.
+      responses:
+        "200":
+          description: Preview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceRemovePreview" }
+
+  /sources/{sourceId}:
+    parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema: { type: integer }
+    delete:
+      operationId: removeSource
+      tags: [sources]
+      summary: Remove a source. It can be restored (undo).
+      responses:
+        "204":
+          description: Removed
+
+  /sources/{sourceId}/restore:
+    parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: restoreSource
+      tags: [sources]
+      summary: Undo removing a source.
+      responses:
+        "204":
+          description: Restored
+
+  /source-tables/{tableId}:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: correctSourceTable
+      tags: [sources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceTableUpdate" }
+      responses:
+        "204":
+          description: Corrected
+
+  /source-fields/{fieldId}:
+    parameters:
+      - name: fieldId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: correctSourceField
+      tags: [sources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceFieldUpdate" }
+      responses:
+        "204":
+          description: Corrected
+
+  /models/{modelId}/source-links:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createSourceLink
+      tags: [sources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceLinkInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdResult" }
+
+  /source-links/{linkId}:
+    parameters:
+      - name: linkId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: setSourceLinkStatus
+      tags: [sources]
+      summary: Confirm or reject a link (or put it back to suggested).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceLinkStatusUpdate" }
+      responses:
+        "204":
+          description: Updated
+    delete:
+      operationId: deleteSourceLink
+      tags: [sources]
+      summary: Delete a link you added.
+      responses:
+        "204":
+          description: Deleted
+
 components:
   schemas:
+    SourceProblem:
+      type: object
+      required: [place, message]
+      properties:
+        place: { type: string }
+        message: { type: string }
+
+    SourceKey:
+      type: object
+      required: [kind, name, fields]
+      properties:
+        kind: { type: string, enum: [primary, unique] }
+        name: { type: ["string", "null"] }
+        fields: { type: array, items: { type: string } }
+
+    FieldStats:
+      type: object
+      required: [values, empty, distinct]
+      properties:
+        values: { type: integer }
+        empty: { type: integer }
+        distinct: { type: integer }
+        distinctCapped: { type: boolean }
+        minLength: { type: integer }
+        maxLength: { type: integer }
+        min: { type: string }
+        max: { type: string }
+        kinds:
+          type: object
+          additionalProperties: { type: integer }
+
+    SourceFile:
+      type: object
+      required: [id, modelId, name, fileName, kind, format, structure, bytesTotal, bytesRead, rowsRead, problems, problemCount, version, tableCount, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        modelId: { type: integer }
+        name: { type: string }
+        fileName: { type: string }
+        kind: { type: string, enum: [csv, excel, ddl, json, xml] }
+        format: { type: ["string", "null"] }
+        structure: { type: string, enum: [stated, inferred, mixed] }
+        bytesTotal: { type: integer }
+        bytesRead: { type: integer }
+        rowsRead: { type: integer }
+        problems: { type: array, items: { $ref: "#/components/schemas/SourceProblem" } }
+        problemCount: { type: integer }
+        version: { type: integer }
+        tableCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    SourceField:
+      type: object
+      required: [id, sourceTableId, name, ordinal, sourceType, typeOrigin, logicalType, nullable, isKey, confidence, confidenceNote, samples, stats, definition, corrected]
+      properties:
+        id: { type: integer }
+        sourceTableId: { type: integer }
+        name: { type: string }
+        ordinal: { type: integer }
+        sourceType: { type: string }
+        typeOrigin: { type: string, enum: [declared, inferred] }
+        logicalType: { type: string }
+        nullable: { type: boolean }
+        isKey: { type: boolean }
+        confidence: { type: number }
+        confidenceNote: { type: string }
+        samples: { type: array, items: { type: string } }
+        stats:
+          oneOf:
+            - { $ref: "#/components/schemas/FieldStats" }
+            - { type: "null" }
+        definition: { type: string }
+        corrected: { type: array, items: { type: string } }
+
+    SourceTable:
+      type: object
+      required: [id, sourceFileId, name, schemaName, path, parentTableId, definition, structure, rowCount, keys, corrected, fields]
+      properties:
+        id: { type: integer }
+        sourceFileId: { type: integer }
+        name: { type: string }
+        schemaName: { type: ["string", "null"] }
+        path: { type: ["string", "null"] }
+        parentTableId: { type: ["integer", "null"] }
+        definition: { type: string }
+        structure: { type: string, enum: [stated, inferred] }
+        rowCount: { type: ["integer", "null"] }
+        keys: { type: array, items: { $ref: "#/components/schemas/SourceKey" } }
+        corrected: { type: array, items: { type: string } }
+        fields: { type: array, items: { $ref: "#/components/schemas/SourceField" } }
+
+    SourceLink:
+      type: object
+      required: [id, childTableId, parentTableId, childFieldIds, parentFieldIds, childTableName, parentTableName, origin, status, decidedBy, score, evidence]
+      properties:
+        id: { type: integer }
+        childTableId: { type: integer }
+        parentTableId: { type: integer }
+        childFieldIds: { type: array, items: { type: integer } }
+        parentFieldIds: { type: array, items: { type: integer } }
+        childTableName: { type: string }
+        parentTableName: { type: string }
+        origin: { type: string, enum: [declared, nested, suggested, user] }
+        status: { type: string, enum: [suggested, confirmed, rejected] }
+        decidedBy: { type: string, enum: [app, user] }
+        score: { type: number }
+        evidence: { type: array, items: { type: string } }
+
+    SourcesView:
+      type: object
+      required: [modelId, keepSampleValues, files, tables, links]
+      properties:
+        modelId: { type: integer }
+        keepSampleValues: { type: boolean }
+        files: { type: array, items: { $ref: "#/components/schemas/SourceFile" } }
+        tables: { type: array, items: { $ref: "#/components/schemas/SourceTable" } }
+        links: { type: array, items: { $ref: "#/components/schemas/SourceLink" } }
+
+    SourceAddResult:
+      type: object
+      required: [source]
+      properties:
+        source: { $ref: "#/components/schemas/SourceFile" }
+
+    SourceRereadChange:
+      type: object
+      required: [kind, table, field, detail]
+      properties:
+        kind: { type: string, enum: [added, removed, changed] }
+        table: { type: string }
+        field: { type: ["string", "null"] }
+        detail: { type: string }
+
+    SourceRereadResult:
+      type: object
+      required: [source, changes, correctionsKept, correctionsLost]
+      properties:
+        source: { $ref: "#/components/schemas/SourceFile" }
+        changes: { type: array, items: { $ref: "#/components/schemas/SourceRereadChange" } }
+        correctionsKept: { type: array, items: { type: string } }
+        correctionsLost: { type: array, items: { type: string } }
+
+    SourceRemovePreview:
+      type: object
+      required: [sourceFileId, fileName, tables, links, dependents]
+      properties:
+        sourceFileId: { type: integer }
+        fileName: { type: string }
+        tables:
+          type: array
+          items:
+            type: object
+            required: [id, name, fieldCount]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              fieldCount: { type: integer }
+        links:
+          type: array
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/SourceLink" }
+              - type: object
+                required: [crossSource]
+                properties:
+                  crossSource: { type: boolean }
+        dependents:
+          type: array
+          items:
+            type: object
+            required: [kind, name, problem]
+            properties:
+              kind: { type: string }
+              name: { type: string }
+              problem: { type: string }
+
+    SourceTableUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        definition: { type: string }
+
+    SourceFieldUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        logicalType: { type: string, minLength: 1 }
+        nullable: { type: boolean }
+        isKey: { type: boolean }
+        definition: { type: string }
+
+    SourceLinkInput:
+      type: object
+      required: [childFieldIds, parentFieldIds]
+      properties:
+        childFieldIds: { type: array, items: { type: integer }, minItems: 1 }
+        parentFieldIds: { type: array, items: { type: integer }, minItems: 1 }
+
+    SourceLinkStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [suggested, confirmed, rejected] }
+
+    IdResult:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer }
+
     HealthStatus:
       type: object
       properties:
@@ -1203,6 +1624,7 @@ components:
         name: { type: string }
         description: { type: string }
         sourceType: { type: ["string", "null"] }
+        keepSampleValues: { type: boolean }
         diagrams:
           type: array
           items: { $ref: "#/components/schemas/DiagramSummary" }
@@ -1221,6 +1643,9 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         description: { type: string }
+        keepSampleValues:
+          type: boolean
+          description: Keep a few sample values per source field. Off clears the ones already kept.
 
     ModelImportInput:
       type: object
@@ -1262,7 +1687,7 @@ components:
         name: { type: string }
         status:
           type: string
-          enum: [ready, converting, failed]
+          enum: [ready, converting, failed, cancelled]
         statusMessage: { type: ["string", "null"] }
         createdAt: { type: string, format: date-time }
         entityCount: { type: integer }

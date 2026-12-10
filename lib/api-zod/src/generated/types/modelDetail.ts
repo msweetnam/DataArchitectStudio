@@ -13,6 +13,7 @@ export interface ModelDetail {
   description: string;
   /** @nullable */
   sourceType?: string | null;
+  keepSampleValues?: boolean;
   diagrams: DiagramSummary[];
   createdAt: Date;
   updatedAt: Date;

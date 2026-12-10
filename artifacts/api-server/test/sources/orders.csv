@@ -1,0 +1,8 @@
+order_id,customer_id,order_date,status,total_amount
+1001,1,2024-05-01,shipped,120.50
+1002,2,2024-05-02,pending,80.00
+1003,1,2024-05-03,shipped,42.10
+1004,3,2024-05-04,cancelled,0.00
+1005,5,2024-05-05,shipped,310.99
+1006,6,2024-05-06,pending,15.00
+1007,2,2024-05-07,shipped,77.70

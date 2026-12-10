@@ -11,6 +11,7 @@ import ModelNew from '@/pages/model-new';
 import ModelDetail from '@/pages/model-detail';
 import WorkbenchPage from '@/pages/workbench';
 import ComparePage from '@/pages/compare';
+import SourcesPage from '@/pages/sources';
 import Targets from '@/pages/targets';
 import TargetDetail from '@/pages/target-detail';
 import Settings from '@/pages/settings';
@@ -26,6 +27,7 @@ function Router() {
           <Route path="/models/new" component={ModelNew} />
           <Route path="/models/:modelId/diagrams/:diagramId" component={WorkbenchPage} />
           <Route path="/models/:modelId/compare/:diagramId" component={ComparePage} />
+          <Route path="/models/:modelId/sources" component={SourcesPage} />
           <Route path="/models/:modelId" component={ModelDetail} />
           <Route path="/targets" component={Targets} />
           <Route path="/targets/:targetId" component={TargetDetail} />

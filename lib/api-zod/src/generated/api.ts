@@ -86,6 +86,7 @@ export const CreateModelResponse = zod.object({
   "name": zod.string(),
   "description": zod.string(),
   "sourceType": zod.string().nullish(),
+  "keepSampleValues": zod.boolean().optional(),
   "diagrams": zod.array(zod.object({
   "id": zod.int(),
   "modelId": zod.int(),
@@ -94,7 +95,7 @@ export const CreateModelResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed']),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -127,6 +128,7 @@ export const ImportModelResponse = zod.object({
   "name": zod.string(),
   "description": zod.string(),
   "sourceType": zod.string().nullish(),
+  "keepSampleValues": zod.boolean().optional(),
   "diagrams": zod.array(zod.object({
   "id": zod.int(),
   "modelId": zod.int(),
@@ -135,7 +137,7 @@ export const ImportModelResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed']),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -169,6 +171,7 @@ export const GetModelResponse = zod.object({
   "name": zod.string(),
   "description": zod.string(),
   "sourceType": zod.string().nullish(),
+  "keepSampleValues": zod.boolean().optional(),
   "diagrams": zod.array(zod.object({
   "id": zod.int(),
   "modelId": zod.int(),
@@ -177,7 +180,7 @@ export const GetModelResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed']),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -202,7 +205,8 @@ export const updateModelBodyNameMin = 1;
 
 export const UpdateModelBody = zod.object({
   "name": zod.string().min(updateModelBodyNameMin).optional(),
-  "description": zod.string().optional()
+  "description": zod.string().optional(),
+  "keepSampleValues": zod.boolean().optional().describe('Keep a few sample values per source field. Off clears the ones already kept.')
 })
 
 export const UpdateModelResponse = zod.object({
@@ -210,6 +214,7 @@ export const UpdateModelResponse = zod.object({
   "name": zod.string(),
   "description": zod.string(),
   "sourceType": zod.string().nullish(),
+  "keepSampleValues": zod.boolean().optional(),
   "diagrams": zod.array(zod.object({
   "id": zod.int(),
   "modelId": zod.int(),
@@ -218,7 +223,7 @@ export const UpdateModelResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed']),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -264,7 +269,7 @@ export const CreatePhysicalDiagramResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed']),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -289,7 +294,7 @@ export const GetDiagramResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed']),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -399,7 +404,7 @@ export const UpdateDiagramResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed']),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -1233,6 +1238,33 @@ export const SendArchitectMessageResponse = zod.object({
 
 
 /**
+ * @summary Stop a running physical conversion. The AI request is aborted and the diagram is marked cancelled.
+ */
+export const CancelConversionParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const CancelConversionResponse = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "kind": zod.enum(['logical', 'physical']),
+  "targetId": zod.string().nullish(),
+  "targetName": zod.string().nullish(),
+  "sourceDiagramId": zod.int().nullish(),
+  "name": zod.string(),
+  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "statusMessage": zod.string().nullish(),
+  "createdAt": zod.coerce.date().optional(),
+  "entityCount": zod.int(),
+  "relationshipCount": zod.int(),
+  "openFindingCount": zod.int(),
+  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
+  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
  * @summary Ask the architect to review the user's unreviewed edits. Call after the user pauses editing. Returns no messages if there was nothing to review or nothing worth saying.
  */
 export const ReviewDiagramChangesParams = zod.object({
@@ -1822,5 +1854,309 @@ export const TestAiSettingsResponse = zod.object({
   "message": zod.string(),
   "latencyMs": zod.int().nullish()
 })
+
+
+/**
+ * @summary Every source of a model with its tables, fields and links.
+ */
+export const ListSourcesParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const ListSourcesResponse = zod.object({
+  "modelId": zod.int(),
+  "keepSampleValues": zod.boolean(),
+  "files": zod.array(zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "kind": zod.enum(['csv', 'excel', 'ddl', 'json', 'xml']),
+  "format": zod.string().nullable(),
+  "structure": zod.enum(['stated', 'inferred', 'mixed']),
+  "bytesTotal": zod.int(),
+  "bytesRead": zod.int(),
+  "rowsRead": zod.int(),
+  "problems": zod.array(zod.object({
+  "place": zod.string(),
+  "message": zod.string()
+})),
+  "problemCount": zod.int(),
+  "version": zod.int(),
+  "tableCount": zod.int(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})),
+  "tables": zod.array(zod.object({
+  "id": zod.int(),
+  "sourceFileId": zod.int(),
+  "name": zod.string(),
+  "schemaName": zod.string().nullable(),
+  "path": zod.string().nullable(),
+  "parentTableId": zod.int().nullable(),
+  "definition": zod.string(),
+  "structure": zod.enum(['stated', 'inferred']),
+  "rowCount": zod.int().nullable(),
+  "keys": zod.array(zod.object({
+  "kind": zod.enum(['primary', 'unique']),
+  "name": zod.string().nullable(),
+  "fields": zod.array(zod.string())
+})),
+  "corrected": zod.array(zod.string()),
+  "fields": zod.array(zod.object({
+  "id": zod.int(),
+  "sourceTableId": zod.int(),
+  "name": zod.string(),
+  "ordinal": zod.int(),
+  "sourceType": zod.string(),
+  "typeOrigin": zod.enum(['declared', 'inferred']),
+  "logicalType": zod.string(),
+  "nullable": zod.boolean(),
+  "isKey": zod.boolean(),
+  "confidence": zod.number(),
+  "confidenceNote": zod.string(),
+  "samples": zod.array(zod.string()),
+  "stats": zod.union([zod.object({
+  "values": zod.int(),
+  "empty": zod.int(),
+  "distinct": zod.int(),
+  "distinctCapped": zod.boolean().optional(),
+  "minLength": zod.int().optional(),
+  "maxLength": zod.int().optional(),
+  "min": zod.string().optional(),
+  "max": zod.string().optional(),
+  "kinds": zod.record(zod.string(), zod.int()).optional()
+}),zod.null()]),
+  "definition": zod.string(),
+  "corrected": zod.array(zod.string())
+}))
+})),
+  "links": zod.array(zod.object({
+  "id": zod.int(),
+  "childTableId": zod.int(),
+  "parentTableId": zod.int(),
+  "childFieldIds": zod.array(zod.int()),
+  "parentFieldIds": zod.array(zod.int()),
+  "childTableName": zod.string(),
+  "parentTableName": zod.string(),
+  "origin": zod.enum(['declared', 'nested', 'suggested', 'user']),
+  "status": zod.enum(['suggested', 'confirmed', 'rejected']),
+  "decidedBy": zod.enum(['app', 'user']),
+  "score": zod.number(),
+  "evidence": zod.array(zod.string())
+}))
+})
+
+
+/**
+ * @summary Add one file as a source. The body is the file's bytes (or the start of a large delimited file); the query string carries fileName and, when only the start is sent, totalBytes.
+ */
+export const AddSourceParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const AddSourceResponse = zod.object({
+  "source": zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "kind": zod.enum(['csv', 'excel', 'ddl', 'json', 'xml']),
+  "format": zod.string().nullable(),
+  "structure": zod.enum(['stated', 'inferred', 'mixed']),
+  "bytesTotal": zod.int(),
+  "bytesRead": zod.int(),
+  "rowsRead": zod.int(),
+  "problems": zod.array(zod.object({
+  "place": zod.string(),
+  "message": zod.string()
+})),
+  "problemCount": zod.int(),
+  "version": zod.int(),
+  "tableCount": zod.int(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+})
+
+
+/**
+ * @summary Re-read a source from a newer version of its file (query string fileName, optional totalBytes). Returns what changed.
+ */
+export const RereadSourceParams = zod.object({
+  "sourceId": zod.coerce.number().int()
+})
+
+export const RereadSourceResponse = zod.object({
+  "source": zod.object({
+  "id": zod.int(),
+  "modelId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "kind": zod.enum(['csv', 'excel', 'ddl', 'json', 'xml']),
+  "format": zod.string().nullable(),
+  "structure": zod.enum(['stated', 'inferred', 'mixed']),
+  "bytesTotal": zod.int(),
+  "bytesRead": zod.int(),
+  "rowsRead": zod.int(),
+  "problems": zod.array(zod.object({
+  "place": zod.string(),
+  "message": zod.string()
+})),
+  "problemCount": zod.int(),
+  "version": zod.int(),
+  "tableCount": zod.int(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+}),
+  "changes": zod.array(zod.object({
+  "kind": zod.enum(['added', 'removed', 'changed']),
+  "table": zod.string(),
+  "field": zod.string().nullable(),
+  "detail": zod.string()
+})),
+  "correctionsKept": zod.array(zod.string()),
+  "correctionsLost": zod.array(zod.string())
+})
+
+
+/**
+ * @summary What removing the source would take out.
+ */
+export const GetSourceRemovePreviewParams = zod.object({
+  "sourceId": zod.coerce.number().int()
+})
+
+export const GetSourceRemovePreviewResponse = zod.object({
+  "sourceFileId": zod.int(),
+  "fileName": zod.string(),
+  "tables": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "fieldCount": zod.int()
+})),
+  "links": zod.array(zod.object({
+  "id": zod.int(),
+  "childTableId": zod.int(),
+  "parentTableId": zod.int(),
+  "childFieldIds": zod.array(zod.int()),
+  "parentFieldIds": zod.array(zod.int()),
+  "childTableName": zod.string(),
+  "parentTableName": zod.string(),
+  "origin": zod.enum(['declared', 'nested', 'suggested', 'user']),
+  "status": zod.enum(['suggested', 'confirmed', 'rejected']),
+  "decidedBy": zod.enum(['app', 'user']),
+  "score": zod.number(),
+  "evidence": zod.array(zod.string())
+}).and(zod.object({
+  "crossSource": zod.boolean()
+}))),
+  "dependents": zod.array(zod.object({
+  "kind": zod.string(),
+  "name": zod.string(),
+  "problem": zod.string()
+}))
+})
+
+
+/**
+ * @summary Remove a source. It can be restored (undo).
+ */
+export const RemoveSourceParams = zod.object({
+  "sourceId": zod.coerce.number().int()
+})
+
+export const RemoveSourceResponse = zod.void()
+
+
+/**
+ * @summary Undo removing a source.
+ */
+export const RestoreSourceParams = zod.object({
+  "sourceId": zod.coerce.number().int()
+})
+
+export const RestoreSourceResponse = zod.void()
+
+
+export const CorrectSourceTableParams = zod.object({
+  "tableId": zod.coerce.number().int()
+})
+
+export const correctSourceTableBodyNameMin = 1;
+
+
+
+export const CorrectSourceTableBody = zod.object({
+  "name": zod.string().min(correctSourceTableBodyNameMin).optional(),
+  "definition": zod.string().optional()
+})
+
+export const CorrectSourceTableResponse = zod.void()
+
+
+export const CorrectSourceFieldParams = zod.object({
+  "fieldId": zod.coerce.number().int()
+})
+
+export const correctSourceFieldBodyNameMin = 1;
+
+export const correctSourceFieldBodyLogicalTypeMin = 1;
+
+
+
+export const CorrectSourceFieldBody = zod.object({
+  "name": zod.string().min(correctSourceFieldBodyNameMin).optional(),
+  "logicalType": zod.string().min(correctSourceFieldBodyLogicalTypeMin).optional(),
+  "nullable": zod.boolean().optional(),
+  "isKey": zod.boolean().optional(),
+  "definition": zod.string().optional()
+})
+
+export const CorrectSourceFieldResponse = zod.void()
+
+
+export const CreateSourceLinkParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const createSourceLinkBodyChildFieldIdsMin = 1;
+
+export const createSourceLinkBodyParentFieldIdsMin = 1;
+
+
+
+export const CreateSourceLinkBody = zod.object({
+  "childFieldIds": zod.array(zod.int()).min(createSourceLinkBodyChildFieldIdsMin),
+  "parentFieldIds": zod.array(zod.int()).min(createSourceLinkBodyParentFieldIdsMin)
+})
+
+export const CreateSourceLinkResponse = zod.object({
+  "id": zod.int()
+})
+
+
+/**
+ * @summary Confirm or reject a link (or put it back to suggested).
+ */
+export const SetSourceLinkStatusParams = zod.object({
+  "linkId": zod.coerce.number().int()
+})
+
+export const SetSourceLinkStatusBody = zod.object({
+  "status": zod.enum(['suggested', 'confirmed', 'rejected'])
+})
+
+export const SetSourceLinkStatusResponse = zod.void()
+
+
+/**
+ * @summary Delete a link you added.
+ */
+export const DeleteSourceLinkParams = zod.object({
+  "linkId": zod.coerce.number().int()
+})
+
+export const DeleteSourceLinkResponse = zod.void()
 
 

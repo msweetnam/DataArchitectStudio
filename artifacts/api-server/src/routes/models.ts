@@ -49,6 +49,7 @@ import { isConfigured, loadAiSettings } from "../lib/ai";
 import { formatsForFamily, supportsMedallion } from "../lib/targetPacks";
 import { loadTarget, runConversion } from "../lib/architect";
 import { body, fail, intParam } from "./util";
+import { setKeepSamples } from "../lib/sources/store";
 
 const router: IRouter = Router();
 
@@ -205,8 +206,11 @@ router.patch("/models/:modelId", async (req, res): Promise<void> => {
   const input = body(UpdateModelBody, req, res);
   if (!input) return;
   if (!id) return fail(res, 404, "Model not found");
-  const [m] = await db.update(modelsTable).set(input).where(eq(modelsTable.id, id)).returning();
+  const { keepSampleValues, ...rest } = input;
+  const [m] = await db.select({ id: modelsTable.id }).from(modelsTable).where(eq(modelsTable.id, id));
   if (!m) return fail(res, 404, "Model not found");
+  if (Object.keys(rest).length) await db.update(modelsTable).set(rest).where(eq(modelsTable.id, id));
+  if (keepSampleValues !== undefined) await setKeepSamples(id, keepSampleValues);
   res.json(UpdateModelResponse.parse(await getModelDetail(id)));
 });
 

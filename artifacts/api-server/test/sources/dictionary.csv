@@ -1,0 +1,4 @@
+Table Name,Column Name,Data Type,Length,Nullable,Primary Key,Description
+supplier,supplier_code,varchar,10,N,Y,Supplier code
+supplier,supplier_name,varchar,100,N,N,Trading name
+supplier,country,char,2,Y,N,ISO country

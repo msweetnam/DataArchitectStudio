@@ -14,6 +14,8 @@ export const modelsTable = pgTable("models", {
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
   sourceType: text("source_type"),
+  /** Keep a few sample values per source field (and send them to the AI). Off = structure and counts only. */
+  keepSampleValues: boolean("keep_sample_values").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
@@ -41,7 +43,7 @@ export const diagramsTable = pgTable("diagrams", {
   targetId: text("target_id"),
   sourceDiagramId: integer("source_diagram_id"),
   name: text("name").notNull(),
-  status: text("status").notNull().default("ready"), // ready | converting | failed
+  status: text("status").notNull().default("ready"), // ready | converting | failed | cancelled
   statusMessage: text("status_message"),
   outputFormat: text("output_format"),
   /** Physical diagrams: "single" (one consumption model) or "medallion" (bronze/silver/gold layers with tracked transformations). */

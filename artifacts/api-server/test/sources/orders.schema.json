@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "orders",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["id", "placed_on"],
+    "properties": {
+      "id": { "type": "integer" },
+      "placed_on": { "type": "string", "format": "date" },
+      "note": { "type": "string", "maxLength": 200 },
+      "lines": {
+        "type": "array",
+        "items": { "$ref": "#/$defs/line" }
+      }
+    }
+  },
+  "$defs": {
+    "line": {
+      "type": "object",
+      "required": ["sku", "qty"],
+      "properties": {
+        "sku": { "type": "string", "maxLength": 20 },
+        "qty": { "type": "integer" },
+        "price": { "type": "number" }
+      }
+    }
+  }
+}

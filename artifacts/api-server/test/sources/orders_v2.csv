@@ -1,0 +1,9 @@
+order_id,customer_id,order_date,status,total_amount,channel
+1001,1,2024-05-01,shipped,120.50,web
+1002,2,2024-05-02,pending,80.00,store
+1003,1,2024-05-03,shipped,42.10,web
+1004,3,2024-05-04,cancelled,0.00,phone
+1005,5,2024-05-05,shipped,310.99,web
+1006,6,2024-05-06,pending,15.00,store
+1007,2,2024-05-07,shipped,77.70,web
+1008,4,2024-05-08,shipped,19.99,web

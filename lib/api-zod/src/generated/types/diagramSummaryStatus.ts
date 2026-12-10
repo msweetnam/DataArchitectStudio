@@ -13,4 +13,5 @@ export const DiagramSummaryStatus = {
   ready: 'ready',
   converting: 'converting',
   failed: 'failed',
+  cancelled: 'cancelled',
 } as const;

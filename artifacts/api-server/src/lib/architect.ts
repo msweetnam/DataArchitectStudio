@@ -8,6 +8,7 @@ import {
   targetsTable,
   practicesTable,
   submodelsTable,
+  entitiesTable,
   submodelMembersTable,
   type DiagramRow,
   type ConstraintRow,
@@ -689,6 +690,28 @@ type ConversionResult = {
   transformations?: AiTransformation[];
 };
 
+/** Running conversions by physical diagram id, so the user can cancel one. */
+const runningConversions = new Map<number, AbortController>();
+
+class ConversionCancelled extends Error {
+  constructor() {
+    super("cancelled");
+  }
+}
+
+/** Stop a running conversion: abort the AI request and mark the diagram cancelled. Returns false if none was running. */
+export async function cancelConversion(physicalDiagramId: number): Promise<boolean> {
+  const ctl = runningConversions.get(physicalDiagramId);
+  const [row] = await db
+    .update(diagramsTable)
+    .set({ status: "cancelled", statusMessage: "You cancelled the conversion." })
+    .where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting")))
+    .returning();
+  ctl?.abort(new ConversionCancelled());
+  runningConversions.delete(physicalDiagramId);
+  return !!row || !!ctl;
+}
+
 export async function runConversion(opts: {
   physicalDiagramId: number;
   logicalDiagramId: number;
@@ -698,6 +721,11 @@ export async function runConversion(opts: {
 }): Promise<void> {
   const { physicalDiagramId, logicalDiagramId, target } = opts;
   const log = logger.child({ physicalDiagramId, target: target.id });
+  const ctl = new AbortController();
+  runningConversions.set(physicalDiagramId, ctl);
+  const checkCancelled = () => {
+    if (ctl.signal.aborted) throw new ConversionCancelled();
+  };
   try {
     const d = (await getDiagramRow(physicalDiagramId))!;
     const logical = await loadDiagramGraph(logicalDiagramId);
@@ -734,7 +762,8 @@ Every column must be listed (including foreign key columns). If you set partitio
       const msg = n ? `Drafted ${n} table${n === 1 ? "" : "s"} so far` : "Planning the design";
       void db.update(diagramsTable).set({ statusMessage: msg }).where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting"))).catch(() => {});
     };
-    const text = await complete({ system, prompt, maxOutputTokens: medallion ? 64000 : 32000, onProgress });
+    const text = await complete({ system, prompt, maxOutputTokens: medallion ? 64000 : 32000, onProgress, abortSignal: ctl.signal });
+    checkCancelled();
     const parsed = extractJson<ConversionResult>(text);
     if (!parsed?.tables?.length) {
       log.warn({ preview: text.slice(0, 400) }, "Architect returned no usable tables");
@@ -804,6 +833,7 @@ Every column must be listed (including foreign key columns). If you set partitio
     }));
 
     const layout = medallion ? medallionPositions(tables, rels) : null;
+    checkCancelled();
     const res = await persistGraph(physicalDiagramId, tables, rels, layout?.main);
     const g = await loadDiagramGraph(physicalDiagramId);
     let transformCount = 0;
@@ -836,22 +866,36 @@ Every column must be listed (including foreign key columns). If you set partitio
       `Recorded ${(parsed.decisions ?? []).length} design decisions`,
       ...(medallion ? [`Recorded ${transformCount} layer-to-layer transformations`] : []),
     ]);
-    await db
+    const [finished] = await db
       .update(diagramsTable)
       .set({ status: "ready", statusMessage: null, lastSyncedAt: new Date() })
-      .where(eq(diagramsTable.id, physicalDiagramId));
+      .where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting")))
+      .returning();
+    if (!finished) {
+      // cancelled while the result was being saved: leave the diagram empty, as cancelled
+      await db.delete(entitiesTable).where(eq(entitiesTable.diagramId, physicalDiagramId));
+      await db.delete(submodelsTable).where(eq(submodelsTable.diagramId, physicalDiagramId));
+      await db.delete(transformationsTable).where(eq(transformationsTable.diagramId, physicalDiagramId));
+      return;
+    }
     // compare only runs on ready diagrams, so link constraints the architect left without a source afterwards
     await relinkConstraints(physicalDiagramId);
     await runLint((await getDiagramRow(physicalDiagramId))!, target.family);
     log.info({ tables: res.entityCount }, "Conversion complete");
   } catch (err) {
+    if (ctl.signal.aborted) {
+      log.info("Conversion cancelled by the user");
+      return;
+    }
     const { describeAiError } = await import("./ai");
     const message = describeAiError(err);
     log.error({ err }, "Conversion failed");
     await db
       .update(diagramsTable)
       .set({ status: "failed", statusMessage: message })
-      .where(eq(diagramsTable.id, physicalDiagramId));
+      .where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting")));
+  } finally {
+    if (runningConversions.get(physicalDiagramId) === ctl) runningConversions.delete(physicalDiagramId);
   }
 }
 
