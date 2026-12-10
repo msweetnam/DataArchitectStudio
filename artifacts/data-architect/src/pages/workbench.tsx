@@ -499,9 +499,11 @@ function Workbench() {
                         <div className="w-[380px]">
                           <div className="eyebrow mb-2">{d.diagram.targetName} architect</div>
                           <div className="font-cond text-[22px] font-semibold leading-tight">Designing the physical model</div>
-                          <p className="text-muted-foreground text-[12.5px] mt-1">Mapping types, choosing keys, applying platform practices{d.diagram.statusMessage ? `. ${d.diagram.statusMessage}` : "."} This usually takes under a minute.</p>
+                          <p className="text-muted-foreground text-[12.5px] mt-1">
+                            {d.diagram.architecture === "medallion" ? "Designing bronze, silver and gold layers with their transformations. This usually takes 3 to 6 minutes." : "Mapping types, choosing keys, applying platform practices. This usually takes 1 to 2 minutes."} Keep this page open until it finishes.
+                          </p>
                           <div className="relative h-[2px] bg-border overflow-hidden mt-4"><div className="scanbar absolute inset-y-0 w-1/3 bg-primary" /></div>
-                          <div className="mt-2 font-mono text-[10.5px] text-muted-foreground">{entities.length} tables drafted so far</div>
+                          <ConversionProgress startedAt={d.diagram.createdAt} message={d.diagram.statusMessage} />
                         </div>
                       </div>
                     ) : status === "failed" && entities.length === 0 ? (
@@ -678,5 +680,20 @@ export default function WorkbenchPage() {
     <ReactFlowProvider>
       <Workbench />
     </ReactFlowProvider>
+  );
+}
+
+/** Elapsed time and the server's latest progress line while a conversion runs. */
+function ConversionProgress({ startedAt, message }: { startedAt?: string; message?: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const secs = startedAt ? Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000)) : null;
+  const clock = secs == null ? "" : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+  const line = message && !/is designing the physical model/.test(message) ? message : "Planning the design";
+  return (
+    <div className="mt-2 flex justify-between font-mono text-[10.5px] text-muted-foreground" data-testid="text-conversion-progress">
+      <span>{line}</span>
+      {clock && <span>{clock} elapsed</span>}
+    </div>
   );
 }

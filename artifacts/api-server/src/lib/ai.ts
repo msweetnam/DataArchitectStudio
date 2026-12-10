@@ -118,6 +118,8 @@ export async function complete(opts: {
   system: string;
   prompt: string;
   maxOutputTokens?: number;
+  /** Called with the text generated so far, at most every few seconds. */
+  onProgress?: (textSoFar: string) => void;
 }): Promise<string> {
   const model = await getLanguageModel();
   // Stream so long generations (large conversions) don't hit idle timeouts.
@@ -134,7 +136,15 @@ export async function complete(opts: {
   });
   let text = "";
   try {
-    text = await result.text;
+    if (opts.onProgress) {
+      let last = 0;
+      for await (const chunk of result.textStream) {
+        text += chunk;
+        if (Date.now() - last > 3000) { last = Date.now(); opts.onProgress(text); }
+      }
+    } else {
+      text = await result.text;
+    }
   } catch (err) {
     throw streamError ?? err;
   }

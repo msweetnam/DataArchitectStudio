@@ -725,7 +725,16 @@ Return JSON with this shape:
 }
 Every column must be listed (including foreign key columns). Carry logical alternate keys (AK), indexes (IE) and table checks into "keys" using physical column names, adapting them to what ${target.name} supports, and add indexes your practices call for. Column-level allowed values and checks are copied from the source attribute automatically. Record 6-25 decisions covering the important choices (type mappings with precision implications, keys, naming changes, SCD, partitioning, denormalization). Only add findings for genuine open questions.${medallion ? " Bronze tables have no relationships. Relationships stay within one layer (silver entity relationships, gold fact -> dimension). Keep the summary focused on the layer design and the key transformations." : ""}`;
 
-    const text = await complete({ system, prompt, maxOutputTokens: medallion ? 64000 : 32000 });
+    // Report progress while the architect writes: count the tables it has started so far.
+    let lastCount = -1;
+    const onProgress = (soFar: string) => {
+      const n = (soFar.match(/"role"\s*:/g) ?? []).length;
+      if (n === lastCount) return;
+      lastCount = n;
+      const msg = n ? `Drafted ${n} table${n === 1 ? "" : "s"} so far` : "Planning the design";
+      void db.update(diagramsTable).set({ statusMessage: msg }).where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting"))).catch(() => {});
+    };
+    const text = await complete({ system, prompt, maxOutputTokens: medallion ? 64000 : 32000, onProgress });
     const parsed = extractJson<ConversionResult>(text);
     if (!parsed?.tables?.length) {
       log.warn({ preview: text.slice(0, 400) }, "Architect returned no usable tables");

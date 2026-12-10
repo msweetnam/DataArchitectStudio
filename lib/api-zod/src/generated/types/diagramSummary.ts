@@ -23,6 +23,7 @@ export interface DiagramSummary {
   status: DiagramSummaryStatus;
   /** @nullable */
   statusMessage?: string | null;
+  createdAt?: Date;
   entityCount: number;
   relationshipCount: number;
   openFindingCount: number;

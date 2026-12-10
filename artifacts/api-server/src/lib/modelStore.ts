@@ -186,6 +186,7 @@ export async function summarizeDiagram(d: DiagramRow, names?: Map<string, string
     name: d.name,
     status: d.status as "ready",
     statusMessage: d.statusMessage,
+    createdAt: d.createdAt,
     entityCount,
     relationshipCount,
     openFindingCount,

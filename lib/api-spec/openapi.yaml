@@ -1264,6 +1264,7 @@ components:
           type: string
           enum: [ready, converting, failed]
         statusMessage: { type: ["string", "null"] }
+        createdAt: { type: string, format: date-time }
         entityCount: { type: integer }
         relationshipCount: { type: integer }
         openFindingCount: { type: integer }
