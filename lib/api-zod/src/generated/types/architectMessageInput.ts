@@ -14,4 +14,6 @@ export interface ArchitectMessageInput {
      * @nullable
      */
   focusEntityId?: number | null;
+  /** Several entities selected together (lasso); the chat focuses on all of them */
+  focusEntityIds?: number[];
 }

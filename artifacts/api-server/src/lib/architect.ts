@@ -849,15 +849,19 @@ Every column must be listed (including foreign key columns). Carry logical alter
 /** Recreate the logical diagram's submodels on the physical diagram, mapping tables via sourceEntityId. */
 async function copySubmodels(logicalDiagramId: number, physicalDiagramId: number, physicalEntities: EntityRow[]) {
   const subs = await listSubmodels(logicalDiagramId);
-  for (const s of subs) {
+  const newId = new Map<number, number>();
+  // parents before children so each child can point at its copied parent
+  const depth = (s: (typeof subs)[number]): number => { let d = 0; let p = s.parentId; while (p != null && d < 50) { d++; p = subs.find((x) => x.id === p)?.parentId ?? null; } return d; };
+  for (const s of [...subs].sort((a, b) => depth(a) - depth(b))) {
     const members = s.members.flatMap((m) =>
       physicalEntities.filter((e) => e.sourceEntityId === m.entityId).map((e) => ({ entityId: e.id, x: e.x, y: e.y })),
     );
     if (!members.length) continue;
     const [ns] = await db
       .insert(submodelsTable)
-      .values({ diagramId: physicalDiagramId, name: s.name, definition: s.definition, sourceSubmodelId: s.id })
+      .values({ diagramId: physicalDiagramId, name: s.name, definition: s.definition, sourceSubmodelId: s.id, parentId: s.parentId != null ? newId.get(s.parentId) ?? null : null })
       .returning();
+    newId.set(s.id, ns!.id);
     await db.insert(submodelMembersTable).values(members.map((m) => ({ ...m, submodelId: ns!.id })));
   }
 }
@@ -877,7 +881,7 @@ function logicalSystem() {
   return `You are a senior data modeler helping with a LOGICAL data model in Data Architect Studio, an ER/Studio-style modeling tool. Focus on business entities, keys, normalization (3NF), relationships, clear definitions, and platform-neutral logical types (Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID). Be concise and use Markdown. Respond with a single JSON object only.`;
 }
 
-export async function chat(diagramId: number, content: string, focusEntityId: number | null) {
+export async function chat(diagramId: number, content: string, focusEntityIds: number[]) {
   const d = (await getDiagramRow(diagramId))!;
   const ctx = await contextFor(d);
   const userMsg = await addMessage(diagramId, "user", content);
@@ -898,7 +902,7 @@ export async function chat(diagramId: number, content: string, focusEntityId: nu
     .where(eq(decisionsTable.diagramId, diagramId))
     .orderBy(desc(decisionsTable.id))
     .limit(40);
-  const focus = focusEntityId ? g.entities.find((e) => e.id === focusEntityId) : undefined;
+  const focus = g.entities.filter((e) => focusEntityIds.includes(e.id));
 
   const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : logicalSystem();
   const prompt = `CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
@@ -907,7 +911,7 @@ ${await transformationContext(d, g)}
 ${decisions.length ? `DECISIONS YOU RECORDED EARLIER:\n${decisions.map((x) => `- ${x.objectName}: ${x.title}`).join("\n")}\n` : ""}
 CONVERSATION SO FAR:
 ${history.map((m) => `[${m.role}] ${m.content}`).join("\n\n") || "(none)"}
-${focus ? `\nThe user currently has table ${focus.name} selected.` : ""}
+${focus.length === 1 ? `\nThe user currently has table ${focus[0]!.name} selected.` : focus.length > 1 ? `\nThe user selected these tables together; treat them as the focus of this message (e.g. "these" or "them" means this set): ${focus.map((e) => e.name).join(", ")}.` : ""}
 
 USER: ${content}
 

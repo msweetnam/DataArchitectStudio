@@ -475,6 +475,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Submodel" }
 
+  /diagrams/{diagramId}/copy-entities:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: copyEntities
+      tags: [diagrams]
+      summary: Copy tables (with columns, keys and the relationships among them) into another diagram
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CopyEntitiesInput" }
+      responses:
+        "200":
+          description: Copied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CopyEntitiesResult" }
+
   /submodels/{submodelId}:
     parameters:
       - name: submodelId
@@ -498,7 +520,7 @@ paths:
     delete:
       operationId: deleteSubmodel
       tags: [diagrams]
-      summary: Delete the submodel view only; entities stay in the diagram
+      summary: Delete the submodel view only; entities stay in the diagram and child submodels move up to its parent
       responses:
         "204":
           description: Deleted
@@ -1650,10 +1672,11 @@ components:
 
     Submodel:
       type: object
-      required: [id, diagramId, name, definition, members]
+      required: [id, diagramId, parentId, name, definition, members]
       properties:
         id: { type: integer }
         diagramId: { type: integer }
+        parentId: { type: ["integer", "null"], description: "Parent submodel; null means a direct child of the main diagram" }
         name: { type: string }
         definition: { type: string }
         layer:
@@ -1671,9 +1694,34 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         definition: { type: string }
+        parentId: { type: ["integer", "null"] }
         entityIds:
           type: array
           items: { type: integer }
+
+    CopyEntitiesInput:
+      type: object
+      required: [entityIds, targetDiagramId]
+      properties:
+        entityIds:
+          type: array
+          minItems: 1
+          items: { type: integer }
+        targetDiagramId: { type: integer }
+
+    CopyEntitiesResult:
+      type: object
+      required: [targetDiagramId, entityIds, renamed]
+      properties:
+        targetDiagramId: { type: integer }
+        entityIds:
+          type: array
+          items: { type: integer }
+          description: Ids of the new tables in the target diagram
+        renamed:
+          type: array
+          items: { type: string }
+          description: Names that clashed in the target and got a suffix, as "old -> new"
 
     SubmodelUpdate:
       type: object
@@ -1740,6 +1788,10 @@ components:
       properties:
         content: { type: string, minLength: 1 }
         focusEntityId: { type: ["integer", "null"], description: "Entity currently selected in the diagram, for context" }
+        focusEntityIds:
+          type: array
+          items: { type: integer }
+          description: Several entities selected together (lasso); the chat focuses on all of them
 
     ArchitectReply:
       type: object

@@ -11,6 +11,11 @@ import type { SubmodelMember } from './submodelMember';
 export interface Submodel {
   id: number;
   diagramId: number;
+  /**
+     * Parent submodel; null means a direct child of the main diagram
+     * @nullable
+     */
+  parentId: number | null;
   name: string;
   definition: string;
   /** Medallion diagrams only. The layer this submodel shows. */

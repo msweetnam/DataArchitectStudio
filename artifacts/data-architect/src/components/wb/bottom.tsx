@@ -49,7 +49,7 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
       "Make the change now. If you need information from me first, ask for it and change nothing.",
     ].filter(Boolean).join("\n");
     try {
-      const actions = await ask(content, f.entityId ?? null);
+      const actions = await ask(content, f.entityId ? [f.entityId] : []);
       if (actions.length && f.source !== "lint") set(f.id, "resolved");
       else if (!actions.length) toast({ title: "The architect needs more from you", description: "It made no change. See its reply in the chat." });
     } catch (e) {

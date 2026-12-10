@@ -1119,6 +1119,7 @@ export async function listSubmodels(diagramId: number) {
   return subs.map((s) => ({
     id: s.id,
     diagramId: s.diagramId,
+    parentId: s.parentId ?? null,
     name: s.name,
     definition: s.definition,
     layer: (s.layer ?? null) as "bronze" | "silver" | "gold" | null,
@@ -1132,23 +1133,3 @@ export async function getSubmodel(submodelId: number) {
   return (await listSubmodels(s.diagramId)).find((x) => x.id === submodelId) ?? null;
 }
 
-/** Add entities to a submodel, placing them at their main-diagram position. */
-export async function addSubmodelMembers(submodelId: number, diagramId: number, entityIds: number[]) {
-  if (!entityIds.length) return;
-  const ents = await db
-    .select()
-    .from(entitiesTable)
-    .where(and(eq(entitiesTable.diagramId, diagramId), inArray(entitiesTable.id, entityIds)));
-  const existing = new Set(
-    (await db.select().from(submodelMembersTable).where(eq(submodelMembersTable.submodelId, submodelId))).map((m) => m.entityId),
-  );
-  const rows = ents.filter((e) => !existing.has(e.id)).map((e) => ({ submodelId, entityId: e.id, x: e.x, y: e.y }));
-  if (rows.length) await db.insert(submodelMembersTable).values(rows);
-}
-
-export async function removeSubmodelMembers(submodelId: number, entityIds: number[]) {
-  if (!entityIds.length) return;
-  await db
-    .delete(submodelMembersTable)
-    .where(and(eq(submodelMembersTable.submodelId, submodelId), inArray(submodelMembersTable.entityId, entityIds)));
-}

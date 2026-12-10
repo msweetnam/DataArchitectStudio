@@ -10,5 +10,7 @@ export interface SubmodelInput {
   /** @minLength 1 */
   name: string;
   definition?: string;
+  /** @nullable */
+  parentId?: number | null;
   entityIds?: number[];
 }

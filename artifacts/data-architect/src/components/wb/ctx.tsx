@@ -53,7 +53,7 @@ export type Selection =
   | null;
 
 /** Sends an instruction to the architect chat; resolves with the change summaries it applied. */
-export type AskArchitect = (content: string, focusEntityId: number | null) => Promise<string[]>;
+export type AskArchitect = (content: string, focusEntityIds: number[]) => Promise<string[]>;
 
 export type WbCtx = {
   diagramId: number;
@@ -72,6 +72,18 @@ export type WbCtx = {
   activeSubmodel: Submodel | null;
   setActiveSubmodel: (id: number | null) => void;
   openDomain: (id: number | "new") => void;
+  /** Entities selected on the canvas (lasso / Shift-drag, Ctrl-click). */
+  selectedIds: number[];
+  /** Replace the canvas selection. */
+  selectNodes: (ids: number[]) => void;
+  /** Drop tables on a submodel (null = main diagram). Dropping on a parent of the open submodel removes them from it. */
+  dropOnSubmodel: (targetId: number | null, entityIds: number[]) => void;
+  /** Open the copy-to-diagram dialog for these tables. */
+  copyToDiagram: (entityIds: number[]) => void;
+  /** Delete the current canvas selection (asks first). */
+  deleteSelected: () => void;
+  /** Explorer row currently under a dragged canvas selection. */
+  dropHover: number | "main" | null;
   /** Filled in by the architect panel once it mounts. */
   askArchitect: { current: AskArchitect | null };
   architectBusy: boolean;
@@ -208,7 +220,7 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
     updateDomain: (domainId: number, data: DomainUpdate, after?: () => void) => r.current.ud.mutate({ domainId, data }, done(() => after?.(), false)),
     deleteDomain: (domainId: number, after?: () => void) => r.current.dd.mutate({ domainId }, done(() => after?.(), false)),
     createSubmodel: (data: SubmodelInput, after?: (id: number) => void) => r.current.cs.mutate({ diagramId, data }, done((x: { id: number }) => after?.(x.id), false)),
-    updateSubmodel: (submodelId: number, data: SubmodelUpdate) => r.current.us.mutate({ submodelId, data }, done(undefined, false)),
+    updateSubmodel: (submodelId: number, data: SubmodelUpdate, after?: () => void) => r.current.us.mutate({ submodelId, data }, done(() => after?.(), false)),
     deleteSubmodel: (submodelId: number, after?: () => void) => r.current.ds.mutate({ submodelId }, done(() => after?.(), false)),
   };
 }

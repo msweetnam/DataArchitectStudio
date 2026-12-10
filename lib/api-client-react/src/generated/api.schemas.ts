@@ -286,6 +286,11 @@ export interface SubmodelMember {
 export interface Submodel {
   id: number;
   diagramId: number;
+  /**
+     * Parent submodel; null means a direct child of the main diagram
+     * @nullable
+     */
+  parentId: number | null;
   name: string;
   definition: string;
   /** Medallion diagrams only. The layer this submodel shows. */
@@ -649,7 +654,23 @@ export interface SubmodelInput {
   /** @minLength 1 */
   name: string;
   definition?: string;
+  /** @nullable */
+  parentId?: number | null;
   entityIds?: number[];
+}
+
+export interface CopyEntitiesInput {
+  /** @minItems 1 */
+  entityIds: number[];
+  targetDiagramId: number;
+}
+
+export interface CopyEntitiesResult {
+  targetDiagramId: number;
+  /** Ids of the new tables in the target diagram */
+  entityIds: number[];
+  /** Names that clashed in the target and got a suffix, as "old -> new" */
+  renamed: string[];
 }
 
 export interface SubmodelUpdate {
@@ -749,6 +770,8 @@ export interface ArchitectMessageInput {
      * @nullable
      */
   focusEntityId?: number | null;
+  /** Several entities selected together (lasso); the chat focuses on all of them */
+  focusEntityIds?: number[];
 }
 
 export interface ArchitectReply {

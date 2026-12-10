@@ -38,6 +38,8 @@ export * from './constraint';
 export * from './constraintInput';
 export * from './constraintKind';
 export * from './constraintUpdate';
+export * from './copyEntitiesInput';
+export * from './copyEntitiesResult';
 export * from './dashboardSummary';
 export * from './dashboardSummaryDiagramsByTargetItem';
 export * from './decision';

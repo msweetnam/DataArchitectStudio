@@ -43,6 +43,8 @@ import type {
   Constraint,
   ConstraintInput,
   ConstraintUpdate,
+  CopyEntitiesInput,
+  CopyEntitiesResult,
   DashboardSummary,
   Decision,
   Diagram,
@@ -2366,6 +2368,79 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getCreateSubmodelMutationOptions(options), queryClient);
     }
 
+export const getCopyEntitiesUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/copy-entities`
+}
+
+/**
+ * @summary Copy tables (with columns, keys and the relationships among them) into another diagram
+ */
+export const copyEntities = async (diagramId: number,
+    copyEntitiesInput: CopyEntitiesInput, options?: Parameters<typeof customFetch>[1]): Promise<CopyEntitiesResult> => {
+
+  return customFetch<CopyEntitiesResult>(getCopyEntitiesUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(copyEntitiesInput)
+  }
+);}
+
+
+
+
+
+export const getCopyEntitiesMutationKey = () => ['copyEntities'] as const;
+
+export const getCopyEntitiesMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof copyEntities>>, TError,CopyEntitiesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof copyEntities>>, TError,CopyEntitiesMutationVariables, TContext> => {
+
+const mutationKey = getCopyEntitiesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof copyEntities>>, CopyEntitiesMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  copyEntities(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CopyEntitiesMutationResult = NonNullable<Awaited<ReturnType<typeof copyEntities>>>
+    export type CopyEntitiesMutationBody = BodyType<CopyEntitiesInput>
+    export type CopyEntitiesMutationError = ErrorType<unknown>
+    export type CopyEntitiesMutationVariables = {diagramId: number;data: BodyType<CopyEntitiesInput>}
+
+    /** @summary Copy tables (with columns, keys and the relationships among them) into another diagram */
+export const useCopyEntities = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof copyEntities>>, TError,CopyEntitiesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof copyEntities>>,
+        TError,
+        CopyEntitiesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCopyEntitiesMutationOptions(options), queryClient);
+    }
+
 export const getUpdateSubmodelUrl = (submodelId: number,) => {
 
 
@@ -2444,7 +2519,7 @@ export const getDeleteSubmodelUrl = (submodelId: number,) => {
 }
 
 /**
- * @summary Delete the submodel view only; entities stay in the diagram
+ * @summary Delete the submodel view only; entities stay in the diagram and child submodels move up to its parent
  */
 export const deleteSubmodel = async (submodelId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
 
@@ -2495,7 +2570,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteSubmodelMutationError = ErrorType<unknown>
     export type DeleteSubmodelMutationVariables = {submodelId: number}
 
-    /** @summary Delete the submodel view only; entities stay in the diagram */
+    /** @summary Delete the submodel view only; entities stay in the diagram and child submodels move up to its parent */
 export const useDeleteSubmodel = <TError = ErrorType<unknown>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSubmodel>>, TError,DeleteSubmodelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<

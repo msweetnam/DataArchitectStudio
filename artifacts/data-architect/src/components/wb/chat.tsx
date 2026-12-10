@@ -25,7 +25,7 @@ function Thinking({ label }: { label: string }) {
 }
 
 export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: { targetName: string; entities: Entity[]; reviewing: boolean; onApplied: () => void }) {
-  const { diagramId, selection, select, askArchitect, setArchitectBusy } = useWb();
+  const { diagramId, selection, select, askArchitect, setArchitectBusy, selectedIds, focusEntity } = useWb();
   const qc = useQueryClient();
   const [tab, setTab] = useState<"chat" | "decisions">("chat");
   const msgs = useListArchitectMessages(diagramId, { query: { queryKey: getListArchitectMessagesQueryKey(diagramId) } });
@@ -35,18 +35,20 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
   const [pendingText, setPendingText] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const focusId = selection?.type === "entity" ? selection.id : selection?.type === "attribute" ? selection.entityId : null;
-  const focusName = entities.find((e) => e.id === focusId)?.name;
+  // A lasso / multi-selection becomes the chat's focus; otherwise the single selected table.
+  const focusIds = selectedIds.length > 1 ? selectedIds : focusId ? [focusId] : [];
+  const focusEnts = focusIds.map((id) => entities.find((e) => e.id === id)).filter((e): e is Entity => !!e);
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [msgs.data?.length, pendingText, reviewing, tab]);
 
   useEffect(() => setArchitectBusy(send.isPending), [send.isPending, setArchitectBusy]);
 
   /** Send an instruction and return the change summaries the architect applied. */
-  const ask = async (c: string, focusEntityId: number | null): Promise<string[]> => {
+  const ask = async (c: string, focusEntityIds: number[]): Promise<string[]> => {
     setTab("chat");
     setPendingText(c);
     try {
-      const once = () => send.mutateAsync({ diagramId, data: { content: c, focusEntityId } });
+      const once = () => send.mutateAsync({ diagramId, data: { content: c, focusEntityId: focusEntityIds.length === 1 ? focusEntityIds[0]! : null, focusEntityIds } });
       // A dropped connection (e.g. the server restarting) gets one retry after a short wait.
       const r = await once().catch(async (e) => {
         if (!isNetworkError(e)) throw e;
@@ -73,7 +75,7 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
     const c = text.trim();
     if (!c || send.isPending) return;
     setText("");
-    ask(c, focusId).catch(() => {});
+    ask(c, focusIds).catch(() => {});
   };
 
   return (
@@ -121,9 +123,13 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
             <div ref={endRef} />
           </div>
           <div className="border-t p-2">
-            {focusName && (
-              <div className="text-[10.5px] font-mono text-muted-foreground mb-1 flex items-center gap-1">
-                context: <button className="text-primary" onClick={() => focusId && select({ type: "entity", id: focusId })}>{focusName}</button>
+            {focusEnts.length > 0 && (
+              <div className="text-[10.5px] font-mono text-muted-foreground mb-1 flex items-center gap-1 flex-wrap" data-testid="chat-focus" title={focusEnts.length > 1 ? "The architect treats these selected tables as the subject of your message" : undefined}>
+                {focusEnts.length > 1 ? `focus · ${focusEnts.length} tables:` : "context:"}
+                {focusEnts.slice(0, 6).map((e) => (
+                  <button key={e.id} className="text-primary hover:underline" onClick={() => (focusEnts.length > 1 ? focusEntity(e.id) : select({ type: "entity", id: e.id }))}>{e.name}</button>
+                ))}
+                {focusEnts.length > 6 && <span>+{focusEnts.length - 6} more</span>}
               </div>
             )}
             <div className="flex items-end gap-1.5 border bg-card rounded-sm focus-within:border-foreground">

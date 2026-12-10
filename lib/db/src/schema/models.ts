@@ -131,6 +131,8 @@ export const submodelsTable = pgTable("diagram_submodels", {
   sourceSubmodelId: integer("source_submodel_id"),
   /** Medallion diagrams: the layer this submodel shows (bronze | silver | gold). */
   layer: text("layer"),
+  /** Nested submodels: the parent always holds every table of its children. Null = child of the main diagram. */
+  parentId: integer("parent_id"),
 });
 
 export const submodelMembersTable = pgTable("diagram_submodel_members", {

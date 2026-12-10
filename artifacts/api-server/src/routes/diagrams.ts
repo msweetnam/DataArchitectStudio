@@ -22,7 +22,16 @@ import {
   UpdateTransformationBody,
   UpdateTransformationResponse,
 } from "@workspace/api-zod";
-import { listTransformations, serializeTransformation } from "../lib/medallion";
+import { listTransformations, serializeTransformation, addToLayerSubmodel } from "../lib/medallion";
+import { copyEntities, CopyError } from "../lib/copyEntities";
+import {
+  addToSubmodel,
+  removeFromSubmodel,
+  createSubmodel as createSubmodelTree,
+  deleteSubmodel as deleteSubmodelTree,
+  lockedLayerOf,
+  SubmodelRuleError,
+} from "../lib/submodels";
 import {
   GetDiagramResponse,
   UpdateDiagramBody,
@@ -56,6 +65,8 @@ import {
   UpdateConstraintBody,
   UpdateConstraintResponse,
   CreateSubmodelBody,
+  CopyEntitiesBody,
+  CopyEntitiesResponse,
   CreateSubmodelResponse,
   UpdateSubmodelBody,
   UpdateSubmodelResponse,
@@ -85,8 +96,6 @@ import {
   deleteConstraint,
   serializeConstraint,
   getSubmodel,
-  addSubmodelMembers,
-  removeSubmodelMembers,
 } from "../lib/modelStore";
 import { runLint } from "../lib/lint";
 import { generate } from "../lib/generators";
@@ -185,13 +194,15 @@ router.post("/diagrams/:diagramId/entities", async (req, res): Promise<void> => 
   const [sm] = submodelId
     ? await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, submodelId), eq(submodelsTable.diagramId, id)))
     : [];
-  // a table created inside a medallion layer view belongs to that layer
-  if (sm?.layer) {
-    entityInput.options = { ...(entityInput.options ?? {}), layer: sm.layer };
-    entityInput.schemaName = entityInput.schemaName ?? sm.layer;
+  // a table created inside a medallion layer view (or a submodel nested under one) belongs to that layer
+  const lock = sm ? await lockedLayerOf(sm.id) : null;
+  if (lock) {
+    entityInput.options = { ...(entityInput.options ?? {}), layer: lock };
+    entityInput.schemaName = entityInput.schemaName ?? lock;
   }
   const r = await createEntity(id, entityInput, "user");
-  if (sm) await addSubmodelMembers(sm.id, id, [r.entity.id]);
+  if (lock) await addToLayerSubmodel(id, r.entity);
+  if (sm) await addToSubmodel(sm.id, [r.entity.id]);
   await relint(id);
   res.status(201).json(CreateEntityResponse.parse(await entityPayload(r.entity.id)));
 });
@@ -300,12 +311,13 @@ router.post("/diagrams/:diagramId/submodels", async (req, res): Promise<void> =>
   const input = body(CreateSubmodelBody, req, res);
   if (!input) return;
   if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
-  const [sm] = await db
-    .insert(submodelsTable)
-    .values({ diagramId: id, name: input.name, definition: input.definition ?? "" })
-    .returning();
-  await addSubmodelMembers(sm!.id, id, input.entityIds ?? []);
-  res.status(201).json(CreateSubmodelResponse.parse(await getSubmodel(sm!.id)));
+  try {
+    const sm = await createSubmodelTree(id, input);
+    res.status(201).json(CreateSubmodelResponse.parse(await getSubmodel(sm.id)));
+  } catch (e) {
+    if (e instanceof SubmodelRuleError) return fail(res, 400, e.message);
+    throw e;
+  }
 });
 
 router.patch("/submodels/:submodelId", async (req, res): Promise<void> => {
@@ -316,14 +328,34 @@ router.patch("/submodels/:submodelId", async (req, res): Promise<void> => {
   if (!sm) return fail(res, 404, "Submodel not found");
   const { addEntityIds, removeEntityIds, ...fields } = input;
   if (Object.keys(fields).length) await db.update(submodelsTable).set(fields).where(eq(submodelsTable.id, sm.id));
-  await addSubmodelMembers(sm.id, sm.diagramId, addEntityIds ?? []);
-  await removeSubmodelMembers(sm.id, removeEntityIds ?? []);
+  try {
+    await addToSubmodel(sm.id, addEntityIds ?? []);
+  } catch (e) {
+    if (e instanceof SubmodelRuleError) return fail(res, 400, e.message);
+    throw e;
+  }
+  await removeFromSubmodel(sm.id, removeEntityIds ?? []);
   res.json(UpdateSubmodelResponse.parse(await getSubmodel(sm.id)));
+});
+
+router.post("/diagrams/:diagramId/copy-entities", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(CopyEntitiesBody, req, res);
+  if (!input) return;
+  if (!id) return fail(res, 404, "Diagram not found");
+  try {
+    const r = await copyEntities(id, input.targetDiagramId, input.entityIds);
+    await relint(input.targetDiagramId);
+    res.json(CopyEntitiesResponse.parse(r));
+  } catch (e) {
+    if (e instanceof CopyError) return fail(res, 400, e.message);
+    throw e;
+  }
 });
 
 router.delete("/submodels/:submodelId", async (req, res): Promise<void> => {
   const id = intParam(req, "submodelId");
-  const [sm] = id ? await db.delete(submodelsTable).where(eq(submodelsTable.id, id)).returning() : [];
+  const sm = id ? await deleteSubmodelTree(id) : null;
   if (!sm) return fail(res, 404, "Submodel not found");
   res.status(204).end();
 });
@@ -494,7 +526,7 @@ router.post("/diagrams/:diagramId/messages", async (req, res): Promise<void> => 
   if (!input) return;
   if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
   try {
-    const r = await chat(id, input.content, input.focusEntityId ?? null);
+    const r = await chat(id, input.content, input.focusEntityIds?.length ? input.focusEntityIds : input.focusEntityId ? [input.focusEntityId] : []);
     res.json(
       SendArchitectMessageResponse.parse({ messages: r.messages, appliedChanges: r.changes.map((c) => serializeChange(c)) }),
     );

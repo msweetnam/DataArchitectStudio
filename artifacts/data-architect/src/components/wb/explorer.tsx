@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { ChevronRight, Plus, Trash2, Table2, GitBranch, Search, Layers, Shapes } from "lucide-react";
+import { ChevronRight, Plus, Trash2, Table2, GitBranch, Search, Layers, Shapes, Copy, FolderMinus, FolderInput } from "lucide-react";
 import type { Entity, Relationship } from "@workspace/api-client-react";
 import { useWb } from "./ctx";
+import { submodelTree, LAYER_DOT, MoveTargets } from "./selection";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 function Rename({ value, onCommit, onDone, testId }: { value: string; onCommit: (v: string) => void; onDone: () => void; testId: string }) {
   const [v, setV] = useState(value);
@@ -19,14 +21,44 @@ function Rename({ value, onCommit, onDone, testId }: { value: string; onCommit: 
   );
 }
 
-export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }: { entities: Entity[]; relationships: Relationship[]; onAddEntity: () => void; onNewSubmodel: () => void }) {
-  const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain } = useWb();
+const DRAG_TYPE = "application/x-da-entities";
+
+export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }: { entities: Entity[]; relationships: Relationship[]; onAddEntity: () => void; onNewSubmodel: (parentId: number | null) => void }) {
+  const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain, selectedIds, selectNodes, dropOnSubmodel, dropHover, copyToDiagram } = useWb();
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [dragOver, setDragOver] = useState<number | "main" | null>(null);
+  const tree = submodelTree(submodels);
+  const subById = new Map(submodels.map((x) => [x.id, x]));
+  const hiddenByCollapse = (s: { parentId?: number | null }) => {
+    let p = s.parentId;
+    let guard = 0;
+    while (p != null && guard++ < 50) { if (collapsed.has(p)) return true; p = subById.get(p)?.parentId; }
+    return false;
+  };
+  // Explorer rows are drop targets for tables dragged from the list (HTML drag) or from the canvas (data-drop-submodel).
+  const dropProps = (id: number | null) => ({
+    "data-drop-submodel": id == null ? "main" : String(id),
+    onDragOver: (ev: React.DragEvent) => { if (ev.dataTransfer.types.includes(DRAG_TYPE)) { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; setDragOver(id ?? "main"); } },
+    onDragLeave: () => setDragOver(null),
+    onDrop: (ev: React.DragEvent) => {
+      const raw = ev.dataTransfer.getData(DRAG_TYPE);
+      setDragOver(null);
+      if (!raw) return;
+      ev.preventDefault();
+      dropOnSubmodel(id, JSON.parse(raw) as number[]);
+    },
+  });
+  const dropRing = (k: number | "main") => (dragOver === k || dropHover === k ? "outline outline-2 -outline-offset-2 outline-primary bg-primary/10" : "");
+  const multi = new Set(selectedIds.length > 1 ? selectedIds : []);
+  /** The tables a row action applies to: the whole selection when the row is part of it, else just that row. */
+  const targetsFor = (id: number) => (multi.has(id) ? [...multi] : [id]);
   const [subOpen, setSubOpen] = useState(true);
   const [domOpen, setDomOpen] = useState(true);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [relOpen, setRelOpen] = useState(true);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [menu, setMenu] = useState<{ x: number; y: number; ids: number[] } | null>(null);
   const byId = new Map(entities.map((e) => [e.id, e]));
   const ql = q.toLowerCase();
   const memberIds = activeSubmodel ? new Set(activeSubmodel.members.map((m) => m.entityId)) : null;
@@ -47,40 +79,73 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="flex-1 bg-transparent outline-none text-[12px] h-5" data-testid="input-explorer-filter" />
       </div>
       <div className="flex-1 overflow-y-auto scroll-thin py-1">
-        <div className="flex items-center pr-1.5">
-          <button onClick={() => setSubOpen(!subOpen)} className="eyebrow px-2 py-1 flex items-center gap-1 flex-1"><ChevronRight className={`w-3 h-3 ${subOpen ? "rotate-90" : ""}`} />Submodels · {submodels.length}</button>
-          <button onClick={onNewSubmodel} className="text-muted-foreground hover:text-primary" title="New submodel from the selected entities" data-testid="button-new-submodel"><Plus className="w-3 h-3" /></button>
+        <div
+          {...dropProps(null)}
+          onClick={() => setActiveSubmodel(null)}
+          className={`flex items-center gap-1.5 pl-2 pr-1.5 h-[22px] cursor-default font-semibold ${!activeSubmodel ? "bg-foreground text-background" : "hover:bg-secondary"} ${dropRing("main")}`}
+          title="The main diagram always holds every table. Drop tables here to take them out of the open submodel."
+          data-testid="tree-submodel-main"
+        >
+          <Layers className="w-3.5 h-3.5 opacity-70 shrink-0" /><span className="truncate flex-1">Main diagram</span><span className="font-mono text-[9.5px] opacity-70 font-normal">{entities.length}</span>
         </div>
-        {subOpen && (
-          <>
-            <div onClick={() => setActiveSubmodel(null)} className={`flex items-center gap-1.5 pl-3 pr-1.5 h-[20px] cursor-default ${!activeSubmodel ? "bg-foreground text-background" : "hover:bg-secondary"}`} data-testid="tree-submodel-main">
-              <Layers className="w-3 h-3 opacity-60 shrink-0" /><span className="truncate flex-1">Main diagram</span><span className="font-mono text-[9.5px] opacity-70">{entities.length}</span>
+        <div className="flex items-center pr-1.5 pl-2">
+          <button onClick={() => setSubOpen(!subOpen)} className="eyebrow pl-2 py-1 flex items-center gap-1 flex-1"><ChevronRight className={`w-3 h-3 ${subOpen ? "rotate-90" : ""}`} />Submodels · {submodels.length}</button>
+          <button onClick={() => onNewSubmodel(null)} className="text-muted-foreground hover:text-primary" title="New submodel under the main diagram (selected tables go into it)" data-testid="button-new-submodel"><Plus className="w-3 h-3" /></button>
+        </div>
+        {subOpen && tree.filter(({ sub }) => !hiddenByCollapse(sub)).map(({ sub: s, depth }) => {
+          const act = activeSubmodel?.id === s.id;
+          const kids = submodels.filter((x) => x.parentId === s.id).length;
+          return (
+            <div key={s.id} {...dropProps(s.id)} onClick={() => setActiveSubmodel(s.id)} onDoubleClick={() => setRenaming(`s${s.id}`)}
+              style={{ paddingLeft: 12 + depth * 12 }}
+              className={`group flex items-center gap-1 pr-1.5 h-[20px] cursor-default ${act ? "bg-foreground text-background" : "hover:bg-secondary"} ${dropRing(s.id)}`}
+              title={s.layer ? `${s.name} layer: only ${s.layer} tables (and submodels nested under it)` : undefined}
+              data-testid={`tree-submodel-${s.id}`}>
+              <button onClick={(ev) => { ev.stopPropagation(); setCollapsed((c) => { const n = new Set(c); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n; }); }} className={`w-3 grid place-items-center ${kids ? "" : "invisible"}`} data-testid={`button-toggle-submodel-${s.id}`}>
+                <ChevronRight className={`w-3 h-3 ${collapsed.has(s.id) ? "" : "rotate-90"}`} />
+              </button>
+              {s.layer ? <span className={`w-2 h-2 rounded-full shrink-0 ${LAYER_DOT[s.layer]}`} /> : <Layers className="w-3 h-3 opacity-60 shrink-0" />}
+              {renaming === `s${s.id}` ? (
+                <Rename value={s.name} testId={`input-rename-submodel-${s.id}`} onCommit={(v) => ops.updateSubmodel(s.id, { name: v })} onDone={() => setRenaming(null)} />
+              ) : <span className="truncate flex-1 ml-0.5">{s.name}</span>}
+              <span className="font-mono text-[9.5px] opacity-70 group-hover:hidden">{s.members.length}</span>
+              <button className="hidden group-hover:block hover:text-primary" title={`New submodel inside ${s.name} (selected tables go into it)`} onClick={(ev) => { ev.stopPropagation(); setCollapsed((c) => { const n = new Set(c); n.delete(s.id); return n; }); onNewSubmodel(s.id); }} data-testid={`button-add-child-submodel-${s.id}`}><Plus className="w-3 h-3" /></button>
+              <button className="hidden group-hover:block hover:text-destructive" title="Delete submodel (tables stay in the model; nested submodels move up)" onClick={(ev) => { ev.stopPropagation(); confirm(`Delete submodel ${s.name}? Its tables stay in the model${kids ? ` and its ${kids} nested submodel${kids === 1 ? "" : "s"} move up a level` : ""}.`, () => ops.deleteSubmodel(s.id, () => act && setActiveSubmodel(null))); }} data-testid={`button-delete-submodel-${s.id}`}><Trash2 className="w-3 h-3" /></button>
             </div>
-            {submodels.map((s) => {
-              const act = activeSubmodel?.id === s.id;
-              return (
-                <div key={s.id} onClick={() => setActiveSubmodel(s.id)} onDoubleClick={() => setRenaming(`s${s.id}`)} className={`group flex items-center gap-1.5 pl-3 pr-1.5 h-[20px] cursor-default ${act ? "bg-foreground text-background" : "hover:bg-secondary"}`} data-testid={`tree-submodel-${s.id}`}>
-                  <Layers className="w-3 h-3 opacity-60 shrink-0" />
-                  {renaming === `s${s.id}` ? (
-                    <Rename value={s.name} testId={`input-rename-submodel-${s.id}`} onCommit={(v) => ops.updateSubmodel(s.id, { name: v })} onDone={() => setRenaming(null)} />
-                  ) : <span className="truncate flex-1">{s.name}</span>}
-                  <span className="font-mono text-[9.5px] opacity-70 group-hover:hidden">{s.members.length}</span>
-                  <button className="hidden group-hover:block hover:text-destructive" title="Delete submodel (entities stay in the model)" onClick={(ev) => { ev.stopPropagation(); confirm(`Delete submodel ${s.name}? Its entities stay in the model.`, () => ops.deleteSubmodel(s.id, () => act && setActiveSubmodel(null))); }} data-testid={`button-delete-submodel-${s.id}`}><Trash2 className="w-3 h-3" /></button>
-                </div>
-              );
-            })}
-          </>
-        )}
+          );
+        })}
+        {subOpen && !submodels.length && <div className="pl-4 pr-2 text-[11px] text-muted-foreground">Group tables into subject areas. Select tables, then press +.</div>}
         <div className="eyebrow px-2 pt-3 pb-1">{isPhysical ? "Tables" : "Entities"} · {list.length}{activeSubmodel && <span className="normal-case tracking-normal"> in {activeSubmodel.name}</span>}</div>
         {list.map((e) => {
           const isOpen = open.has(e.id) || !!ql;
-          const sel = selection?.type === "entity" && selection.id === e.id;
+          const sel = (selection?.type === "entity" && selection.id === e.id) || multi.has(e.id);
           const fc = findingsByEntity.get(e.id)?.length;
           return (
             <div key={e.id}>
               <div
                 className={`group flex items-center gap-1 pl-1 pr-1.5 h-[22px] cursor-default ${sel ? "bg-foreground text-background" : "hover:bg-secondary"}`}
-                onClick={() => { select({ type: "entity", id: e.id }); focusEntity(e.id); }}
+                draggable={renaming !== `e${e.id}`}
+                onDragStart={(ev) => {
+                  const ids = targetsFor(e.id);
+                  ev.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
+                  ev.dataTransfer.effectAllowed = "move";
+                  const ghost = document.createElement("div");
+                  ghost.textContent = ids.length > 1 ? `${ids.length} ${isPhysical ? "tables" : "entities"}` : e.name;
+                  ghost.style.cssText = "position:fixed;top:-100px;padding:2px 8px;background:#121a2b;color:#fff;font:12px sans-serif;border-radius:2px";
+                  document.body.appendChild(ghost);
+                  ev.dataTransfer.setDragImage(ghost, 0, 0);
+                  setTimeout(() => ghost.remove(), 0);
+                }}
+                onContextMenu={(ev) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, ids: targetsFor(e.id) }); }}
+                onClick={(ev) => {
+                  if (ev.metaKey || ev.ctrlKey || ev.shiftKey) {
+                    const cur = new Set(selectedIds.length ? selectedIds : selection?.type === "entity" ? [selection.id] : []);
+                    if (cur.has(e.id)) cur.delete(e.id); else cur.add(e.id);
+                    selectNodes([...cur]);
+                    return;
+                  }
+                  select({ type: "entity", id: e.id }); focusEntity(e.id);
+                }}
                 onDoubleClick={() => setRenaming(`e${e.id}`)}
                 data-testid={`tree-entity-${e.id}`}
               >
@@ -143,6 +208,30 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
             <span className="font-mono text-[9.5px] text-muted-foreground w-4 text-right" title="Bound attributes">{d.usageCount}</span>
           </div>
         ))}
+        {menu && (
+          <DropdownMenu open onOpenChange={(o) => !o && setMenu(null)}>
+            <DropdownMenuTrigger asChild><span style={{ position: "fixed", left: menu.x, top: menu.y, width: 1, height: 1 }} /></DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-[200px]" data-testid="menu-entity">
+              <div className="px-2 py-1 text-[10.5px] font-mono text-muted-foreground">{menu.ids.length > 1 ? `${menu.ids.length} ${isPhysical ? "tables" : "entities"}` : entities.find((x) => x.id === menu.ids[0])?.name}</div>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger className="text-[12px]" data-testid="menu-move"><FolderInput className="w-3.5 h-3.5 mr-1.5" />Move to submodel</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="min-w-[220px] max-h-[320px] overflow-y-auto"><MoveTargets ids={menu.ids} onPick={() => setMenu(null)} /></DropdownMenuSubContent>
+              </DropdownMenuSub>
+              {activeSubmodel && (
+                <DropdownMenuItem className="text-[12px]" onSelect={() => dropOnSubmodel(activeSubmodel.parentId ?? null, menu.ids)} data-testid="menu-remove-from-submodel">
+                  <FolderMinus className="w-3.5 h-3.5 mr-1.5" />Remove from {activeSubmodel.name}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem className="text-[12px]" onSelect={() => copyToDiagram(menu.ids)} data-testid="menu-copy"><Copy className="w-3.5 h-3.5 mr-1.5" />Copy to another diagram…</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-[12px] text-destructive" data-testid="menu-delete" onSelect={() => {
+                const ids = menu.ids;
+                const label = ids.length > 1 ? `${ids.length} ${isPhysical ? "tables" : "entities"}` : entities.find((x) => x.id === ids[0])?.name ?? "";
+                confirm(`Delete ${label} from the whole model, with their relationships?`, () => { ids.forEach((id) => ops.deleteEntity(id)); select(null); });
+              }}><Trash2 className="w-3.5 h-3.5 mr-1.5" />Delete from model</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {domOpen && !domains.length && <div className="pl-3 pr-2 text-[11px] text-muted-foreground">Reusable column definitions shared across the model.</div>}
       </div>
     </div>

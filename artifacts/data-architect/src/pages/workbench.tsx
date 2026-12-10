@@ -9,6 +9,7 @@ import {
   useNodesState,
   useReactFlow,
   ConnectionMode,
+  SelectionMode,
 } from "@xyflow/react";
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -35,6 +36,7 @@ import type { Selection, WbCtx } from "@/components/wb/ctx";
 import { EntityNode, RelEdge, autoLayout, NODE_W } from "@/components/wb/er";
 import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
+import { SelectionBar, CopyDialog } from "@/components/wb/selection";
 import { Properties } from "@/components/wb/properties";
 import { DomainDialog } from "@/components/wb/domains";
 import { ArchitectPanel } from "@/components/wb/chat";
@@ -217,12 +219,36 @@ function Workbench() {
     fitted.current = false;
     setActiveSubId(id);
     setSelection(null);
-  }, [flushLayout]);
+    setNodes((ns) => ns.map((x) => (x.selected ? { ...x, selected: false } : x)));
+  }, [flushLayout, setNodes]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flushLayout(); }, [flushLayout]);
 
-  const onNodeDragStop = useCallback((_: unknown, __: Node, moved: Node[]) => {
+  // Dragging tables off the canvas onto a submodel row in the explorer drops them there (and snaps them back on the canvas).
+  const dragStart = useRef(new Map<string, { x: number; y: number }>());
+  const [dropHover, setDropHover] = useState<number | "main" | null>(null);
+  const dropTargetAt = (ev: MouseEvent | TouchEvent | { clientX: number; clientY: number }): number | "main" | null => {
+    const pt = "changedTouches" in ev ? ev.changedTouches[0] : ev;
+    if (!pt) return null;
+    const el = document.elementFromPoint(pt.clientX, pt.clientY)?.closest("[data-drop-submodel]") as HTMLElement | null;
+    const v = el?.dataset.dropSubmodel;
+    return v === "main" ? "main" : v ? Number(v) : null;
+  };
+  const onNodeDragStart = useCallback((_: unknown, __: Node, moved: Node[]) => {
+    dragStart.current = new Map(moved.map((n) => [n.id, { ...n.position }]));
+  }, []);
+  const onNodeDrag = useCallback((ev: MouseEvent | TouchEvent) => setDropHover(dropTargetAt(ev)), []);
+  const dropRef = useRef<(t: number | null, ids: number[]) => void>(() => {});
+  const onNodeDragStop = useCallback((ev: MouseEvent | TouchEvent, __: Node, moved: Node[]) => {
+    setDropHover(null);
+    const target = dropTargetAt(ev);
+    if (target !== null) {
+      const start = dragStart.current;
+      setNodes((ns) => ns.map((n) => (start.has(n.id) ? { ...n, position: start.get(n.id)! } : n)));
+      dropRef.current(target === "main" ? null : target, moved.map((n) => Number(n.id)));
+      return;
+    }
     queuePositions(moved.map((n) => ({ id: Number(n.id), x: n.position.x, y: n.position.y })));
-  }, [queuePositions]);
+  }, [queuePositions, setNodes]);
 
   const runAutoLayout = useCallback(() => {
     const sizes = new Map<string, { w: number; h: number }>();
@@ -256,12 +282,12 @@ function Workbench() {
     ops.createEntity({ name: `${base}${i}`, x, y, role: "entity", submodelId: subId }, (id) => setSelection({ type: "entity", id }));
   }, [rf, entities, isPhysical, ops, subId]);
 
-  const newSubmodel = useCallback(() => {
+  const newSubmodel = useCallback((parentId: number | null) => {
     const ids = rf.getNodes().filter((n) => n.selected).map((n) => Number(n.id));
     if (!ids.length && selection?.type === "entity") ids.push(selection.id);
     let i = submodels.length + 1;
     while (submodels.some((x) => x.name === `Submodel ${i}`)) i++;
-    ops.createSubmodel({ name: `Submodel ${i}`, entityIds: ids }, (id) => {
+    ops.createSubmodel({ name: `Submodel ${i}`, entityIds: ids, parentId }, (id) => {
       setActiveSubmodel(id);
       toast({ title: `Submodel ${i} created`, description: ids.length ? `${ids.length} entities added. Double-click it in the explorer to rename.` : "It is empty. Add entities from their properties, or press N to create one here." });
     });
@@ -275,6 +301,41 @@ function Workbench() {
   }, [undo, diagramId, invalidate, toast]);
 
   const confirm = useCallback((message: string, action: () => void) => setConfirmState({ message, action }), []);
+
+  const subById = useMemo(() => new Map(submodels.map((x) => [x.id, x])), [submodels]);
+  /** Path from the top level down to a submodel, inclusive. */
+  const pathTo = useCallback((id: number) => {
+    const out: number[] = [];
+    let cur: number | null | undefined = id;
+    while (cur != null && !out.includes(cur)) { out.unshift(cur); cur = subById.get(cur)?.parentId; }
+    return out;
+  }, [subById]);
+  const dropOnSubmodel = useCallback((targetId: number | null, ids: number[]) => {
+    if (!ids.length) return;
+    const n = ids.length === 1 ? entities.find((e) => e.id === ids[0])?.name ?? "1 table" : `${ids.length} ${isPhysical ? "tables" : "entities"}`;
+    const active = activeSubmodel?.id ?? null;
+    if (targetId === active) return;
+    // Dropping on a parent (or the main diagram) of the open submodel takes the tables out of the branch below that parent.
+    const path = active != null ? pathTo(active) : [];
+    const at = targetId == null ? -1 : path.indexOf(targetId);
+    if (active != null && (targetId == null || at >= 0)) {
+      const child = path[at + 1]!;
+      const childName = subById.get(child)?.name ?? "submodel";
+      ops.updateSubmodel(child, { removeEntityIds: ids }, () => toast({ title: `Removed ${n} from ${childName}`, description: targetId == null ? "They stay in the main diagram." : `They stay in ${subById.get(targetId)?.name}.` }));
+      return;
+    }
+    if (targetId == null) return; // already in the main diagram
+    const t = subById.get(targetId);
+    ops.updateSubmodel(targetId, { addEntityIds: ids }, () => toast({ title: `Moved ${n} to ${t?.name ?? "submodel"}`, description: t?.parentId != null ? `Also added to its parent submodels; removed from ${t.name}'s siblings.` : "Removed from its sibling submodels, if any." }));
+  }, [entities, isPhysical, activeSubmodel, pathTo, subById, ops, toast]);
+  dropRef.current = dropOnSubmodel;
+
+  const selectNodes = useCallback((ids: number[]) => {
+    const set = new Set(ids.map(String));
+    setNodes((ns) => ns.map((x) => ({ ...x, selected: set.has(x.id) })));
+    setSelection(ids.length === 1 ? { type: "entity", id: ids[0]! } : null);
+  }, [setNodes]);
+  const [copyIds, setCopyIds] = useState<number[] | null>(null);
 
   const deleteSelection = useCallback(() => {
     const selNodes = rf.getNodes().filter((n) => n.selected);
@@ -312,7 +373,7 @@ function Workbench() {
       else if (e.key === "l" || e.key === "L") k.runAutoLayout();
       else if (e.key === "f" || e.key === "F") k.rf.fitView({ padding: 0.12, duration: 250 });
       else if (e.key === "Delete" || e.key === "Backspace") k.deleteSelection();
-      else if (e.key === "Escape") setSelection(null);
+      else if (e.key === "Escape") { setSelection(null); k.rf.setNodes((ns) => ns.map((x) => (x.selected ? { ...x, selected: false } : x))); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -337,8 +398,9 @@ function Workbench() {
     return Array.from(new Set([...(isPhysical ? fromTarget : logical), ...fromModel])).slice(0, 80);
   }, [targetQ.data, entities, isPhysical]);
 
-  const ctx: WbCtx = { askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
-  const selectedCount = nodes.filter((n) => n.selected).length;
+  const selectedIds = useMemo(() => nodes.filter((n) => n.selected).map((n) => Number(n.id)), [nodes]);
+  const ctx: WbCtx = { deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
+  const selectedCount = selectedIds.length;
 
   if (diagramQ.isLoading) {
     return <div className="h-full p-3 grid grid-cols-[220px_1fr_300px] gap-3"><Skeleton className="h-full" /><Skeleton className="h-full" /><Skeleton className="h-full" /></div>;
@@ -406,7 +468,6 @@ function Workbench() {
           <ToolBtn onClick={() => rf.zoomOut({ duration: 150 })} title="Zoom out" testId="button-zoom-out"><ZoomOut className="w-3.5 h-3.5" /></ToolBtn>
           <span className="w-px h-4 bg-border mx-1" />
           <ToolBtn onClick={doUndo} title="Undo (Ctrl Z)" testId="button-undo" disabled={undo.isPending}><Undo2 className="w-3.5 h-3.5" />Undo</ToolBtn>
-          {selectedCount > 1 && <ToolBtn onClick={deleteSelection} title="Delete selected" testId="button-delete-selected"><Trash2 className="w-3.5 h-3.5" />Delete {selectedCount}</ToolBtn>}
           {isPhysical && d.diagram.sourceDiagramId && (
             <ToolBtn onClick={() => nav(`/models/${modelId}/compare/${diagramId}`)} title="Compare with the logical model and push or pull changes" testId="button-compare" disabled={status !== "ready"}>
               <ArrowLeftRight className="w-3.5 h-3.5 text-primary" />Compare
@@ -483,6 +544,8 @@ function Workbench() {
                           nodeTypes={nodeTypes}
                           edgeTypes={edgeTypes}
                           onNodesChange={onNodesChange}
+                          onNodeDragStart={onNodeDragStart}
+                          onNodeDrag={onNodeDrag}
                           onNodeDragStop={onNodeDragStop}
                           onNodeClick={onNodeClick}
                           onEdgeClick={onEdgeClick}
@@ -492,6 +555,7 @@ function Workbench() {
                           connectionLineStyle={{ stroke: "hsl(11 88% 50%)", strokeWidth: 1.5, strokeDasharray: "4 3" }}
                           deleteKeyCode={null}
                           selectionKeyCode="Shift"
+                          selectionMode={SelectionMode.Partial}
                           multiSelectionKeyCode={["Meta", "Control"]}
                           minZoom={0.1}
                           maxZoom={2.5}
@@ -505,7 +569,7 @@ function Workbench() {
                           <div className="absolute inset-0 grid place-items-center pointer-events-none">
                             <div className="text-center max-w-[300px]">
                               <div className="font-cond text-[18px] font-semibold">Empty submodel</div>
-                              <p className="text-muted-foreground text-[12px]">Add existing entities with the Submodels checkboxes in their properties, or press <kbd className="font-mono border px-1 rounded-sm bg-card">N</kbd> to create one here.</p>
+                              <p className="text-muted-foreground text-[12px]">Drag tables onto this submodel in the explorer (from the main diagram or a parent), or press <kbd className="font-mono border px-1 rounded-sm bg-card">N</kbd> to create one here.</p>
                             </div>
                           </div>
                         )}
@@ -518,6 +582,7 @@ function Workbench() {
                             </div>
                           </div>
                         )}
+                        {selectedCount > 1 && <SelectionBar ids={selectedIds} />}
                         <div className="absolute left-2 bottom-2 font-mono text-[9.5px] text-muted-foreground bg-card/80 border px-1.5 py-0.5 rounded-sm flex gap-2 pointer-events-none">
                           <span>solid identifying</span><span>dashed non-identifying</span><span>N nullable · NN not null</span>
                         </div>
@@ -550,6 +615,7 @@ function Workbench() {
       {relDialog && <RelationshipDialog open={relDialog} onOpenChange={setRelDialog} entities={entities} />}
       <GenerateDialog modelId={modelId} open={genOpen} onOpenChange={setGenOpen} />
       <DomainDialog domainId={domainEdit} onClose={() => setDomainEdit(null)} />
+      {copyIds && <CopyDialog ids={copyIds} onClose={() => setCopyIds(null)} />}
       <AlertDialog open={!!confirmState} onOpenChange={(o) => !o && setConfirmState(null)}>
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle className="text-[15px]">{confirmState?.message}</AlertDialogTitle></AlertDialogHeader>

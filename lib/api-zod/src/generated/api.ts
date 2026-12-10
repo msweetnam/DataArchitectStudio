@@ -348,6 +348,7 @@ export const GetDiagramResponse = zod.object({
   "submodels": zod.array(zod.object({
   "id": zod.int(),
   "diagramId": zod.int(),
+  "parentId": zod.int().nullable().describe('Parent submodel; null means a direct child of the main diagram'),
   "name": zod.string(),
   "definition": zod.string(),
   "layer": zod.union([zod.enum(['bronze', 'silver', 'gold']),zod.null()]).optional().describe('Medallion diagrams only. The layer this submodel shows.'),
@@ -809,12 +810,14 @@ export const createSubmodelBodyNameMin = 1;
 export const CreateSubmodelBody = zod.object({
   "name": zod.string().min(createSubmodelBodyNameMin),
   "definition": zod.string().optional(),
+  "parentId": zod.int().nullish(),
   "entityIds": zod.array(zod.int()).optional()
 })
 
 export const CreateSubmodelResponse = zod.object({
   "id": zod.int(),
   "diagramId": zod.int(),
+  "parentId": zod.int().nullable().describe('Parent submodel; null means a direct child of the main diagram'),
   "name": zod.string(),
   "definition": zod.string(),
   "layer": zod.union([zod.enum(['bronze', 'silver', 'gold']),zod.null()]).optional().describe('Medallion diagrams only. The layer this submodel shows.'),
@@ -823,6 +826,29 @@ export const CreateSubmodelResponse = zod.object({
   "x": zod.number(),
   "y": zod.number()
 }))
+})
+
+
+/**
+ * @summary Copy tables (with columns, keys and the relationships among them) into another diagram
+ */
+export const CopyEntitiesParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const copyEntitiesBodyEntityIdsMin = 1;
+
+
+
+export const CopyEntitiesBody = zod.object({
+  "entityIds": zod.array(zod.int()).min(copyEntitiesBodyEntityIdsMin),
+  "targetDiagramId": zod.int()
+})
+
+export const CopyEntitiesResponse = zod.object({
+  "targetDiagramId": zod.int(),
+  "entityIds": zod.array(zod.int()).describe('Ids of the new tables in the target diagram'),
+  "renamed": zod.array(zod.string()).describe('Names that clashed in the target and got a suffix, as "old -> new"')
 })
 
 
@@ -844,6 +870,7 @@ export const UpdateSubmodelBody = zod.object({
 export const UpdateSubmodelResponse = zod.object({
   "id": zod.int(),
   "diagramId": zod.int(),
+  "parentId": zod.int().nullable().describe('Parent submodel; null means a direct child of the main diagram'),
   "name": zod.string(),
   "definition": zod.string(),
   "layer": zod.union([zod.enum(['bronze', 'silver', 'gold']),zod.null()]).optional().describe('Medallion diagrams only. The layer this submodel shows.'),
@@ -856,7 +883,7 @@ export const UpdateSubmodelResponse = zod.object({
 
 
 /**
- * @summary Delete the submodel view only; entities stay in the diagram
+ * @summary Delete the submodel view only; entities stay in the diagram and child submodels move up to its parent
  */
 export const DeleteSubmodelParams = zod.object({
   "submodelId": zod.coerce.number().int()
@@ -1168,7 +1195,8 @@ export const sendArchitectMessageBodyContentMin = 1;
 
 export const SendArchitectMessageBody = zod.object({
   "content": zod.string().min(sendArchitectMessageBodyContentMin),
-  "focusEntityId": zod.int().nullish().describe('Entity currently selected in the diagram, for context')
+  "focusEntityId": zod.int().nullish().describe('Entity currently selected in the diagram, for context'),
+  "focusEntityIds": zod.array(zod.int()).optional().describe('Several entities selected together (lasso); the chat focuses on all of them')
 })
 
 export const SendArchitectMessageResponse = zod.object({
