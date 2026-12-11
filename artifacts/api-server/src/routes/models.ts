@@ -15,8 +15,6 @@ import {
   ListModelsResponse,
   CreateModelBody,
   CreateModelResponse,
-  ImportModelBody,
-  ImportModelResponse,
   GetModelResponse,
   UpdateModelBody,
   UpdateModelResponse,
@@ -41,12 +39,10 @@ import {
   getDiagramRow,
 } from "../lib/modelStore";
 import { domainsTable } from "@workspace/db";
-import { parseDdl } from "../lib/importers/ddl";
-import { parseExcel, buildExcelTemplate } from "../lib/importers/excel";
-import { persistGraph } from "../lib/persist";
+import { buildExcelTemplate } from "../lib/importers/excel";
 import { runLint } from "../lib/lint";
 import { isConfigured, loadAiSettings } from "../lib/ai";
-import { formatsForFamily, supportsMedallion } from "../lib/targetPacks";
+import { formatsForFamily, supportsMedallion, isLogicalFamily } from "../lib/targetPacks";
 import { loadTarget, runConversion } from "../lib/architect";
 import { body, fail, intParam } from "./util";
 import { setKeepSamples } from "../lib/sources/store";
@@ -68,7 +64,7 @@ router.get("/dashboard/summary", async (_req, res): Promise<void> => {
     .select({ openFindingCount: sql<number>`count(*)::int` })
     .from(findingsTable)
     .where(eq(findingsTable.status, "open"));
-  const targets = await db.select().from(targetsTable).orderBy(targetsTable.ordinal);
+  const targets = (await db.select().from(targetsTable).orderBy(targetsTable.ordinal)).filter((t) => !isLogicalFamily(t.family));
   const counts = await db
     .select({ targetId: diagramsTable.targetId, count: sql<number>`count(*)::int` })
     .from(diagramsTable)
@@ -139,52 +135,10 @@ router.post("/models", async (req, res): Promise<void> => {
   if (!input) return;
   const [m] = await db
     .insert(modelsTable)
-    .values({ name: input.name, description: input.description ?? "", sourceType: "blank" })
+    .values({ name: input.name, description: input.description ?? "", sourceType: "sources" })
     .returning();
   await db.insert(diagramsTable).values({ modelId: m!.id, kind: "logical", name: "Logical Model" });
   res.status(201).json(CreateModelResponse.parse(await getModelDetail(m!.id)));
-});
-
-router.post("/models/import", async (req, res): Promise<void> => {
-  const input = body(ImportModelBody, req, res);
-  if (!input) return;
-  let parsed;
-  try {
-    parsed = input.sourceType === "ddl" ? parseDdl(input.content) : await parseExcel(input.content);
-  } catch (err) {
-    fail(res, 400, err instanceof Error ? err.message : "Could not parse the file");
-    return;
-  }
-  if (!parsed.tables.length) {
-    fail(res, 400, parsed.warnings.join(" ") || "No entities found in the input.");
-    return;
-  }
-  const [m] = await db
-    .insert(modelsTable)
-    .values({ name: input.name, description: input.description ?? "", sourceType: input.sourceType })
-    .returning();
-  const [d] = await db.insert(diagramsTable).values({ modelId: m!.id, kind: "logical", name: "Logical Model" }).returning();
-  const result = await persistGraph(d!.id, parsed.tables, parsed.relationships);
-  await db.insert(changesTable).values({
-    diagramId: d!.id,
-    actor: "import",
-    action: "create",
-    objectType: "diagram",
-    objectId: d!.id,
-    objectName: d!.name,
-    summary: `Imported ${result.entityCount} entities and ${result.relationshipCount} relationships from ${input.fileName ?? input.sourceType.toUpperCase()}`,
-    reviewed: true,
-  });
-  await runLint(d!, null);
-  req.log.info({ modelId: m!.id, entities: result.entityCount }, "Model imported");
-  res.status(201).json(
-    ImportModelResponse.parse({
-      model: await getModelDetail(m!.id),
-      warnings: [...parsed.warnings, ...result.warnings],
-      entityCount: result.entityCount,
-      relationshipCount: result.relationshipCount,
-    }),
-  );
 });
 
 router.get("/import/excel-template", async (_req, res): Promise<void> => {
@@ -232,6 +186,7 @@ router.post("/models/:modelId/physical", async (req, res): Promise<void> => {
   if (!logical) return fail(res, 404, "Model has no logical diagram");
   const target = await loadTarget(input.targetId);
   if (!target) return fail(res, 400, `Unknown target ${input.targetId}`);
+  if (isLogicalFamily(target.family)) return fail(res, 400, `${target.name} designs the logical model; pick a physical platform to convert to.`);
   const settings = await loadAiSettings();
   if (!isConfigured(settings)) return fail(res, 400, "The AI provider is not configured. Open Settings to set it up.");
   const formats = formatsForFamily(target.family);
@@ -256,7 +211,6 @@ router.post("/models/:modelId/physical", async (req, res): Promise<void> => {
     physicalDiagramId: d!.id,
     logicalDiagramId: logical.id,
     target,
-    applyKimball: input.applyKimball ?? false,
     instructions: input.instructions,
   });
   res.status(202).json(CreatePhysicalDiagramResponse.parse(await summarizeDiagram(d!)));

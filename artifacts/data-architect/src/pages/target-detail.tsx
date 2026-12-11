@@ -59,6 +59,7 @@ export default function TargetDetail() {
   if (target.isLoading) return <div className="p-6 space-y-3"><Skeleton className="h-10 w-72" /><Skeleton className="h-64" /></div>;
   if (!t) return <div className="p-6">Target not found. <button className="text-primary underline" onClick={() => target.refetch()}>Retry</button></div>;
 
+  const logical = t.family === "logical";
   const dirty = persona !== t.persona || naming !== t.namingConventions || description !== t.description || JSON.stringify(maps) !== JSON.stringify(t.typeMappings);
   const save = () =>
     update.mutate(
@@ -77,8 +78,8 @@ export default function TargetDetail() {
 
   return (
     <div className="h-full overflow-y-auto scroll-thin">
-      <PageHeader eyebrow={`Target architect · ${t.family}`} title={t.name}>
-        <Link href="/targets" className="inline-flex items-center text-[12px] text-muted-foreground hover:text-foreground mr-2"><ChevronLeft className="w-3.5 h-3.5" /> All targets</Link>
+      <PageHeader eyebrow={logical ? "Logical architect" : `Target architect · ${t.family}`} title={t.name}>
+        <Link href="/targets" className="inline-flex items-center text-[12px] text-muted-foreground hover:text-foreground mr-2"><ChevronLeft className="w-3.5 h-3.5" /> All architects</Link>
         <Btn variant="primary" className="h-8" disabled={!dirty || update.isPending} onClick={save} data-testid="button-save-target"><Save className="w-3.5 h-3.5" /> {update.isPending ? "Saving" : dirty ? "Save changes" : "Saved"}</Btn>
       </PageHeader>
       <div className="grid xl:grid-cols-2 gap-6 p-6">
@@ -86,7 +87,8 @@ export default function TargetDetail() {
           <label className="block"><span className="eyebrow">Description</span><Input className="mt-1 h-8" value={description} onChange={(e) => setDescription(e.target.value)} data-testid="input-target-description" /></label>
           <label className="block"><span className="eyebrow">Persona · system prompt</span><Textarea className="mt-1 font-mono text-[12px] min-h-[180px] bg-card" value={persona} onChange={(e) => setPersona(e.target.value)} data-testid="input-persona" /></label>
           <label className="block"><span className="eyebrow">Naming conventions · markdown</span><Textarea className="mt-1 font-mono text-[12px] min-h-[180px] bg-card" value={naming} onChange={(e) => setNaming(e.target.value)} data-testid="input-naming" /></label>
-          <div>
+          {logical && <div className="text-[12px] text-muted-foreground border-l-2 border-primary/50 pl-2">This architect designs every model's logical model from its sources and demand. The platform architects then implement that design for their platform.</div>}
+          {!logical && <div>
             <div className="flex items-center justify-between mb-1"><span className="eyebrow">Type mapping</span><Btn onClick={() => setMaps([...maps, { logicalType: "", physicalType: "", notes: "" }])} data-testid="button-add-mapping"><Plus className="w-3 h-3" /> Row</Btn></div>
             <div className="border rounded-sm bg-card">
               <div className="grid grid-cols-[1fr_1fr_1.4fr_28px] border-b eyebrow px-2 py-1 gap-2"><span>Logical</span><span>Physical</span><span>Notes</span><span /></div>
@@ -100,7 +102,7 @@ export default function TargetDetail() {
               ))}
               {maps.length === 0 && <div className="p-3 text-muted-foreground text-[12px]">No mappings; the architect will use judgement.</div>}
             </div>
-          </div>
+          </div>}
         </div>
         <div>
           <div className="flex items-center justify-between mb-2">

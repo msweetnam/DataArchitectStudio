@@ -76,8 +76,6 @@ import type {
   LayoutInput,
   ListRecentActivityParams,
   ModelDetail,
-  ModelImportInput,
-  ModelImportResult,
   ModelInput,
   ModelSummary,
   ModelUpdate,
@@ -620,74 +618,6 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getCreateModelMutationOptions(options), queryClient);
     }
 
-export const getImportModelUrl = () => {
-
-
-
-
-  return `/api/models/import`
-}
-
-export const importModel = async (modelImportInput: ModelImportInput, options?: Parameters<typeof customFetch>[1]): Promise<ModelImportResult> => {
-
-  return customFetch<ModelImportResult>(getImportModelUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(modelImportInput)
-  }
-);}
-
-
-
-
-
-export const getImportModelMutationKey = () => ['importModel'] as const;
-
-export const getImportModelMutationOptions = <TError = ErrorType<ErrorResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof importModel>>, TError,ImportModelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof importModel>>, TError,ImportModelMutationVariables, TContext> => {
-
-const mutationKey = getImportModelMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof importModel>>, ImportModelMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  importModel(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ImportModelMutationResult = NonNullable<Awaited<ReturnType<typeof importModel>>>
-    export type ImportModelMutationBody = BodyType<ModelImportInput>
-    export type ImportModelMutationError = ErrorType<ErrorResponse>
-    export type ImportModelMutationVariables = {data: BodyType<ModelImportInput>}
-
-    export const useImportModel = <TError = ErrorType<ErrorResponse>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof importModel>>, TError,ImportModelMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof importModel>>,
-        TError,
-        ImportModelMutationVariables,
-        TContext
-      > => {
-      return useMutation(getImportModelMutationOptions(options), queryClient);
-    }
-
 export const getDownloadExcelTemplateUrl = () => {
 
 
@@ -697,7 +627,7 @@ export const getDownloadExcelTemplateUrl = () => {
 }
 
 /**
- * @summary Download the Excel import template (xlsx). Link to it directly.
+ * @summary Download the Excel model template (xlsx). A filled-in workbook is added to a model as a source. Link to it directly.
  */
 export const downloadExcelTemplate = async ( options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
 
@@ -743,7 +673,7 @@ export type DownloadExcelTemplateQueryResult = NonNullable<Awaited<ReturnType<ty
 export type DownloadExcelTemplateQueryError = ErrorType<unknown>
 
 
-/** @summary Download the Excel import template (xlsx). Link to it directly. */
+/** @summary Download the Excel model template (xlsx). A filled-in workbook is added to a model as a source. Link to it directly. */
 export function useDownloadExcelTemplate<TData = Awaited<ReturnType<typeof downloadExcelTemplate>>, TError = ErrorType<unknown>>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadExcelTemplate>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -754,7 +684,7 @@ export function useDownloadExcelTemplate<TData = Awaited<ReturnType<typeof downl
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Download the Excel import template (xlsx). Link to it directly. */
+/** @summary Download the Excel model template (xlsx). A filled-in workbook is added to a model as a source. Link to it directly. */
 export function useDownloadExcelTemplate<TData = Awaited<ReturnType<typeof downloadExcelTemplate>>, TError = ErrorType<unknown>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadExcelTemplate>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -765,12 +695,12 @@ export function useDownloadExcelTemplate<TData = Awaited<ReturnType<typeof downl
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Download the Excel import template (xlsx). Link to it directly. */
+/** @summary Download the Excel model template (xlsx). A filled-in workbook is added to a model as a source. Link to it directly. */
 export function useDownloadExcelTemplate<TData = Awaited<ReturnType<typeof downloadExcelTemplate>>, TError = ErrorType<unknown>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadExcelTemplate>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Download the Excel import template (xlsx). Link to it directly. */
+/** @summary Download the Excel model template (xlsx). A filled-in workbook is added to a model as a source. Link to it directly. */
 export function useDownloadExcelTemplate<TData = Awaited<ReturnType<typeof downloadExcelTemplate>>, TError = ErrorType<unknown>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadExcelTemplate>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
@@ -7361,6 +7291,150 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getDismissDesignProposalMutationOptions(options), queryClient);
+    }
+
+export const getAcceptDesignUpdateUrl = (proposalId: number,) => {
+
+
+
+
+  return `/api/design-proposals/${proposalId}/accept`
+}
+
+/**
+ * @summary Keep an automatic update of the logical model; its flags clear.
+ */
+export const acceptDesignUpdate = async (proposalId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getAcceptDesignUpdateUrl(proposalId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getAcceptDesignUpdateMutationKey = () => ['acceptDesignUpdate'] as const;
+
+export const getAcceptDesignUpdateMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptDesignUpdate>>, TError,AcceptDesignUpdateMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof acceptDesignUpdate>>, TError,AcceptDesignUpdateMutationVariables, TContext> => {
+
+const mutationKey = getAcceptDesignUpdateMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof acceptDesignUpdate>>, AcceptDesignUpdateMutationVariables> = (props) => {
+          const {proposalId} = props ?? {};
+
+          return  acceptDesignUpdate(proposalId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AcceptDesignUpdateMutationResult = NonNullable<Awaited<ReturnType<typeof acceptDesignUpdate>>>
+
+    export type AcceptDesignUpdateMutationError = ErrorType<ErrorResponse>
+    export type AcceptDesignUpdateMutationVariables = {proposalId: number}
+
+    /** @summary Keep an automatic update of the logical model; its flags clear. */
+export const useAcceptDesignUpdate = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptDesignUpdate>>, TError,AcceptDesignUpdateMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof acceptDesignUpdate>>,
+        TError,
+        AcceptDesignUpdateMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAcceptDesignUpdateMutationOptions(options), queryClient);
+    }
+
+export const getUndoDesignUpdateUrl = (proposalId: number,) => {
+
+
+
+
+  return `/api/design-proposals/${proposalId}/undo`
+}
+
+/**
+ * @summary Revert exactly the changes an automatic update made.
+ */
+export const undoDesignUpdate = async (proposalId: number, options?: Parameters<typeof customFetch>[1]): Promise<ProposalApplyResult> => {
+
+  return customFetch<ProposalApplyResult>(getUndoDesignUpdateUrl(proposalId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getUndoDesignUpdateMutationKey = () => ['undoDesignUpdate'] as const;
+
+export const getUndoDesignUpdateMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoDesignUpdate>>, TError,UndoDesignUpdateMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof undoDesignUpdate>>, TError,UndoDesignUpdateMutationVariables, TContext> => {
+
+const mutationKey = getUndoDesignUpdateMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof undoDesignUpdate>>, UndoDesignUpdateMutationVariables> = (props) => {
+          const {proposalId} = props ?? {};
+
+          return  undoDesignUpdate(proposalId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UndoDesignUpdateMutationResult = NonNullable<Awaited<ReturnType<typeof undoDesignUpdate>>>
+
+    export type UndoDesignUpdateMutationError = ErrorType<ErrorResponse>
+    export type UndoDesignUpdateMutationVariables = {proposalId: number}
+
+    /** @summary Revert exactly the changes an automatic update made. */
+export const useUndoDesignUpdate = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoDesignUpdate>>, TError,UndoDesignUpdateMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof undoDesignUpdate>>,
+        TError,
+        UndoDesignUpdateMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUndoDesignUpdateMutationOptions(options), queryClient);
     }
 
 export const getSetTableLineageUrl = (entityId: number,) => {

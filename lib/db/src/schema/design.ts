@@ -62,8 +62,9 @@ export const designAssumptionsTable = pgTable(
 );
 
 /**
- * A change the architect proposes after sources or demand changed. Nothing is applied until the user applies it, so
- * the user's own edits to the target are never replaced silently.
+ * A change to the logical model after sources or demand changed. The architect applies it at once ("auto") and flags
+ * the tables and columns it touched; the user accepts it (clears the flags) or undoes it (reverts exactly its change
+ * rows). "pending" rows are proposals from before updates were automatic; the user applies or dismisses them.
  */
 export const designProposalsTable = pgTable(
   "design_proposals",
@@ -78,9 +79,16 @@ export const designProposalsTable = pgTable(
     operations: jsonb("operations").$type<unknown[]>().notNull().default([]),
     /** What changed: source field ids and demand item ids that prompted it. */
     trigger: jsonb("trigger").$type<{ fieldIds: number[]; itemIds: number[] }>().notNull().default({ fieldIds: [], itemIds: [] }),
-    /** pending | applied | dismissed */
+    /** auto | accepted | undone | failed, or (older proposals) pending | applied | dismissed */
     status: text("status").notNull().default("pending"),
     result: text("result"),
+    /** The logical diagram the update was applied to. */
+    diagramId: integer("diagram_id"),
+    /** Change-log rows the update wrote (undo reverts exactly these). */
+    changeIds: jsonb("change_ids").$type<number[]>().notNull().default([]),
+    /** Tables and columns the update touched (flagged in the model until accepted or undone). */
+    entityIds: jsonb("entity_ids").$type<number[]>().notNull().default([]),
+    attributeIds: jsonb("attribute_ids").$type<number[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("design_proposals_model_idx").on(t.modelId)],

@@ -11,8 +11,6 @@ export interface PhysicalConversionInput {
   targetId: string;
   name?: string;
   outputFormat?: string;
-  /** Ask the architect to apply Kimball dimensional modeling where appropriate */
-  applyKimball?: boolean;
   /** Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them. */
   architecture?: PhysicalConversionInputArchitecture;
   /** Extra guidance for the architect */

@@ -82,14 +82,14 @@ export default function Home() {
               <div className="p-10 text-center">
                 <div className="font-cond text-lg font-semibold">An empty table.</div>
                 <p className="text-muted-foreground text-[12.5px] mt-1 mb-4">Paste DDL, upload a spreadsheet of entities, or start from a blank logical model.</p>
-                <Link href="/models/new" className="inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[12px] hover:bg-secondary" data-testid="link-empty-new-model"><Plus className="w-3.5 h-3.5" /> Import first model</Link>
+                <Link href="/models/new" className="inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[12px] hover:bg-secondary" data-testid="link-empty-new-model"><Plus className="w-3.5 h-3.5" /> Create first model</Link>
               </div>
             )}
             {models.data?.map((m) => (
               <Link key={m.id} href={`/models/${m.id}`} data-testid={`row-model-${m.id}`} className="grid grid-cols-[1fr_70px_70px_1fr_90px] gap-2 px-3 py-2 border-b last:border-b-0 hover:bg-secondary/60 items-center group">
                 <span className="min-w-0">
                   <span className="font-medium group-hover:text-primary">{m.name}</span>
-                  {m.sourceType && <span className="ml-2 font-mono text-[9.5px] uppercase text-muted-foreground border px-1 rounded-[2px]">{m.sourceType}</span>}
+                  
                   {m.description && <span className="block text-[11.5px] text-muted-foreground truncate">{m.description}</span>}
                 </span>
                 <span className="text-right font-mono tabular-nums">{m.entityCount}</span>

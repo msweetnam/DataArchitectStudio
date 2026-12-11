@@ -89,32 +89,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ModelDetail" }
 
-  /models/import:
-    post:
-      operationId: importModel
-      tags: [models]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/ModelImportInput" }
-      responses:
-        "201":
-          description: Imported as a new model with a logical diagram
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ModelImportResult" }
-        "400":
-          description: Could not parse input
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorResponse" }
-
   /import/excel-template:
     get:
       operationId: downloadExcelTemplate
       tags: [models]
-      summary: Download the Excel import template (xlsx). Link to it directly.
+      summary: Download the Excel model template (xlsx). A filled-in workbook is added to a model as a source. Link to it directly.
       responses:
         "200":
           description: xlsx file
@@ -1643,6 +1622,52 @@ paths:
         "204":
           description: Dismissed
 
+  /design-proposals/{proposalId}/accept:
+    parameters:
+      - name: proposalId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: acceptDesignUpdate
+      tags: [design]
+      summary: Keep an automatic update of the logical model; its flags clear.
+      responses:
+        "204":
+          description: Accepted
+        "400":
+          description: Not an update waiting for review
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /design-proposals/{proposalId}/undo:
+    parameters:
+      - name: proposalId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: undoDesignUpdate
+      tags: [design]
+      summary: Revert exactly the changes an automatic update made.
+      responses:
+        "200":
+          description: Undone
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProposalApplyResult" }
+        "400":
+          description: Cannot be undone
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Later edits touched the same objects
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /entities/{entityId}/lineage:
     parameters:
       - name: entityId
@@ -2387,12 +2412,18 @@ components:
           type: array
           items:
             type: object
-            required: [id, title, reason, status, result, changeCount, createdAt]
+            required: [id, title, reason, status, result, changeCount, createdAt, tables]
             properties:
               id: { type: integer }
               title: { type: string }
               reason: { type: string }
-              status: { type: string }
+              status:
+                type: string
+                description: "auto (applied automatically, waiting for review) | accepted | undone | failed; older proposals: pending | applied | dismissed"
+              tables:
+                type: array
+                items: { type: string }
+                description: Names of the tables the update touched
               result: { type: ["string", "null"] }
               changeCount: { type: integer }
               createdAt: { type: string }
@@ -2497,31 +2528,6 @@ components:
         keepSampleValues:
           type: boolean
           description: Keep a few sample values per source field. Off clears the ones already kept.
-
-    ModelImportInput:
-      type: object
-      required: [name, sourceType, content]
-      properties:
-        name: { type: string, minLength: 1 }
-        description: { type: string }
-        sourceType:
-          type: string
-          enum: [ddl, excel]
-        content:
-          type: string
-          description: For ddl, the SQL text. For excel, the .xlsx file as base64.
-        fileName: { type: string }
-
-    ModelImportResult:
-      type: object
-      required: [model, warnings, entityCount, relationshipCount]
-      properties:
-        model: { $ref: "#/components/schemas/ModelDetail" }
-        warnings:
-          type: array
-          items: { type: string }
-        entityCount: { type: integer }
-        relationshipCount: { type: integer }
 
     DiagramSummary:
       type: object
@@ -3286,7 +3292,6 @@ components:
         targetId: { type: string }
         name: { type: string }
         outputFormat: { type: string }
-        applyKimball: { type: boolean, description: "Ask the architect to apply Kimball dimensional modeling where appropriate" }
         architecture:
           type: string
           enum: [single, medallion]

@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 const NAV = [
   { href: "/", label: "Workspace", icon: LayoutGrid, match: (p: string) => p === "/" || (p.startsWith("/models/") && p !== "/models/new") },
   { href: "/models/new", label: "New model", icon: FilePlus2, match: (p: string) => p === "/models/new" },
-  { href: "/targets", label: "Target architects", icon: Cpu, match: (p: string) => p.startsWith("/targets") },
+  { href: "/targets", label: "Architects", icon: Cpu, match: (p: string) => p.startsWith("/targets") },
   { href: "/settings", label: "AI provider", icon: SlidersHorizontal, match: (p: string) => p.startsWith("/settings") },
 ];
 

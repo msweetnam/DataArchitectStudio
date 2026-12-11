@@ -19,7 +19,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ago } from "@/lib/text";
 import { SourcesSection } from "@/components/sources/section";
@@ -43,15 +42,15 @@ export function GenerateDialog({ modelId, open, onOpenChange }: { modelId: numbe
   const create = useCreatePhysicalDiagram();
   const [targetId, setTargetId] = useState("");
   const [name, setName] = useState("");
-  const [kimball, setKimball] = useState(true);
   const [instructions, setInstructions] = useState("");
   const [architecture, setArchitecture] = useState<"single" | "medallion">("single");
-  const tid = targetId || targets.data?.[0]?.id || "";
-  const lake = !!targets.data?.find((t) => t.id === tid)?.supportsMedallion;
+  const physical = targets.data?.filter((t) => t.family !== "logical") ?? [];
+  const tid = targetId || physical[0]?.id || "";
+  const lake = !!physical.find((t) => t.id === tid)?.supportsMedallion;
   const arch = lake ? architecture : "single";
   const go = () =>
     create.mutate(
-      { modelId, data: { targetId: tid, name: name || undefined, applyKimball: kimball, architecture: arch, instructions: instructions || undefined } },
+      { modelId, data: { targetId: tid, name: name || undefined, architecture: arch, instructions: instructions || undefined } },
       {
         onSuccess: (d) => {
           qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
@@ -70,7 +69,7 @@ export function GenerateDialog({ modelId, open, onOpenChange }: { modelId: numbe
             <div className="eyebrow mb-1">Target architect</div>
             <div className="grid gap-1.5">
               {targets.isLoading && <Skeleton className="h-12" />}
-              {targets.data?.map((t) => (
+              {physical.map((t) => (
                 <button key={t.id} data-testid={`button-target-${t.id}`} onClick={() => setTargetId(t.id)} className={`text-left border rounded-sm px-3 py-2 ${tid === t.id ? "border-foreground shadow-[inset_3px_0_0_hsl(var(--vermilion))] bg-card" : "hover:bg-secondary"}`}>
                   <div className="flex items-center justify-between"><span className="font-medium">{t.name}</span><span className="font-mono text-[10px] text-muted-foreground">{t.family}</span></div>
                   <div className="text-[11.5px] text-muted-foreground line-clamp-1">{t.description}</div>
@@ -95,10 +94,7 @@ export function GenerateDialog({ modelId, open, onOpenChange }: { modelId: numbe
             </div>
           )}
           <label className="block"><span className="eyebrow">Diagram name</span><Input className="mt-1 h-8" placeholder="Defaults to model + target" value={name} onChange={(e) => setName(e.target.value)} data-testid="input-physical-name" /></label>
-          <label className="flex items-center justify-between border rounded-sm px-3 py-2">
-            <span><span className="font-medium">{arch === "medallion" ? "Kimball star schemas in gold" : "Apply Kimball dimensional modeling"}</span><span className="block text-[11.5px] text-muted-foreground">Facts, conformed dimensions, surrogate keys where appropriate</span></span>
-            <Switch checked={kimball} onCheckedChange={setKimball} data-testid="switch-kimball" />
-          </label>
+          <div className="text-[11.5px] text-muted-foreground border-l-2 border-primary/50 pl-2">The architect implements the logical model as designed (facts, dimensions, keys and history from the Kimball architect) the way this platform needs it.</div>
           <label className="block"><span className="eyebrow">Extra instructions</span><Textarea className="mt-1 text-[12.5px]" rows={3} placeholder="e.g. partition order facts by month; keep audit columns" value={instructions} onChange={(e) => setInstructions(e.target.value)} data-testid="input-instructions" /></label>
           {create.isError && <div className="text-destructive text-[12px]">Conversion could not start. Check the AI provider settings.</div>}
         </div>
@@ -180,7 +176,7 @@ export default function ModelDetail() {
 
   return (
     <div className="h-full overflow-y-auto scroll-thin">
-      <PageHeader eyebrow={`Model ${m.sourceType ? "· imported from " + m.sourceType : ""}`} title={m.name}>
+      <PageHeader eyebrow="Model" title={m.name}>
         <Btn variant="outline" onClick={() => { setName(m.name); setDesc(m.description); setEdit(true); }} data-testid="button-edit-model"><Pencil className="w-3.5 h-3.5" /> Rename</Btn>
         <Btn variant="danger" onClick={() => setConfirmDel(true)} data-testid="button-delete-model"><Trash2 className="w-3.5 h-3.5" /></Btn>
         <Btn variant="primary" className="h-8" onClick={() => setGen(true)} data-testid="button-open-generate"><Wand2 className="w-3.5 h-3.5" /> Generate physical model</Btn>

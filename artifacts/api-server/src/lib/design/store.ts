@@ -18,7 +18,7 @@ import {
 import { loadDiagramGraph, stringOptions, updateEntity, updateAttribute } from "../modelStore";
 import { loadDesignInputs, readable, linkText, Resolver, fieldLabel } from "./data";
 import { computeProblems, joinProblem, joinText, syncLineageFindings, logicalDiagramOf } from "./problems";
-import { DesignError } from "./run";
+import { DesignError } from "./errors";
 
 type Inputs = Awaited<ReturnType<typeof loadDesignInputs>>;
 
@@ -147,7 +147,19 @@ export async function getDesign(modelId: number) {
     })),
     coverage,
     problems: problems.map((p) => ({ ...p, entityName: entName.get(p.entityId) ?? "" })),
-    proposals: proposals.map((p) => ({ id: p.id, title: p.title, reason: p.reason, status: p.status, result: p.result, changeCount: p.operations.length, createdAt: p.createdAt.toISOString() })),
+    proposals: proposals.map((p) => {
+      const tableIds = new Set([...p.entityIds, ...p.attributeIds.map((id) => attributes.find((a) => a.id === id)?.entityId ?? -1)]);
+      return {
+        id: p.id,
+        title: p.title,
+        reason: p.reason,
+        status: p.status,
+        result: p.result,
+        changeCount: p.changeIds.length || p.operations.length,
+        createdAt: p.createdAt.toISOString(),
+        tables: [...tableIds].filter((id) => entName.has(id)).map((id) => entName.get(id)!),
+      };
+    }),
     sourceTables,
     links: inp.links
       .filter((l) => inp.idx.tables.get(l.childTableId)?.active && inp.idx.tables.get(l.parentTableId)?.active)

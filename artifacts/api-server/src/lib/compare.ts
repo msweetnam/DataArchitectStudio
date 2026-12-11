@@ -167,6 +167,8 @@ export type CompareContext = {
   changedL: Map<string, Set<string>>;
   changedP: Map<string, Set<string>>;
   deletedP: ChangeRow[];
+  /** Medallion only: the layer compared against the logical model. */
+  mirrorLayer: Layer | null;
 };
 
 const FIELD_ALIAS: Record<string, string> = { attributeIds: "columns" };
@@ -196,6 +198,13 @@ export function layerSubgraph(g: Graph, layer: Layer): Graph {
   };
 }
 
+/** The medallion layer that implements the logical model: the one with the most tables traced to logical entities (silver on a tie). */
+export function mirrorLayerOf(P: Graph, L: Graph): Layer {
+  const logicalIds = new Set(L.entities.map((e) => e.id));
+  const count = (layer: Layer) => P.entities.filter((e) => layerOf(e) === layer && e.sourceEntityId && logicalIds.has(e.sourceEntityId)).length;
+  return count("gold") > count("silver") ? "gold" : "silver";
+}
+
 export async function loadCompareContext(physicalDiagramId: number): Promise<CompareContext> {
   const physicalRow = await getDiagramRow(physicalDiagramId);
   if (!physicalRow) throw new CompareError("Diagram not found");
@@ -205,8 +214,10 @@ export async function loadCompareContext(physicalDiagramId: number): Promise<Com
   const logicalRow = await getDiagramRow(physicalRow.sourceDiagramId);
   if (!logicalRow) throw new CompareError("The logical source diagram no longer exists.");
   const [L, fullP] = await Promise.all([loadDiagramGraph(logicalRow.id), loadDiagramGraph(physicalRow.id)]);
-  // Medallion: the silver layer mirrors the logical model; bronze and gold are derived from it through transformations.
-  const P = physicalRow.architecture === "medallion" ? layerSubgraph(fullP, "silver") : fullP;
+  // Medallion: one layer implements the logical model (gold for a Kimball logical model, silver for older 3NF
+  // conversions); the other layers are derived through transformations and are not compared.
+  const mirrorLayer = physicalRow.architecture === "medallion" ? mirrorLayerOf(fullP, L) : null;
+  const P = mirrorLayer ? layerSubgraph(fullP, mirrorLayer) : fullP;
   const [target] = physicalRow.targetId ? await db.select().from(targetsTable).where(eq(targetsTable.id, physicalRow.targetId)) : [];
   const domains = await listDomains(physicalRow.modelId);
   const state = (physicalRow.syncState ?? {}) as SyncState;
@@ -274,6 +285,7 @@ export async function loadCompareContext(physicalDiagramId: number): Promise<Com
     changedL,
     changedP,
     deletedP,
+    mirrorLayer,
   };
 }
 

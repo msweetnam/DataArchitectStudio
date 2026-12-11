@@ -12,6 +12,8 @@ import {
   reviseDesignAssumption,
   applyDesignProposal,
   dismissDesignProposal,
+  acceptDesignUpdate,
+  undoDesignUpdate,
   getListDiagramFindingsQueryKey,
   getGetDiagramQueryKey,
 } from "@workspace/api-client-react";
@@ -234,8 +236,9 @@ function Assumptions({ v, busy, run, onTable }: { v: DesignView; busy: boolean; 
 }
 
 function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run: (fn: () => Promise<unknown>) => void; onTable: (id: number) => void }) {
+  const review = v.proposals.filter((p) => p.status === "auto");
   const pending = v.proposals.filter((p) => p.status === "pending");
-  const done = v.proposals.filter((p) => p.status !== "pending");
+  const done = v.proposals.filter((p) => p.status !== "pending" && p.status !== "auto");
   return (
     <div className="p-6 space-y-6 max-w-[1000px]">
       <section>
@@ -254,28 +257,52 @@ function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run:
         )}
       </section>
       <section>
-        <h2 className="eyebrow mb-2">Proposals</h2>
-        <div className="text-[12px] text-muted-foreground mb-2">When sources or demand change after the design was made, the architect proposes changes here. Nothing changes until you apply it.</div>
-        {pending.length === 0 && <div className="text-muted-foreground text-[12.5px]">No open proposals.</div>}
+        <h2 className="eyebrow mb-2">Automatic updates</h2>
+        <div className="text-[12px] text-muted-foreground mb-2">When sources or demand change after the design was made, the architect updates the model at once and flags the tables it changed. Accept an update to clear its flags, or undo it to put the model back.</div>
+        {review.length === 0 && pending.length === 0 && <div className="text-muted-foreground text-[12.5px]">Nothing waiting for review.</div>}
         <div className="space-y-2">
+          {review.map((p) => (
+            <div key={p.id} className="border border-[hsl(var(--amber))]/60 bg-card rounded-sm px-3 py-2 text-[12.5px] flex items-start gap-3" data-testid={`update-${p.id}`}>
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">{p.title}</div>
+                <div className="text-[11.5px] text-muted-foreground">{p.reason} ({p.changeCount} {p.changeCount === 1 ? "change" : "changes"})</div>
+                {p.tables.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {p.tables.map((t) => {
+                      const e = v.tables.find((x) => x.name === t);
+                      return <button key={t} onClick={() => e && onTable(e.entityId)} className="font-mono text-[10.5px] border px-1 rounded-[2px] hover:bg-secondary">{t}</button>;
+                    })}
+                  </div>
+                )}
+                {p.result && p.result.includes("could not") && <div className="text-[11px] text-[hsl(var(--amber))] mt-0.5">{p.result}</div>}
+              </div>
+              <Btn variant="primary" className="h-6 text-[11.5px]" disabled={busy} onClick={() => run(() => acceptDesignUpdate(p.id))} data-testid={`button-accept-update-${p.id}`}><Check className="w-3 h-3" /> Accept</Btn>
+              <Btn variant="outline" className="h-6 text-[11.5px]" disabled={busy} onClick={() => run(() => undoDesignUpdate(p.id))} data-testid={`button-undo-update-${p.id}`}><Undo2 className="w-3 h-3" /> Undo</Btn>
+            </div>
+          ))}
           {pending.map((p) => (
             <div key={p.id} className="border bg-card rounded-sm px-3 py-2 text-[12.5px] flex items-start gap-3" data-testid={`proposal-${p.id}`}>
               <div className="min-w-0 flex-1">
                 <div className="font-medium">{p.title}</div>
-                <div className="text-[11.5px] text-muted-foreground">{p.reason} ({p.changeCount} {p.changeCount === 1 ? "change" : "changes"})</div>
+                <div className="text-[11.5px] text-muted-foreground">Proposed before updates were automatic. {p.reason}</div>
               </div>
               <Btn variant="primary" className="h-6 text-[11.5px]" disabled={busy} onClick={() => run(() => applyDesignProposal(p.id))} data-testid={`button-apply-proposal-${p.id}`}><Check className="w-3 h-3" /> Apply</Btn>
               <Btn variant="outline" className="h-6 text-[11.5px]" disabled={busy} onClick={() => run(() => dismissDesignProposal(p.id))} data-testid={`button-dismiss-proposal-${p.id}`}><Ban className="w-3 h-3" /> Dismiss</Btn>
             </div>
           ))}
           {done.slice(0, 20).map((p) => (
-            <div key={p.id} className="border rounded-sm px-3 py-1.5 text-[12px] text-muted-foreground">{p.status === "applied" ? "Applied" : "Dismissed"}: {p.title}{p.result ? ` · ${p.result}` : ""}</div>
+            <div key={p.id} className="border rounded-sm px-3 py-1.5 text-[12px] text-muted-foreground flex items-center gap-2">
+              <span className="flex-1">{DONE_LABEL[p.status] ?? p.status}: {p.title}{p.result ? ` · ${p.result}` : ""}</span>
+              {p.status === "accepted" && <button className="text-[11px] underline hover:text-foreground" disabled={busy} onClick={() => run(() => undoDesignUpdate(p.id))} data-testid={`button-undo-accepted-${p.id}`}>Undo</button>}
+            </div>
           ))}
         </div>
       </section>
     </div>
   );
 }
+
+const DONE_LABEL: Record<string, string> = { accepted: "Accepted", undone: "Undone", failed: "Could not apply", applied: "Applied", dismissed: "Dismissed" };
 
 export default function DesignPage() {
   const { modelId } = useParams();
@@ -316,7 +343,7 @@ export default function DesignPage() {
   const openTable = v.tables.find((t) => t.entityId === open);
   const designed = !!v.designedAt;
   const hasTables = v.tables.length > 0;
-  const openProposals = v.proposals.filter((p) => p.status === "pending").length;
+  const openProposals = v.proposals.filter((p) => p.status === "pending" || p.status === "auto").length;
   const activeAssumptions = v.assumptions.filter((a) => a.status === "active").length;
 
   return (

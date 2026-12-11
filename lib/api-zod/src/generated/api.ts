@@ -110,54 +110,8 @@ export const CreateModelResponse = zod.object({
 })
 
 
-export const importModelBodyNameMin = 1;
-
-
-
-export const ImportModelBody = zod.object({
-  "name": zod.string().min(importModelBodyNameMin),
-  "description": zod.string().optional(),
-  "sourceType": zod.enum(['ddl', 'excel']),
-  "content": zod.string().describe('For ddl, the SQL text. For excel, the .xlsx file as base64.'),
-  "fileName": zod.string().optional()
-})
-
-export const ImportModelResponse = zod.object({
-  "model": zod.object({
-  "id": zod.int(),
-  "name": zod.string(),
-  "description": zod.string(),
-  "sourceType": zod.string().nullish(),
-  "keepSampleValues": zod.boolean().optional(),
-  "diagrams": zod.array(zod.object({
-  "id": zod.int(),
-  "modelId": zod.int(),
-  "kind": zod.enum(['logical', 'physical']),
-  "targetId": zod.string().nullish(),
-  "targetName": zod.string().nullish(),
-  "sourceDiagramId": zod.int().nullish(),
-  "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
-  "statusMessage": zod.string().nullish(),
-  "createdAt": zod.coerce.date().optional(),
-  "entityCount": zod.int(),
-  "relationshipCount": zod.int(),
-  "openFindingCount": zod.int(),
-  "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
-  "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "updatedAt": zod.coerce.date()
-})),
-  "createdAt": zod.coerce.date(),
-  "updatedAt": zod.coerce.date()
-}),
-  "warnings": zod.array(zod.string()),
-  "entityCount": zod.int(),
-  "relationshipCount": zod.int()
-})
-
-
 /**
- * @summary Download the Excel import template (xlsx). Link to it directly.
+ * @summary Download the Excel model template (xlsx). A filled-in workbook is added to a model as a source. Link to it directly.
  */
 export const DownloadExcelTemplateResponse = zod.unknown()
 
@@ -256,7 +210,6 @@ export const CreatePhysicalDiagramBody = zod.object({
   "targetId": zod.string(),
   "name": zod.string().optional(),
   "outputFormat": zod.string().optional(),
-  "applyKimball": zod.boolean().optional().describe('Ask the architect to apply Kimball dimensional modeling where appropriate'),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them.'),
   "instructions": zod.string().optional().describe('Extra guidance for the architect')
 })
@@ -2571,7 +2524,8 @@ export const GetDesignResponse = zod.object({
   "id": zod.int(),
   "title": zod.string(),
   "reason": zod.string(),
-  "status": zod.string(),
+  "status": zod.string().describe('auto (applied automatically, waiting for review) | accepted | undone | failed; older proposals: pending | applied | dismissed'),
+  "tables": zod.array(zod.string()).describe('Names of the tables the update touched'),
   "result": zod.string().nullable(),
   "changeCount": zod.int(),
   "createdAt": zod.string()
@@ -2749,7 +2703,8 @@ export const StartDesignResponse = zod.object({
   "id": zod.int(),
   "title": zod.string(),
   "reason": zod.string(),
-  "status": zod.string(),
+  "status": zod.string().describe('auto (applied automatically, waiting for review) | accepted | undone | failed; older proposals: pending | applied | dismissed'),
+  "tables": zod.array(zod.string()).describe('Names of the tables the update touched'),
   "result": zod.string().nullable(),
   "changeCount": zod.int(),
   "createdAt": zod.string()
@@ -2919,7 +2874,8 @@ export const CancelDesignResponse = zod.object({
   "id": zod.int(),
   "title": zod.string(),
   "reason": zod.string(),
-  "status": zod.string(),
+  "status": zod.string().describe('auto (applied automatically, waiting for review) | accepted | undone | failed; older proposals: pending | applied | dismissed'),
+  "tables": zod.array(zod.string()).describe('Names of the tables the update touched'),
   "result": zod.string().nullable(),
   "changeCount": zod.int(),
   "createdAt": zod.string()
@@ -2970,6 +2926,29 @@ export const DismissDesignProposalParams = zod.object({
 })
 
 export const DismissDesignProposalResponse = zod.void()
+
+
+/**
+ * @summary Keep an automatic update of the logical model; its flags clear.
+ */
+export const AcceptDesignUpdateParams = zod.object({
+  "proposalId": zod.coerce.number().int()
+})
+
+export const AcceptDesignUpdateResponse = zod.void()
+
+
+/**
+ * @summary Revert exactly the changes an automatic update made.
+ */
+export const UndoDesignUpdateParams = zod.object({
+  "proposalId": zod.coerce.number().int()
+})
+
+export const UndoDesignUpdateResponse = zod.object({
+  "changes": zod.int(),
+  "errors": zod.array(zod.string())
+})
 
 
 /**

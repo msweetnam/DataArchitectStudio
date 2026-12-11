@@ -15,5 +15,5 @@ description: How logical↔physical compare decides real drift vs by-design diff
   **How to apply:** sync marks have millisecond resolution; wait a few ms before an edit that has to land after a mark.
 
 ## Medallion diagrams
-Compare/sync only looks at the silver layer (silver mirrors the logical model; bronze/gold derive via transformations). Push prompts show the full model and ask the architect to carry changes through bronze/gold and transformations.
+Compare/sync looks at one mirror layer: whichever layer has most tables traced to logical entities (gold for Kimball-era diagrams, silver for older ones; silver wins ties). Push prompts show the full model and ask the architect to carry changes through bronze/gold and transformations.
 **Why:** comparing all layers would flag every bronze/gold copy as drift.

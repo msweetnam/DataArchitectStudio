@@ -45,18 +45,18 @@ Every table belongs to exactly one layer. Put the layer in the table's schema ("
 - One table per source feed / logical entity. Keep source column names and loose types (STRING for most columns, source numeric/date types only when the feed is typed). Everything nullable.
 - role "staging". No primary keys, no relationships, no unique keys or checks: bronze must never reject a row.
 - Append-only. Add audit columns: \`_ingested_at TIMESTAMP\`, \`_source_system STRING\`, \`_source_file STRING\`, \`_batch_id STRING\`. Partition large feeds by ingestion date (options.partitionBy).
-- Lineage: source = the logical entity the feed carries.
+- Lineage: source = null (bronze carries source feeds, not logical entities), unless the logical model is normalized and the feed is exactly one logical entity.
 
 ### Silver (cleansed, conformed)
-- Close to the logical model (3NF): one table per logical entity, physical types from the type mappings, business keys as primary key (informational), relationships between silver tables, AK/IE/checks carried from the logical model.
+- Cleansed, conformed business entities (customer, product, order, order_line) that the gold tables are built from, with physical types from the type mappings, business keys as primary key (informational) and relationships between silver tables. When the logical model is normalized (no facts or dimensions), silver is one table per logical entity instead, carrying its AK/IE/checks.
 - Deduplicate on the business key (latest record wins by \`_ingested_at\`), standardize codes and casing, cast types, reject or quarantine rows that fail checks.
 - Audit columns: \`_ingested_at\`, \`_updated_at TIMESTAMP\`, \`_batch_id\`, and \`_is_deleted BOOLEAN\` when sources send deletes. Load pattern usually "merge" (upsert on the business key).
-- Lineage: source = logical entity; columns source = LogicalEntity.LogicalAttribute.
+- Lineage: source = null when the logical model is dimensional (gold implements it); for a normalized logical model, source = logical entity and columns source = LogicalEntity.LogicalAttribute.
 
 ### Gold (consumption)
-- Star schemas (Kimball) when dimensional modeling applies: dimensions with BIGINT surrogate keys generated in the pipeline, SCD type 2 columns (\`effective_from\`, \`effective_to\`, \`is_current\`) where history matters, facts at a declared grain with dimension keys and additive measures, a date dimension, and relationships fact -> dimension.
-- Narrow, Direct Lake friendly. Aggregates only when a clear reporting need exists.
-- Lineage: source = the logical entity the dimension/fact mostly comes from, or null.
+- Gold implements the Kimball logical model: one gold table per logical fact, dimension and bridge, at the grain and with the history the logical model states. Dimensions get BIGINT surrogate keys generated in the pipeline and an Unknown member (-1); SCD2 dimensions get \`effective_from\`, \`effective_to\`, \`is_current\`; facts keep their declared grain with dimension keys and additive measures; the date dimension and role-playing date keys come from the logical model. Relationships fact -> dimension. For a normalized (non-dimensional) logical model, build star schemas only where reporting clearly needs them.
+- Narrow, Direct Lake friendly. Aggregates only when the logical model or a clear reporting need calls for them.
+- Lineage: source = the logical fact/dimension the table implements (columns source = LogicalEntity.LogicalAttribute), or null for a table the logical model does not have.
 
 ### Transformations
 - Record one transformation for every table: source -> bronze (ingest), bronze -> silver (cleanse/conform), silver -> gold (model).

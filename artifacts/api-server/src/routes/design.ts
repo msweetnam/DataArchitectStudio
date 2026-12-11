@@ -6,12 +6,14 @@ import {
   CancelDesignResponse,
   ReviseDesignAssumptionBody,
   ApplyDesignProposalResponse,
+  UndoDesignUpdateResponse,
   SetTableLineageBody,
   SetColumnLineageBody,
   TraceAttributeResponse,
 } from "@workspace/api-zod";
 import { db, modelsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { acceptUpdate, undoUpdate } from "../lib/design/updates";
 import { DesignError, startDesign, cancelDesign, reviseAssumption, applyProposal, dismissProposal } from "../lib/design/run";
 import { getDesign, setTableLineage, setColumnLineage, traceAttribute } from "../lib/design/store";
 import { logger } from "../lib/logger";
@@ -97,6 +99,26 @@ router.post(
     if (!id) return fail(res, 404, "Proposal not found");
     await dismissProposal(id);
     res.status(204).end();
+  }),
+);
+
+router.post(
+  "/design-proposals/:proposalId/accept",
+  handle(async (req, res) => {
+    const id = intParam(req, "proposalId");
+    if (!id) return fail(res, 404, "Update not found");
+    await acceptUpdate(id);
+    res.status(204).end();
+  }),
+);
+
+router.post(
+  "/design-proposals/:proposalId/undo",
+  handle(async (req, res) => {
+    const id = intParam(req, "proposalId");
+    if (!id) return fail(res, 404, "Update not found");
+    const r = await undoUpdate(id);
+    res.json(UndoDesignUpdateResponse.parse({ changes: r.changes, errors: r.errors }));
   }),
 );
 

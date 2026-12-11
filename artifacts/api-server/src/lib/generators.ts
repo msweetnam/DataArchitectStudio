@@ -450,20 +450,25 @@ function warehouseDdl(g: Graph, title: string, opts: GenerateOptions): string {
 
 function genericDdl(g: Graph, title: string, opts: GenerateOptions): string {
   const { ents, attrs } = byId(g);
+  // Logical names may hold spaces or mixed punctuation; quote anything that is not a plain identifier.
+  const q = (n: string) => (/^[A-Za-z_][A-Za-z0-9_$]*$/.test(n) ? n : `"${n.replace(/"/g, '""')}"`);
+  const lit = (t: string) => `'${t.replace(/'/g, "''")}'`;
   const out = [`-- ${title}`, "-- Logical model rendered as ANSI SQL (types are logical, not target-specific)", "", ...warningLines("--", opts.criticalFindings)];
   for (const e of sortedEntities(g)) {
     const cols = attrsOf(g, e);
-    const lines = cols.map((a) => `    ${a.name} ${a.dataType}${a.nullable ? "" : " NOT NULL"}`);
+    const lines = cols.map((a) => `    ${q(a.name)} ${a.dataType}${a.nullable ? "" : " NOT NULL"}`);
     const pk = cols.filter((a) => a.isPrimaryKey);
-    if (pk.length) lines.push(`    PRIMARY KEY (${pk.map((a) => a.name).join(", ")})`);
-    for (const k of consOf(g, e, "ak")) lines.push(`    CONSTRAINT ${k.name} UNIQUE (${colNames(g, k).join(", ")})`);
+    if (pk.length) lines.push(`    PRIMARY KEY (${pk.map((a) => q(a.name)).join(", ")})`);
+    for (const k of consOf(g, e, "ak")) lines.push(`    CONSTRAINT ${q(k.name)} UNIQUE (${colNames(g, k).map(q).join(", ")})`);
     for (const a of cols) {
-      const ck = columnCheck(a, (x) => x);
+      const ck = columnCheck(a, q);
       if (ck) lines.push(`    CHECK (${ck})`);
     }
-    for (const k of consOf(g, e, "check")) if (k.expression) lines.push(`    CONSTRAINT ${k.name} CHECK (${k.expression})`);
-    out.push(`CREATE TABLE ${e.name} (\n${lines.join(",\n")}\n);`);
-    for (const k of consOf(g, e, "ie")) out.push(`CREATE INDEX ${k.name} ON ${e.name} (${colNames(g, k).join(", ")});`);
+    for (const k of consOf(g, e, "check")) if (k.expression) lines.push(`    CONSTRAINT ${q(k.name)} CHECK (${k.expression})`);
+    out.push(`CREATE TABLE ${q(e.name)} (\n${lines.join(",\n")}\n);`);
+    for (const k of consOf(g, e, "ie")) out.push(`CREATE INDEX ${q(k.name)} ON ${q(e.name)} (${colNames(g, k).map(q).join(", ")});`);
+    if (e.definition) out.push(`COMMENT ON TABLE ${q(e.name)} IS ${lit(e.definition)};`);
+    for (const a of cols) if (a.definition) out.push(`COMMENT ON COLUMN ${q(e.name)}.${q(a.name)} IS ${lit(a.definition)};`);
     out.push("");
   }
   for (const r of g.relationships) {
@@ -472,7 +477,7 @@ function genericDdl(g: Graph, title: string, opts: GenerateOptions): string {
     const pairs = (r.columnPairs ?? []).filter((x) => attrs.has(x.parentAttributeId) && attrs.has(x.childAttributeId));
     if (!p || !c || !pairs.length) continue;
     out.push(
-      `ALTER TABLE ${c.name} ADD FOREIGN KEY (${pairs.map((x) => attrs.get(x.childAttributeId)!.name).join(", ")}) REFERENCES ${p.name} (${pairs.map((x) => attrs.get(x.parentAttributeId)!.name).join(", ")});`,
+      `ALTER TABLE ${q(c.name)} ADD FOREIGN KEY (${pairs.map((x) => q(attrs.get(x.childAttributeId)!.name)).join(", ")}) REFERENCES ${q(p.name)} (${pairs.map((x) => q(attrs.get(x.parentAttributeId)!.name)).join(", ")});`,
     );
   }
   return out.join("\n");

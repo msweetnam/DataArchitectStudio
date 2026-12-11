@@ -44,7 +44,7 @@ import {
 } from "./modelStore";
 import { persistGraph, type GraphTableSpec, type GraphRelSpec } from "./persist";
 import { relinkConstraints } from "./compare";
-import { formatsForFamily } from "./targetPacks";
+import { formatsForFamily, LOGICAL_ARCHITECT_ID } from "./targetPacks";
 import { runLint } from "./lint";
 import { logger } from "./logger";
 import {
@@ -71,22 +71,22 @@ export async function loadTarget(targetId: string): Promise<TargetRow | null> {
   return t ?? null;
 }
 
-export async function knowledgePack(target: TargetRow): Promise<string> {
+export async function knowledgePack(target: TargetRow, opts: { logical?: boolean } = {}): Promise<string> {
   const practices = await db
     .select()
     .from(practicesTable)
     .where(and(eq(practicesTable.targetId, target.id), eq(practicesTable.enabled, true)))
     .orderBy(asc(practicesTable.ordinal), asc(practicesTable.id));
   const lines = [
-    `# Target platform: ${target.name}`,
+    opts.logical ? `# Logical architect: ${target.name}` : `# Target platform: ${target.name}`,
     target.description,
     "",
     "## Naming conventions",
     target.namingConventions || "(none specified)",
     "",
-    "## Type mappings (logical -> physical)",
-    ...target.typeMappings.map((m) => `- ${m.logicalType} -> ${m.physicalType}${m.notes ? ` (${m.notes})` : ""}`),
-    "",
+    ...(opts.logical
+      ? []
+      : ["## Type mappings (logical -> physical)", ...target.typeMappings.map((m) => `- ${m.logicalType} -> ${m.physicalType}${m.notes ? ` (${m.notes})` : ""}`), ""]),
     "## Best practices (follow these; cite them by title in decisions)",
     ...practices.map((p) => `### ${p.title} [${p.category}]\n${p.content}`),
   ];
@@ -734,7 +734,6 @@ export async function runConversion(opts: {
   physicalDiagramId: number;
   logicalDiagramId: number;
   target: TargetRow;
-  applyKimball: boolean;
   instructions?: string;
 }): Promise<void> {
   const { physicalDiagramId, logicalDiagramId, target } = opts;
@@ -751,11 +750,15 @@ export async function runConversion(opts: {
     const pack = await knowledgePack(target);
     const system = architectSystem(target, pack, d);
     const medallion = d.architecture === "medallion";
-    const medallionAsk = `Build a MEDALLION design with three layers, following the medallion practices above: a bronze table for every source feed, a silver table for every logical entity, and a gold layer for consumption. ${opts.applyKimball ? "Model gold as Kimball star schemas (facts, conformed dimensions, surrogate keys, SCD2 where history matters, a date dimension)." : "Model gold as wide, consumption-ready tables; use a star schema only where it clearly helps reporting."} Give every table "layer" and use the layer as its schema. Record a transformation for every table.`;
+    const dimensional = logical.entities.some((e) => ["fact", "dimension", "bridge"].includes(e.role));
+    const kimballAsk = dimensional
+      ? `The logical model was designed by the Kimball logical architect: its facts, dimensions, bridges, grains, conformed dimensions and history (SCD) choices are design decisions. Implement that Kimball model properly on ${target.name}, whatever that takes on this platform: surrogate key generation, SCD2 columns where the logical model asks for history, Unknown members, the date dimension and role-playing date keys, fact keys and measure types, and the platform's indexing, partitioning or distribution for facts and dimensions. Follow your Kimball implementation practices. Keep every fact at its stated grain and every conformed dimension as one shared table; change the shape only where the platform requires it, and record a decision when you do.`
+      : `This logical model has no facts or dimensions (it is normalized). Implement it as designed with physical best practices; do not invent a dimensional design.`;
+    const medallionAsk = `Build a MEDALLION design with three layers, following the medallion practices above: bronze tables for the source feeds, silver tables for the cleansed and conformed business entities, and a gold layer that ${dimensional ? "implements the Kimball logical model (one gold table per logical fact, dimension and bridge)" : "holds consumption-ready tables; for this normalized logical model silver has one table per logical entity"}. Give every table "layer" and use the layer as its schema. Record a transformation for every table.`;
     const prompt = `Convert this LOGICAL model into a PHYSICAL model for ${target.name}.
 
-${medallion ? medallionAsk : opts.applyKimball ? "The user asked you to apply Kimball dimensional modeling where appropriate: identify facts and dimensions, declare fact grain in the table definition, add surrogate keys, SCD columns and a date dimension as your practices describe." : "Decide based on the practices whether dimensional modeling fits. If the model is transactional, keep it normalized and only apply physical best practices."}
-${opts.instructions ? `\nAdditional instructions from the user:\n${opts.instructions}\n` : ""}
+${kimballAsk}
+${medallion ? `\n${medallionAsk}\n` : ""}${opts.instructions ? `\nAdditional instructions from the user:\n${opts.instructions}\n` : ""}
 LOGICAL MODEL:
 ${describeGraph(logical)}
 
@@ -948,8 +951,24 @@ async function contextFor(d: DiagramRow) {
   return { target, pack: await knowledgePack(target) };
 }
 
-function logicalSystem() {
-  return `You are a senior data modeler helping with a LOGICAL data model in Data Architect Studio, an ER/Studio-style modeling tool. Focus on business entities, keys, normalization (3NF), relationships, clear definitions, and platform-neutral logical types (Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID). Be concise and use Markdown. Respond with a single JSON object only.`;
+/**
+ * The Kimball logical architect's persona and knowledge pack (editable in Settings like a target pack), followed by
+ * the task-specific instructions.
+ */
+export async function logicalArchitectSystem(task: string): Promise<string> {
+  const t = await loadTarget(LOGICAL_ARCHITECT_ID);
+  const pack = t ? await knowledgePack(t, { logical: true }) : "";
+  return `${t?.persona ?? "You are a senior dimensional modeling architect trained in the Kimball method."}
+
+${task}
+
+${pack}`;
+}
+
+async function logicalSystem() {
+  return logicalArchitectSystem(
+    `You are the Kimball logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it from the model's sources and demand, and the platform architects implement it physically. Ground recommendations in your practices below (cite them by title in decisions). Use platform-neutral logical types only. Be concise and use Markdown. Respond with a single JSON object only.`,
+  );
 }
 
 export async function chat(diagramId: number, content: string, focusEntityIds: number[]) {
@@ -976,7 +995,7 @@ export async function chat(diagramId: number, content: string, focusEntityIds: n
   const focus = g.entities.filter((e) => focusEntityIds.includes(e.id));
   const design = await designChatContext(d);
 
-  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : logicalSystem();
+  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem();
   const prompt = `CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
 ${describeGraph(g)}
 ${await transformationContext(d, g)}${design ? `
@@ -1023,7 +1042,7 @@ export async function review(diagramId: number) {
   const summaries = pending.filter((c) => !c.undone).map((c) => c.summary);
   if (!summaries.length) return { messages: [], changes: [] as ChangeRow[] };
 
-  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : logicalSystem();
+  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem();
   const prompt = `The user just edited the model directly in the diagram. Their edits:
 ${summaries.map((s) => `- ${s}`).join("\n")}
 

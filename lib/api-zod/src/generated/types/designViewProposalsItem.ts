@@ -10,7 +10,10 @@ export type DesignViewProposalsItem = {
   id: number;
   title: string;
   reason: string;
+  /** auto (applied automatically, waiting for review) | accepted | undone | failed; older proposals: pending | applied | dismissed */
   status: string;
+  /** Names of the tables the update touched */
+  tables: string[];
   /** @nullable */
   result: string | null;
   changeCount: number;

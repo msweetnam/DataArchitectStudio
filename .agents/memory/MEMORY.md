@@ -2,3 +2,4 @@
 - [Compare/sync drift rules](compare-sync.md) — drift = changes since baseline/mark; undo of a sync batch must restore marks and lineage.
 - [Submodel hierarchy rules](submodel-hierarchy.md) — nesting, sibling exclusivity, drop-on-parent removes, layer-locked medallion submodels (user-specified).
 - [Sources & Demand spec](sources-part1.md) — 3 parts done with sign-off; NUL-free keys, re-read original name, AI design tests assert structure only.
+- [Logical model from sources](logical-from-sources.md) — user rules: Kimball architect designs from sources only; source changes auto-apply, flagged, accept/undo.

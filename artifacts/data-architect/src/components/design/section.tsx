@@ -14,7 +14,7 @@ export function DesignSection({ modelId }: { modelId: number }) {
   const dims = v.tables.filter((t) => t.role === "dimension").length;
   const served = v.coverage.filter((c) => c.status === "served").length;
   const active = v.assumptions.filter((a) => a.status === "active").length;
-  const pending = v.proposals.filter((p) => p.status === "pending").length;
+  const pending = v.proposals.filter((p) => p.status === "pending" || p.status === "auto").length;
   return (
     <section>
       <div className="flex items-baseline justify-between mb-2">
@@ -34,7 +34,7 @@ export function DesignSection({ modelId }: { modelId: number }) {
             <span><b className="font-mono">{served}/{v.coverage.length}</b> demand served</span>
             <span className={active ? "text-[hsl(var(--amber))]" : ""}><b className="font-mono">{active}</b> assumptions</span>
             <span className={v.problems.length ? "text-destructive" : "text-muted-foreground"}><b className="font-mono">{v.problems.length}</b> problems</span>
-            {pending > 0 && <span className="text-primary"><b className="font-mono">{pending}</b> proposals</span>}
+            {pending > 0 && <span className="text-primary"><b className="font-mono">{pending}</b> {pending === 1 ? "update" : "updates"} to review</span>}
           </div>
         ) : (
           <span className="flex items-center gap-2 text-muted-foreground"><Sparkles className="w-3.5 h-3.5 text-primary" />Have the architect design the logical target from every source and demand file: facts with their grain, conformed dimensions and a bus matrix, each column traced to its sources.</span>

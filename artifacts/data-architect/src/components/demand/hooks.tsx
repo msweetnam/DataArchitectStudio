@@ -10,7 +10,7 @@ const AI_READ = /\.(pdf|png|jpe?g|gif|webp|xlsx|xlsm|docx|pptx|txt|md)$/i;
 
 export const readByAi = (name: string) => AI_READ.test(name);
 
-async function uploadDemand(modelId: number, file: File, signal: AbortSignal): Promise<DemandAddResult> {
+export async function uploadDemand(modelId: number, file: File, signal: AbortSignal): Promise<DemandAddResult> {
   const qs = new URLSearchParams({ fileName: file.name, totalBytes: String(file.size) });
   const res = await fetch(`${getAddDemandUrl(modelId)}?${qs}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file, signal });
   const data = (await res.json().catch(() => null)) as (DemandAddResult & { error?: string }) | null;

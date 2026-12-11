@@ -6,6 +6,7 @@ import { persistGraph } from "./persist";
 import { runLint } from "./lint";
 import { logger } from "./logger";
 import { seedSourcesSample } from "./design/sample";
+import { convertLogicalModelsToSources } from "./design/convert";
 
 const SAMPLE_DDL = `
 CREATE TABLE Customer (
@@ -76,7 +77,12 @@ export async function seed(): Promise<void> {
 
   const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(modelsTable);
   await seedSourcesSample();
-  if (count > 0) return;
+  if (count === 0) await seedRetailOrders();
+  // Logical models are designed from sources now: a logical model with no design (made the old way, or the sample above) becomes a source.
+  await convertLogicalModelsToSources();
+}
+
+async function seedRetailOrders(): Promise<void> {
   const parsed = parseDdl(SAMPLE_DDL);
   const [m] = await db
     .insert(modelsTable)

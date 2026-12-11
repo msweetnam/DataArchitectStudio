@@ -16,7 +16,7 @@ import {
   type DiagramRow,
 } from "@workspace/db";
 import { complete, extractJson, isConfigured, loadAiSettings, describeAiError } from "../ai";
-import { applyOperations, addMessage, saveDecisions, saveArchitectFindings, type AiOp, type AiDecision, type AiFinding } from "../architect";
+import { applyOperations, addMessage, logicalArchitectSystem, saveDecisions, saveArchitectFindings, type AiOp, type AiDecision, type AiFinding } from "../architect";
 import { loadDiagramGraph, deleteEntity } from "../modelStore";
 import { autoLayout } from "../persist";
 import { runLint } from "../lint";
@@ -25,11 +25,9 @@ import { loadDesignInputs, dataBlock, Resolver, fieldHandleList, q, type AiTable
 import { syncLineageFindings, logicalDiagramOf } from "./problems";
 import { DATA_RULE, designForPrompt } from "./context";
 
-export class DesignError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
+export { DesignError } from "./errors";
+import { DesignError } from "./errors";
+import { applyUpdate } from "./updates";
 
 // ---------------- result format ----------------
 
@@ -59,11 +57,12 @@ export type DesignResult = {
 const ROLES = ["fact", "dimension", "bridge", "reference", "entity", "associative"];
 
 
+/** The Kimball logical architect (persona and practices editable in Settings) with the design task. */
 function system() {
-  return `You are a senior data architect in Data Architect Studio. You design a LOGICAL target model from the user's source files (what data they have) and demand files (what reports and analyses use). Use Kimball dimensional modeling where the demand calls for analysis: business processes, facts with an explicitly stated grain, measures, conformed dimensions shared across facts, surrogate keys, and a stated history approach (SCD type 1 or 2) per dimension. Keep reference data normalized where no analysis needs it. Use platform-neutral logical types: Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID.
+  return logicalArchitectSystem(`You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what reports and analyses use). Apply Kimball dimensional modeling as your practices below describe: business processes, facts with an explicitly stated grain, measures, conformed dimensions shared across facts, surrogate keys, and a stated history approach (SCD type 1 or 2) per dimension. Keep reference data normalized where no analysis needs it. Use platform-neutral logical types: Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID.
 Where sources overlap (the same thing held in two files) or demand can be read more than one way (the same measure calculated two ways), make the call you think right and carry on without asking. Record every such call as an assumption.
 ${DATA_RULE}
-Respond with a single JSON object only.`;
+Respond with a single JSON object only.`);
 }
 
 const RESULT_SPEC = `Return JSON:
@@ -143,7 +142,7 @@ async function ask(modelId: number, busy: string, prompt: string, maxOutputToken
   let last = "";
   try {
     const text = await complete({
-      system: system(),
+      system: await system(),
       prompt,
       maxOutputTokens,
       abortSignal: ctl.signal,
@@ -445,19 +444,19 @@ async function placeNew(diagramId: number) {
 // ---------------- changes after the design exists ----------------
 
 /**
- * Sources or demand changed after the design was made. New fields of source tables a target table is built from
- * become proposals to add the column; other new fields and new demand items go to the architect (when asked), whose
- * answer is also only a proposal. Nothing is applied until the user applies it.
+ * Sources or demand changed after the design was made: the model is updated at once. A new field of a source table a
+ * target table is built from is added to that table; other new fields and new demand items go to the architect (when
+ * asked). Every update flags what it touched so the user can accept or undo it.
  */
 export async function proposeForChanges(modelId: number, opts: { ai?: boolean } = {}) {
   const [design] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
-  if (!design?.designedAt || !design.diagramId || BUSY.includes(design.status)) return { proposals: 0 };
+  if (!design?.designedAt || !design.diagramId || BUSY.includes(design.status)) return { updates: 0 };
   const inp = await loadDesignInputs(modelId);
   const knownF = new Set(design.knownFieldIds);
   const knownI = new Set(design.knownItemIds);
   const newFields = [...inp.idx.fields.values()].filter((f) => f.active && !knownF.has(f.id));
   const newItems = inp.items.filter((i) => !knownI.has(i.id));
-  if (!newFields.length && !newItems.length) return { proposals: 0 };
+  if (!newFields.length && !newItems.length) return { updates: 0 };
   const g = await loadDiagramGraph(design.diagramId);
   const usedFields = new Set(g.attributes.flatMap((a) => a.lineage?.fieldIds ?? []));
   let count = 0;
@@ -486,31 +485,30 @@ export async function proposeForChanges(modelId: number, opts: { ai?: boolean } 
       return { op: "add_column", table: e.name, column: { name, type: f.logicalType, nullable: true, definition: f.definition || "", from: [`F${f.id}`], expression: "", serves: [] } };
     });
     const t = inp.idx.tables.get(fs[0]!.sourceTableId)!;
-    await db.insert(designProposalsTable).values({
-      modelId,
+    const row = await applyUpdate(modelId, design.diagramId, {
       title: `Add ${fs.map((f) => f.name).join(", ")} to ${e.name}`,
       reason: `${t.file.fileName} now has ${fs.length === 1 ? "a new field" : "new fields"} in ${t.name}, which ${e.name} is built from.`,
       operations: ops,
       trigger: { fieldIds: fs.map((f) => f.id), itemIds: [] },
     });
-    count++;
+    if (row) count++;
   }
   await db
     .update(designsTable)
     .set({ knownFieldIds: [...new Set([...design.knownFieldIds, ...[...byTarget.values()].flat().map((f) => f.id)])] })
     .where(eq(designsTable.modelId, modelId));
   if (opts.ai && (rest.length || newItems.length) && isConfigured(await loadAiSettings())) {
-    await setStatus(modelId, "proposing", "Looking at what changed in the sources and demand");
+    await setStatus(modelId, "proposing", "Updating the model for what changed in the sources and demand");
     void runProposal(modelId, design.diagramId, rest.map((f) => f.id), newItems.map((i) => i.id)).catch((err) => logger.error({ err, modelId }, "proposal crashed"));
   }
-  return { proposals: count, pendingAi: rest.length + newItems.length };
+  return { updates: count, pendingAi: rest.length + newItems.length };
 }
 
 export async function runProposal(modelId: number, diagramId: number, fieldIds: number[], itemIds: number[]) {
   try {
     const inp = await loadDesignInputs(modelId);
     const items = inp.items.filter((i) => itemIds.includes(i.id));
-    const prompt = `Sources or demand changed after you designed the target below. Propose changes to the target for what is new. Do not apply anything: the user decides. Never rename or remove anything the user edited; only add or adjust what the new data needs. If nothing needs to change, return no proposals.
+    const prompt = `Sources or demand changed after you designed the target below. Update the target for what is new. Each update you return is applied at once and flagged for the user, who accepts or undoes it, so make each one a coherent change with a clear title (e.g. one new dimension attribute, one new measure, one new dimension). Never rename or remove anything the user edited; only add or adjust what the new data needs. If nothing needs to change, return no proposals.
 
 NEW SOURCE FIELDS: ${fieldHandleList(inp.idx, fieldIds) || "(none)"}
 NEW DEMAND ITEMS: ${items.map((i) => `D${i.id}`).join(", ") || "(none)"}
@@ -524,11 +522,12 @@ DATA>>>
 
 Return JSON: {"proposals":[{"title":"short","reason":"why","operations":[...]}]}
 ${REVISE_SPEC.split("\n").slice(5).join("\n")}`;
-    const text = await ask(modelId, "proposing", prompt, 16000, () => "Drafting proposals");
+    const text = await ask(modelId, "proposing", prompt, 16000, () => "Working out the updates");
     const parsed = extractJson<{ proposals?: { title?: string; reason?: string; operations?: AiOp[] }[] }>(text);
     const list = (parsed?.proposals ?? []).filter((p) => p.title && p.operations?.length);
-    if (list.length) {
-      await db.insert(designProposalsTable).values(list.map((p) => ({ modelId, title: p.title!, reason: p.reason ?? "", operations: p.operations!, trigger: { fieldIds, itemIds } })));
+    for (const p of list) {
+      if (running.get(modelId)?.signal.aborted) break;
+      await applyUpdate(modelId, diagramId, { title: p.title!, reason: p.reason ?? "", operations: p.operations!, trigger: { fieldIds, itemIds } });
     }
     const [d] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
     if (d) {
@@ -541,7 +540,7 @@ ${REVISE_SPEC.split("\n").slice(5).join("\n")}`;
   } catch (err) {
     if (err instanceof Cancelled) return;
     logger.error({ err, modelId }, "proposal failed");
-    await setStatus(modelId, "ready", `Could not draft proposals: ${describeAiError(err)}`, "proposing");
+    await setStatus(modelId, "ready", `Could not update the model: ${describeAiError(err)}`, "proposing");
   }
 }
 

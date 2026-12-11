@@ -255,7 +255,7 @@ ${describeGraph(ctx.L)}
 CURRENT PHYSICAL MODEL:
 ${describeGraph(ctx.physicalRow.architecture === "medallion" ? await loadDiagramGraph(ctx.physicalRow.id) : ctx.P)}
 ${ctx.physicalRow.architecture === "medallion" ? `${await transformationContext(ctx.physicalRow, await loadDiagramGraph(ctx.physicalRow.id))}
-This is a medallion design. The differences were found against the SILVER layer. Apply them to the silver tables, then carry them through: add or adjust the bronze feed columns that supply them, the gold tables that consume them, and the transformations between the layers.
+This is a medallion design. The differences were found against the ${(ctx.mirrorLayer ?? "silver").toUpperCase()} layer, which implements the logical model. Apply them to the ${ctx.mirrorLayer ?? "silver"} tables, then carry them through: add or adjust the upstream columns and tables that supply them (bronze${ctx.mirrorLayer === "gold" ? ", silver" : ""}), ${ctx.mirrorLayer === "gold" ? "" : "the gold tables that consume them, "}and the transformations between the layers.
 ` : ""}
 SELECTED DIFFERENCES TO PUSH:
 ${rest.map(describeItem).join("\n")}

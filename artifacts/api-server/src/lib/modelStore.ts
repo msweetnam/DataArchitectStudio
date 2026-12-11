@@ -748,6 +748,15 @@ export async function lastUndoable(diagramId: number): Promise<ChangeRow | null>
 export async function undoLast(diagramId: number): Promise<ChangeRow | null> {
   const last = await lastUndoable(diagramId);
   if (!last) return null;
+  return revertChange(last);
+}
+
+/**
+ * Revert one change from its snapshots and log the undo. Callers make sure nothing later depends on it (undoLast
+ * takes the newest; batch undo checks that later edits did not touch the same objects).
+ */
+export async function revertChange(last: ChangeRow): Promise<ChangeRow> {
+  const diagramId = last.diagramId;
   const before = (last.before ?? {}) as Snapshot;
   const after = (last.after ?? {}) as Snapshot;
 

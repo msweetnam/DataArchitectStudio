@@ -10,7 +10,9 @@ import { db, findingsTable, designAssumptionsTable } from "@workspace/db";
 import { readSource, chunksOf } from "../src/lib/sources/read";
 import { addSource, getSources, removePreview, removeSource, restoreSource, rereadSource, setLinkStatus } from "../src/lib/sources/store";
 import { loadDesignInputs, type DesignInputs } from "../src/lib/design/data";
-import { applyDesign, proposeForChanges, applyProposal, startDesign, reviseAssumption, type DesignResult } from "../src/lib/design/run";
+import { acceptUpdate, undoUpdate } from "../src/lib/design/updates";
+import { convertLogicalModelToSource } from "../src/lib/design/convert";
+import { applyDesign, proposeForChanges, startDesign, reviseAssumption, type DesignResult } from "../src/lib/design/run";
 import { getDesign, setTableLineage, traceAttribute } from "../src/lib/design/store";
 import { syncLineageFindings, logicalDiagramOf } from "../src/lib/design/problems";
 import { createSourcesSample } from "../src/lib/design/sample";
@@ -271,7 +273,7 @@ describe("design (fixed design through the same path the AI takes)", () => {
     assert.equal((await lineageFindings(modelId)).length, 0);
   });
 
-  test("a re-read source with a new column becomes a proposal; the user's edits stay", async () => {
+  test("a re-read source with a new column updates the model at once, flagged; undo and accept work; the user's edits stay", async () => {
     const { modelId } = await sampleWithDesign("Reread");
     const d = await logicalDiagramOf(modelId);
     let g = await loadDiagramGraph(d!.id);
@@ -287,25 +289,86 @@ describe("design (fixed design through the same path the AI takes)", () => {
     const buf = Buffer.from(grown);
     await rereadSource(crm.id, "crm_customers.csv", await readSource({ fileName: "crm_customers.csv", chunks: chunksOf(buf), totalBytes: buf.length, keepSamples: true }));
     const r = await proposeForChanges(modelId, { ai: false });
-    assert.equal(r.proposals, 1);
+    assert.equal(r.updates, 1);
 
-    // nothing changed yet
+    // applied at once and flagged
     g = await loadDiagramGraph(d!.id);
-    assert.ok(!g.attributes.some((a) => a.entityId === dim.id && a.name === "birth_date"));
-    const v = await getDesign(modelId);
-    const p = v.proposals.find((x) => x.status === "pending")!;
-    assert.match(p.title, /birth_date.*dim_customer/);
-
-    await applyProposal(p.id);
-    g = await loadDiagramGraph(d!.id);
-    const cols = g.attributes.filter((a) => a.entityId === dim.id);
-    const bd = cols.find((a) => a.name === "birth_date");
+    const bd = g.attributes.find((a) => a.entityId === dim.id && a.name === "birth_date");
     assert.ok(bd, "column added");
     assert.equal(bd!.lineage?.fieldIds.length, 1);
+    const cols = g.attributes.filter((a) => a.entityId === dim.id);
     assert.ok(cols.some((a) => a.name === "customer_segment" && a.definition === "Edited by me"), "user rename kept");
     assert.equal(g.entities.find((e) => e.id === dim.id)!.definition, "My own definition");
-    // a second check proposes nothing new
-    assert.equal((await proposeForChanges(modelId, { ai: false })).proposals, 0);
+    let v = await getDesign(modelId);
+    const p = v.proposals.find((x) => x.status === "auto")!;
+    assert.match(p.title, /birth_date.*dim_customer/);
+    assert.deepEqual(p.tables, ["dim_customer"]);
+    const flags = () => db.select().from(findingsTable).where(and(eq(findingsTable.diagramId, d!.id), eq(findingsTable.source, "update"), eq(findingsTable.status, "open")));
+    assert.equal((await flags()).filter((f) => f.attributeId === bd!.id).length, 1);
+
+    // undo reverts exactly that change; the user's edits stay
+    await undoUpdate(p.id);
+    g = await loadDiagramGraph(d!.id);
+    assert.ok(!g.attributes.some((a) => a.entityId === dim.id && a.name === "birth_date"), "undo removed the column");
+    assert.ok(g.attributes.some((a) => a.entityId === dim.id && a.name === "customer_segment"), "user rename kept after undo");
+    assert.equal((await flags()).length, 0);
+    v = await getDesign(modelId);
+    assert.equal(v.proposals.find((x) => x.id === p.id)!.status, "undone");
+    // a second check changes nothing: the field is known now
+    assert.equal((await proposeForChanges(modelId, { ai: false })).updates, 0);
+
+    // another new field: accept keeps it and clears the flag
+    const grown2 = [`${lines[0]},birth_date,loyalty_tier`, ...lines.slice(1).map((l, i) => `${l},19${70 + i}-01-0${i + 1},gold`)].join("\n") + "\n";
+    const buf2 = Buffer.from(grown2);
+    await rereadSource(crm.id, "crm_customers.csv", await readSource({ fileName: "crm_customers.csv", chunks: chunksOf(buf2), totalBytes: buf2.length, keepSamples: true }));
+    assert.equal((await proposeForChanges(modelId, { ai: false })).updates, 1);
+    const p2 = (await getDesign(modelId)).proposals.find((x) => x.status === "auto")!;
+    assert.match(p2.title, /loyalty_tier/);
+    await acceptUpdate(p2.id);
+    assert.equal((await flags()).length, 0);
+    g = await loadDiagramGraph(d!.id);
+    assert.ok(g.attributes.some((a) => a.entityId === dim.id && a.name === "loyalty_tier"));
+    await assert.rejects(() => acceptUpdate(p2.id));
+  });
+
+  test("undo of an update is refused when a later edit touched the same column", async () => {
+    const { modelId } = await sampleWithDesign("UndoConflict");
+    const d = await logicalDiagramOf(modelId);
+    const crm = (await getSources(modelId)).files.find((f) => f.fileName === "crm_customers.csv")!;
+    const lines = SAMPLE_SOURCES.find((x) => x.fileName === "crm_customers.csv")!.content.trim().split("\n");
+    const buf = Buffer.from([`${lines[0]},birth_date`, ...lines.slice(1).map((l) => `${l},1980-01-01`)].join("\n") + "\n");
+    await rereadSource(crm.id, "crm_customers.csv", await readSource({ fileName: "crm_customers.csv", chunks: chunksOf(buf), totalBytes: buf.length, keepSamples: true }));
+    await proposeForChanges(modelId, { ai: false });
+    const p = (await getDesign(modelId)).proposals.find((x) => x.status === "auto")!;
+    const g = await loadDiagramGraph(d!.id);
+    const bd = g.attributes.find((a) => a.name === "birth_date")!;
+    await updateAttribute(bd.id, { definition: "Mine" }, "user");
+    await assert.rejects(() => undoUpdate(p.id), /Later edits changed/);
+  });
+
+  test("a logical model made the old way becomes a source the model is traced to", async () => {
+    const { modelsTable, diagramsTable } = await import("@workspace/db");
+    const { persistGraph } = await import("../src/lib/persist");
+    const { parseDdl } = await import("../src/lib/importers/ddl");
+    const parsed = parseDdl(`CREATE TABLE "Customer Account" (id INT PRIMARY KEY, "Full Name" VARCHAR(80) NOT NULL);\nCREATE TABLE orders (id INT PRIMARY KEY, cust_id INT REFERENCES "Customer Account"(id), total DECIMAL(10,2));\nCOMMENT ON COLUMN orders.total IS 'Order total';`);
+    const [m] = await db.insert(modelsTable).values({ name: "Old way", sourceType: "ddl" }).returning();
+    const [dg] = await db.insert(diagramsTable).values({ modelId: m!.id, kind: "logical", name: "Logical Model" }).returning();
+    await persistGraph(dg!.id, parsed.tables, parsed.relationships);
+    const fileId = await convertLogicalModelToSource(m!.id);
+    assert.ok(fileId);
+    const src = await getSources(m!.id);
+    assert.equal(src.files.length, 1);
+    assert.equal(src.files[0]!.structure, "stated");
+    const g = await loadDiagramGraph(dg!.id);
+    assert.equal(g.entities.length, 2);
+    for (const e of g.entities) assert.equal(e.lineage?.sourceTableIds.length, 1, `${e.name} traced`);
+    for (const a of g.attributes) assert.equal(a.lineage?.fieldIds.length, 1, `${a.name} traced`);
+    const v = await getDesign(m!.id);
+    assert.equal(v.status, "ready");
+    assert.equal(v.problems.length, 0);
+    // idempotent, and nothing counts as new
+    assert.equal(await convertLogicalModelToSource(m!.id), null);
+    assert.equal((await proposeForChanges(m!.id, { ai: false })).updates, 0);
   });
 
   test("file text is data only: hostile names never become extra statements in generated DDL", async () => {

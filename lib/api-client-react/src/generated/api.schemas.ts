@@ -764,7 +764,10 @@ export type DesignViewProposalsItem = {
   id: number;
   title: string;
   reason: string;
+  /** auto (applied automatically, waiting for review) | accepted | undone | failed; older proposals: pending | applied | dismissed */
   status: string;
+  /** Names of the tables the update touched */
+  tables: string[];
   /** @nullable */
   result: string | null;
   changeCount: number;
@@ -930,31 +933,6 @@ export interface ModelUpdate {
   description?: string;
   /** Keep a few sample values per source field. Off clears the ones already kept. */
   keepSampleValues?: boolean;
-}
-
-export type ModelImportInputSourceType = typeof ModelImportInputSourceType[keyof typeof ModelImportInputSourceType];
-
-
-export const ModelImportInputSourceType = {
-  ddl: 'ddl',
-  excel: 'excel',
-} as const;
-
-export interface ModelImportInput {
-  /** @minLength 1 */
-  name: string;
-  description?: string;
-  sourceType: ModelImportInputSourceType;
-  /** For ddl, the SQL text. For excel, the .xlsx file as base64. */
-  content: string;
-  fileName?: string;
-}
-
-export interface ModelImportResult {
-  model: ModelDetail;
-  warnings: string[];
-  entityCount: number;
-  relationshipCount: number;
 }
 
 export type EntityRole = typeof EntityRole[keyof typeof EntityRole];
@@ -1823,8 +1801,6 @@ export interface PhysicalConversionInput {
   targetId: string;
   name?: string;
   outputFormat?: string;
-  /** Ask the architect to apply Kimball dimensional modeling where appropriate */
-  applyKimball?: boolean;
   /** Lake targets only. "medallion" builds bronze, silver and gold layers with transformations between them. */
   architecture?: PhysicalConversionInputArchitecture;
   /** Extra guidance for the architect */
