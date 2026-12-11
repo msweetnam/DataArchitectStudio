@@ -9,6 +9,17 @@ import {
   jsonb,
 } from "drizzle-orm/pg-core";
 
+/** How a target table is built from the sources (logical design only). Ids are source table, field and link ids. */
+export type TableLineage = {
+  sourceTableIds: number[];
+  joins: { leftFieldIds: number[]; rightFieldIds: number[]; kind: string; linkId: number | null; note: string }[];
+  filters: { expression: string; fieldIds: number[] }[];
+  notes: string;
+  demandItemIds: number[];
+};
+/** Which source fields a target column comes from, and how. */
+export type ColumnLineage = { fieldIds: number[]; expression: string; demandItemIds: number[] };
+
 export const modelsTable = pgTable("models", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
@@ -73,6 +84,8 @@ export const entitiesTable = pgTable("diagram_entities", {
   color: text("color"),
   sourceEntityId: integer("source_entity_id"),
   options: jsonb("options").$type<Record<string, string>>().notNull().default({}),
+  /** Logical design built from sources: how this table is built from them. */
+  lineage: jsonb("lineage").$type<TableLineage | null>(),
 });
 
 export const attributesTable = pgTable("diagram_attributes", {
@@ -92,6 +105,8 @@ export const attributesTable = pgTable("diagram_attributes", {
   checkExpression: text("check_expression"),
   allowedValues: jsonb("allowed_values").$type<string[]>().notNull().default([]),
   domainId: integer("domain_id"),
+  /** Logical design built from sources: the source fields this column comes from. */
+  lineage: jsonb("lineage").$type<ColumnLineage | null>(),
 });
 
 /** Named keys and indexes on a table: ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check. */

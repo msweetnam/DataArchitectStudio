@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ago } from "@/lib/text";
 import { SourcesSection } from "@/components/sources/section";
 import { DemandSection } from "@/components/demand/section";
+import { DesignSection } from "@/components/design/section";
 
 export function StatusPill({ status }: { status: string }) {
   const c = status === "ready" ? "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40" : status === "converting" ? "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/50" : status === "cancelled" ? "text-muted-foreground border-border" : "text-destructive border-destructive/40";
@@ -188,6 +189,7 @@ export default function ModelDetail() {
         {m.description && <p className="text-muted-foreground max-w-2xl">{m.description}</p>}
         <SourcesSection modelId={m.id} />
         <DemandSection modelId={m.id} />
+        <DesignSection modelId={m.id} />
         {[["Logical", logical], ["Physical", physical]].map(([label, list]) => (
           <section key={label as string}>
             <div className="flex items-baseline justify-between mb-2"><h2 className="eyebrow">{label as string} diagrams</h2><span className="font-mono text-[10px] text-muted-foreground">updated {ago(m.updatedAt)}</span></div>

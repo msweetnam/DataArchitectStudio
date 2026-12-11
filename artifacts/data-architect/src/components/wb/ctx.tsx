@@ -21,6 +21,7 @@ import {
   useUpdateSubmodel,
   useDeleteSubmodel,
   getGetDiagramQueryKey,
+  getGetDesignQueryKey,
   getListDiagramChangesQueryKey,
   getListDiagramFindingsQueryKey,
   getListArchitectMessagesQueryKey,
@@ -117,7 +118,11 @@ export function useInvalidateDiagram(diagramId: number, modelId?: number) {
     qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
     qc.invalidateQueries({ queryKey: getListTransformationsQueryKey(diagramId) });
     qc.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && (q.queryKey[0] as string).startsWith(`/api/diagrams/${diagramId}/output`) });
-    if (modelId) qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
+    if (modelId) {
+      qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
+      qc.invalidateQueries({ queryKey: getGetDesignQueryKey(modelId) });
+    }
+    qc.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && /^\/api\/attributes\/\d+\/trace/.test(q.queryKey[0] as string) });
   }, [qc, diagramId, modelId]);
 }
 

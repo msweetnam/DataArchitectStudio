@@ -19,6 +19,9 @@ import {
   type ChangeRow,
 } from "@workspace/db";
 import { complete, extractJson } from "./ai";
+import { Resolver, type AiTableLineage } from "./design/data";
+import { designChatContext } from "./design/context";
+import { syncLineageFindings } from "./design/problems";
 import {
   loadDiagramGraph,
   createEntity,
@@ -271,14 +274,20 @@ type AiColumn = {
   default?: string | null;
   definition?: string;
   source?: string | null;
+  /** Logical design from sources: the source fields (F12 or T3.name), calculation and demand items (D4) it serves. */
+  from?: string[];
+  expression?: string;
+  serves?: string[];
 };
 
+const hasColumnLineage = (c: { from?: unknown; expression?: unknown; serves?: unknown }) => c.from !== undefined || c.expression !== undefined || c.serves !== undefined;
+
 export type AiOp =
-  | { op: "add_table"; table: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string>; columns?: AiColumn[]; source?: string | null }
-  | { op: "update_table"; table: string; set: { name?: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string> } }
+  | { op: "add_table"; table: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string>; columns?: AiColumn[]; source?: string | null; lineage?: AiTableLineage }
+  | { op: "update_table"; table: string; set: { name?: string; schema?: string | null; role?: string; definition?: string; options?: Record<string, string>; lineage?: AiTableLineage } }
   | { op: "drop_table"; table: string }
   | { op: "add_column"; table: string; column: AiColumn }
-  | { op: "update_column"; table: string; column: string; set: { name?: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string | null; definition?: string } }
+  | { op: "update_column"; table: string; column: string; set: { name?: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string | null; definition?: string; from?: string[]; expression?: string; serves?: string[] } }
   | { op: "drop_column"; table: string; column: string }
   | { op: "add_relationship"; parent: string; child: string; identifying?: boolean; cardinality?: string; parentOptional?: boolean; columns?: [string, string][] }
   | { op: "drop_relationship"; parent: string; child: string }
@@ -303,7 +312,7 @@ const CARDS = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
 export async function applyOperations(
   diagramId: number,
   ops: AiOp[],
-  opts: { lineage?: Graph | null; actor?: "architect" | "user" } = {},
+  opts: { lineage?: Graph | null; actor?: "architect" | "user"; design?: Resolver | null } = {},
 ): Promise<{ changes: ChangeRow[]; errors: string[]; notes: string[] }> {
   const changes: ChangeRow[] = [];
   const errors: string[] = [];
@@ -319,6 +328,8 @@ export async function applyOperations(
   };
   const actor = opts.actor ?? "architect";
   const src = (ref: string | null | undefined) => resolveSource(opts.lineage, ref);
+  const design = opts.design ?? null;
+  const colLineage = (c: AiColumn) => (design && hasColumnLineage(c) ? { lineage: design.columnLineage(c) } : {});
   for (const op of ops) {
     const g = await loadDiagramGraph(diagramId);
     try {
@@ -338,6 +349,7 @@ export async function applyOperations(
                 return medallion && layer ? { ...o, layer } : o;
               })(),
               sourceEntityId: src(op.source).entityId,
+              ...(design && op.lineage ? { lineage: design.tableLineage(op.lineage) } : {}),
             },
             actor,
           );
@@ -355,6 +367,7 @@ export async function applyOperations(
                 defaultValue: c.default ?? null,
                 definition: c.definition ?? "",
                 sourceAttributeId: src(c.source).attributeId,
+                ...colLineage(c),
               },
               actor,
             );
@@ -374,6 +387,7 @@ export async function applyOperations(
               ...(s.role && ROLES.includes(s.role) ? { role: s.role } : {}),
               ...(s.definition !== undefined ? { definition: s.definition } : {}),
               ...(s.options ? { options: { ...stringOptions(e.options), ...stringOptions(s.options) } } : {}),
+              ...(design && s.lineage ? { lineage: design.tableLineage(s.lineage) } : {}),
             },
             actor,
           );
@@ -404,6 +418,7 @@ export async function applyOperations(
               defaultValue: c.default ?? null,
               definition: c.definition ?? "",
               sourceAttributeId: src(c.source).attributeId,
+              ...colLineage(c),
             },
             actor,
           );
@@ -425,6 +440,9 @@ export async function applyOperations(
               ...(s.unique !== undefined ? { isUnique: s.unique } : {}),
               ...(s.default !== undefined ? { defaultValue: s.default } : {}),
               ...(s.definition !== undefined ? { definition: s.definition } : {}),
+              ...(design && hasColumnLineage(s)
+                ? { lineage: design.columnLineage({ from: s.from ?? (a.lineage?.fieldIds ?? []).map((x) => `F${x}`), expression: s.expression ?? a.lineage?.expression ?? "", serves: s.serves ?? (a.lineage?.demandItemIds ?? []).map((x) => `D${x}`) }) }
+                : {}),
             },
             actor,
           );
@@ -956,11 +974,14 @@ export async function chat(diagramId: number, content: string, focusEntityIds: n
     .orderBy(desc(decisionsTable.id))
     .limit(40);
   const focus = g.entities.filter((e) => focusEntityIds.includes(e.id));
+  const design = await designChatContext(d);
 
   const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : logicalSystem();
   const prompt = `CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
 ${describeGraph(g)}
-${await transformationContext(d, g)}
+${await transformationContext(d, g)}${design ? `
+${design.prompt}
+` : ""}
 ${decisions.length ? `DECISIONS YOU RECORDED EARLIER:\n${decisions.map((x) => `- ${x.objectName}: ${x.title}`).join("\n")}\n` : ""}
 CONVERSATION SO FAR:
 ${history.map((m) => `[${m.role}] ${m.content}`).join("\n\n") || "(none)"}
@@ -976,7 +997,8 @@ Only include operations when the user asked for a change (or clearly agreed to y
 
   const text = await complete({ system, prompt, maxOutputTokens: 16000 });
   const parsed = extractJson<ChatResult>(text) ?? { reply: text };
-  const { changes, errors, notes } = await applyOperations(diagramId, parsed.operations ?? []);
+  const { changes, errors, notes } = await applyOperations(diagramId, parsed.operations ?? [], { design: design?.resolver ?? null });
+  if (design) await syncLineageFindings(d.modelId);
   const g2 = await loadDiagramGraph(diagramId);
   await saveDecisions(diagramId, g2, parsed.decisions);
   await saveArchitectFindings(diagramId, g2, parsed.findings);

@@ -1146,7 +1146,7 @@ export const ListDiagramFindingsResponseItem = zod.object({
   "entityId": zod.int().nullish(),
   "attributeId": zod.int().nullish(),
   "severity": zod.enum(['info', 'warning', 'critical']),
-  "source": zod.enum(['lint', 'architect']),
+  "source": zod.enum(['lint', 'architect', 'lineage']),
   "ruleId": zod.string().nullish(),
   "message": zod.string(),
   "suggestion": zod.string().nullish(),
@@ -1170,7 +1170,7 @@ export const UpdateFindingResponse = zod.object({
   "entityId": zod.int().nullish(),
   "attributeId": zod.int().nullish(),
   "severity": zod.enum(['info', 'warning', 'critical']),
-  "source": zod.enum(['lint', 'architect']),
+  "source": zod.enum(['lint', 'architect', 'lineage']),
   "ruleId": zod.string().nullish(),
   "message": zod.string(),
   "suggestion": zod.string().nullish(),
@@ -2418,5 +2418,621 @@ export const SetSourceTakeoverBody = zod.object({
 })
 
 export const SetSourceTakeoverResponse = zod.void()
+
+
+/**
+ * @summary The target design made from the model's sources and demand, with bus matrix, traceability, assumptions, problems and proposals.
+ */
+export const GetDesignParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const GetDesignResponse = zod.object({
+  "modelId": zod.int(),
+  "diagramId": zod.int().nullable(),
+  "status": zod.string(),
+  "statusMessage": zod.string().nullable(),
+  "summary": zod.string(),
+  "designedAt": zod.string().nullable(),
+  "processes": zod.array(zod.object({
+  "name": zod.string(),
+  "grain": zod.string(),
+  "factTable": zod.string(),
+  "description": zod.string(),
+  "factEntityId": zod.int().nullable()
+})),
+  "tables": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "role": zod.string(),
+  "definition": zod.string(),
+  "grain": zod.string().nullable(),
+  "history": zod.string().nullable(),
+  "process": zod.string().nullable(),
+  "designed": zod.boolean(),
+  "sources": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "active": zod.boolean()
+})),
+  "joins": zod.array(zod.object({
+  "index": zod.int(),
+  "text": zod.string(),
+  "kind": zod.string(),
+  "linkId": zod.int().nullable(),
+  "note": zod.string(),
+  "leftFieldIds": zod.array(zod.int()),
+  "rightFieldIds": zod.array(zod.int()),
+  "problem": zod.string().nullable()
+})),
+  "filters": zod.array(zod.object({
+  "index": zod.int(),
+  "expression": zod.string(),
+  "problem": zod.string().nullable()
+})),
+  "notes": zod.string(),
+  "serves": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "columns": zod.array(zod.object({
+  "attributeId": zod.int(),
+  "name": zod.string(),
+  "dataType": zod.string(),
+  "isPrimaryKey": zod.boolean(),
+  "sources": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "label": zod.string(),
+  "fileName": zod.string(),
+  "active": zod.boolean()
+})),
+  "expression": zod.string(),
+  "serves": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "problem": zod.string().nullable(),
+  "assumptionIds": zod.array(zod.int())
+})),
+  "assumptionIds": zod.array(zod.int()),
+  "problems": zod.array(zod.string())
+})),
+  "busMatrix": zod.object({
+  "rows": zod.array(zod.object({
+  "factEntityId": zod.int(),
+  "fact": zod.string(),
+  "process": zod.string(),
+  "grain": zod.string(),
+  "dimensionEntityIds": zod.array(zod.int())
+})),
+  "dimensions": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "factCount": zod.int(),
+  "conformed": zod.boolean()
+}))
+}),
+  "assumptions": zod.array(zod.object({
+  "id": zod.int(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.string(),
+  "instead": zod.string().nullable(),
+  "replacesId": zod.int().nullable(),
+  "tables": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string()
+})),
+  "columns": zod.array(zod.object({
+  "attributeId": zod.int(),
+  "name": zod.string()
+})),
+  "items": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "sources": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string()
+})),
+  "createdAt": zod.string()
+})),
+  "coverage": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "status": zod.enum(['served', 'left_out', 'gap']),
+  "servedBy": zod.array(zod.object({
+  "entityId": zod.int(),
+  "attributeId": zod.int().nullable(),
+  "label": zod.string()
+})),
+  "assumptionId": zod.int().nullable(),
+  "reason": zod.string().nullable()
+})),
+  "problems": zod.array(zod.object({
+  "entityId": zod.int(),
+  "attributeId": zod.int().nullable(),
+  "part": zod.string(),
+  "index": zod.int().nullable(),
+  "severity": zod.string(),
+  "message": zod.string(),
+  "entityName": zod.string()
+})),
+  "proposals": zod.array(zod.object({
+  "id": zod.int(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.string(),
+  "result": zod.string().nullable(),
+  "changeCount": zod.int(),
+  "createdAt": zod.string()
+})),
+  "sourceTables": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "fields": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "name": zod.string()
+}))
+})),
+  "links": zod.array(zod.object({
+  "id": zod.int(),
+  "text": zod.string(),
+  "status": zod.string()
+}))
+})
+
+
+/**
+ * @summary Ask the architect to design the logical target from all sources and demand. Runs in the background; poll the design.
+ */
+export const StartDesignParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const StartDesignBody = zod.object({
+  "instructions": zod.string().optional(),
+  "replace": zod.boolean().optional()
+})
+
+export const StartDesignResponse = zod.object({
+  "modelId": zod.int(),
+  "diagramId": zod.int().nullable(),
+  "status": zod.string(),
+  "statusMessage": zod.string().nullable(),
+  "summary": zod.string(),
+  "designedAt": zod.string().nullable(),
+  "processes": zod.array(zod.object({
+  "name": zod.string(),
+  "grain": zod.string(),
+  "factTable": zod.string(),
+  "description": zod.string(),
+  "factEntityId": zod.int().nullable()
+})),
+  "tables": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "role": zod.string(),
+  "definition": zod.string(),
+  "grain": zod.string().nullable(),
+  "history": zod.string().nullable(),
+  "process": zod.string().nullable(),
+  "designed": zod.boolean(),
+  "sources": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "active": zod.boolean()
+})),
+  "joins": zod.array(zod.object({
+  "index": zod.int(),
+  "text": zod.string(),
+  "kind": zod.string(),
+  "linkId": zod.int().nullable(),
+  "note": zod.string(),
+  "leftFieldIds": zod.array(zod.int()),
+  "rightFieldIds": zod.array(zod.int()),
+  "problem": zod.string().nullable()
+})),
+  "filters": zod.array(zod.object({
+  "index": zod.int(),
+  "expression": zod.string(),
+  "problem": zod.string().nullable()
+})),
+  "notes": zod.string(),
+  "serves": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "columns": zod.array(zod.object({
+  "attributeId": zod.int(),
+  "name": zod.string(),
+  "dataType": zod.string(),
+  "isPrimaryKey": zod.boolean(),
+  "sources": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "label": zod.string(),
+  "fileName": zod.string(),
+  "active": zod.boolean()
+})),
+  "expression": zod.string(),
+  "serves": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "problem": zod.string().nullable(),
+  "assumptionIds": zod.array(zod.int())
+})),
+  "assumptionIds": zod.array(zod.int()),
+  "problems": zod.array(zod.string())
+})),
+  "busMatrix": zod.object({
+  "rows": zod.array(zod.object({
+  "factEntityId": zod.int(),
+  "fact": zod.string(),
+  "process": zod.string(),
+  "grain": zod.string(),
+  "dimensionEntityIds": zod.array(zod.int())
+})),
+  "dimensions": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "factCount": zod.int(),
+  "conformed": zod.boolean()
+}))
+}),
+  "assumptions": zod.array(zod.object({
+  "id": zod.int(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.string(),
+  "instead": zod.string().nullable(),
+  "replacesId": zod.int().nullable(),
+  "tables": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string()
+})),
+  "columns": zod.array(zod.object({
+  "attributeId": zod.int(),
+  "name": zod.string()
+})),
+  "items": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "sources": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string()
+})),
+  "createdAt": zod.string()
+})),
+  "coverage": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "status": zod.enum(['served', 'left_out', 'gap']),
+  "servedBy": zod.array(zod.object({
+  "entityId": zod.int(),
+  "attributeId": zod.int().nullable(),
+  "label": zod.string()
+})),
+  "assumptionId": zod.int().nullable(),
+  "reason": zod.string().nullable()
+})),
+  "problems": zod.array(zod.object({
+  "entityId": zod.int(),
+  "attributeId": zod.int().nullable(),
+  "part": zod.string(),
+  "index": zod.int().nullable(),
+  "severity": zod.string(),
+  "message": zod.string(),
+  "entityName": zod.string()
+})),
+  "proposals": zod.array(zod.object({
+  "id": zod.int(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.string(),
+  "result": zod.string().nullable(),
+  "changeCount": zod.int(),
+  "createdAt": zod.string()
+})),
+  "sourceTables": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "fields": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "name": zod.string()
+}))
+})),
+  "links": zod.array(zod.object({
+  "id": zod.int(),
+  "text": zod.string(),
+  "status": zod.string()
+}))
+})
+
+
+export const CancelDesignParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const CancelDesignResponse = zod.object({
+  "modelId": zod.int(),
+  "diagramId": zod.int().nullable(),
+  "status": zod.string(),
+  "statusMessage": zod.string().nullable(),
+  "summary": zod.string(),
+  "designedAt": zod.string().nullable(),
+  "processes": zod.array(zod.object({
+  "name": zod.string(),
+  "grain": zod.string(),
+  "factTable": zod.string(),
+  "description": zod.string(),
+  "factEntityId": zod.int().nullable()
+})),
+  "tables": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "role": zod.string(),
+  "definition": zod.string(),
+  "grain": zod.string().nullable(),
+  "history": zod.string().nullable(),
+  "process": zod.string().nullable(),
+  "designed": zod.boolean(),
+  "sources": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "active": zod.boolean()
+})),
+  "joins": zod.array(zod.object({
+  "index": zod.int(),
+  "text": zod.string(),
+  "kind": zod.string(),
+  "linkId": zod.int().nullable(),
+  "note": zod.string(),
+  "leftFieldIds": zod.array(zod.int()),
+  "rightFieldIds": zod.array(zod.int()),
+  "problem": zod.string().nullable()
+})),
+  "filters": zod.array(zod.object({
+  "index": zod.int(),
+  "expression": zod.string(),
+  "problem": zod.string().nullable()
+})),
+  "notes": zod.string(),
+  "serves": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "columns": zod.array(zod.object({
+  "attributeId": zod.int(),
+  "name": zod.string(),
+  "dataType": zod.string(),
+  "isPrimaryKey": zod.boolean(),
+  "sources": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "label": zod.string(),
+  "fileName": zod.string(),
+  "active": zod.boolean()
+})),
+  "expression": zod.string(),
+  "serves": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "problem": zod.string().nullable(),
+  "assumptionIds": zod.array(zod.int())
+})),
+  "assumptionIds": zod.array(zod.int()),
+  "problems": zod.array(zod.string())
+})),
+  "busMatrix": zod.object({
+  "rows": zod.array(zod.object({
+  "factEntityId": zod.int(),
+  "fact": zod.string(),
+  "process": zod.string(),
+  "grain": zod.string(),
+  "dimensionEntityIds": zod.array(zod.int())
+})),
+  "dimensions": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string(),
+  "factCount": zod.int(),
+  "conformed": zod.boolean()
+}))
+}),
+  "assumptions": zod.array(zod.object({
+  "id": zod.int(),
+  "kind": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.string(),
+  "instead": zod.string().nullable(),
+  "replacesId": zod.int().nullable(),
+  "tables": zod.array(zod.object({
+  "entityId": zod.int(),
+  "name": zod.string()
+})),
+  "columns": zod.array(zod.object({
+  "attributeId": zod.int(),
+  "name": zod.string()
+})),
+  "items": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "active": zod.boolean()
+})),
+  "sources": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string()
+})),
+  "createdAt": zod.string()
+})),
+  "coverage": zod.array(zod.object({
+  "itemId": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "status": zod.enum(['served', 'left_out', 'gap']),
+  "servedBy": zod.array(zod.object({
+  "entityId": zod.int(),
+  "attributeId": zod.int().nullable(),
+  "label": zod.string()
+})),
+  "assumptionId": zod.int().nullable(),
+  "reason": zod.string().nullable()
+})),
+  "problems": zod.array(zod.object({
+  "entityId": zod.int(),
+  "attributeId": zod.int().nullable(),
+  "part": zod.string(),
+  "index": zod.int().nullable(),
+  "severity": zod.string(),
+  "message": zod.string(),
+  "entityName": zod.string()
+})),
+  "proposals": zod.array(zod.object({
+  "id": zod.int(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.string(),
+  "result": zod.string().nullable(),
+  "changeCount": zod.int(),
+  "createdAt": zod.string()
+})),
+  "sourceTables": zod.array(zod.object({
+  "tableId": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "fields": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "name": zod.string()
+}))
+})),
+  "links": zod.array(zod.object({
+  "id": zod.int(),
+  "text": zod.string(),
+  "status": zod.string()
+}))
+})
+
+
+/**
+ * @summary Reverse an assumption (instead empty) or say what to assume instead. The architect changes the target to match in the background.
+ */
+export const ReviseDesignAssumptionParams = zod.object({
+  "assumptionId": zod.coerce.number().int()
+})
+
+export const ReviseDesignAssumptionBody = zod.object({
+  "instead": zod.string().nullish()
+})
+
+export const ReviseDesignAssumptionResponse = zod.void()
+
+
+export const ApplyDesignProposalParams = zod.object({
+  "proposalId": zod.coerce.number().int()
+})
+
+export const ApplyDesignProposalResponse = zod.object({
+  "changes": zod.int(),
+  "errors": zod.array(zod.string())
+})
+
+
+export const DismissDesignProposalParams = zod.object({
+  "proposalId": zod.coerce.number().int()
+})
+
+export const DismissDesignProposalResponse = zod.void()
+
+
+/**
+ * @summary Set how a target table is built from sources (logged and undoable).
+ */
+export const SetTableLineageParams = zod.object({
+  "entityId": zod.coerce.number().int()
+})
+
+export const SetTableLineageBody = zod.object({
+  "sourceTableIds": zod.array(zod.int()),
+  "joins": zod.array(zod.object({
+  "leftFieldIds": zod.array(zod.int()),
+  "rightFieldIds": zod.array(zod.int()),
+  "kind": zod.string().optional(),
+  "linkId": zod.int().nullish(),
+  "note": zod.string().optional()
+})),
+  "filters": zod.array(zod.object({
+  "expression": zod.string()
+})),
+  "notes": zod.string().optional(),
+  "demandItemIds": zod.array(zod.int())
+})
+
+export const SetTableLineageResponse = zod.void()
+
+
+export const SetColumnLineageParams = zod.object({
+  "attributeId": zod.coerce.number().int()
+})
+
+export const SetColumnLineageBody = zod.object({
+  "fieldIds": zod.array(zod.int()),
+  "expression": zod.string().optional(),
+  "demandItemIds": zod.array(zod.int()).optional()
+})
+
+export const SetColumnLineageResponse = zod.void()
+
+
+/**
+ * @summary The source fields a column comes from; a physical column goes through its logical column.
+ */
+export const TraceAttributeParams = zod.object({
+  "attributeId": zod.coerce.number().int()
+})
+
+export const TraceAttributeResponse = zod.object({
+  "attributeId": zod.int(),
+  "logical": zod.union([zod.null(),zod.object({
+  "attributeId": zod.int(),
+  "entityId": zod.int(),
+  "name": zod.string()
+})]),
+  "fields": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "label": zod.string(),
+  "fileName": zod.string(),
+  "active": zod.boolean()
+})),
+  "expression": zod.string(),
+  "note": zod.string()
+})
 
 

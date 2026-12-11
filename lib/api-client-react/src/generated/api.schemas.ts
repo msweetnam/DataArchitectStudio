@@ -527,6 +527,289 @@ export interface HealthStatus {
   status: string;
 }
 
+export interface DesignStart {
+  instructions?: string;
+  replace?: boolean;
+}
+
+export interface AssumptionRevision {
+  /** @nullable */
+  instead?: string | null;
+}
+
+export interface ProposalApplyResult {
+  changes: number;
+  errors: string[];
+}
+
+export type TableLineageInputJoinsItem = {
+  leftFieldIds: number[];
+  rightFieldIds: number[];
+  kind?: string;
+  /** @nullable */
+  linkId?: number | null;
+  note?: string;
+};
+
+export type TableLineageInputFiltersItem = {
+  expression: string;
+};
+
+export interface TableLineageInput {
+  sourceTableIds: number[];
+  joins: TableLineageInputJoinsItem[];
+  filters: TableLineageInputFiltersItem[];
+  notes?: string;
+  demandItemIds: number[];
+}
+
+export interface ColumnLineageInput {
+  fieldIds: number[];
+  expression?: string;
+  demandItemIds?: number[];
+}
+
+export interface FieldRef {
+  fieldId: number;
+  label: string;
+  fileName: string;
+  active: boolean;
+}
+
+export interface ItemRef {
+  itemId: number;
+  kind: string;
+  name: string;
+  active: boolean;
+}
+
+export type AttributeTraceLogical = {
+  attributeId: number;
+  entityId: number;
+  name: string;
+} | null;
+
+export interface AttributeTrace {
+  attributeId: number;
+  logical: AttributeTraceLogical;
+  fields: FieldRef[];
+  expression: string;
+  note: string;
+}
+
+export type DesignTableSourcesItem = {
+  tableId: number;
+  name: string;
+  fileName: string;
+  active: boolean;
+};
+
+export type DesignTableJoinsItem = {
+  index: number;
+  text: string;
+  kind: string;
+  /** @nullable */
+  linkId: number | null;
+  note: string;
+  leftFieldIds: number[];
+  rightFieldIds: number[];
+  /** @nullable */
+  problem: string | null;
+};
+
+export type DesignTableFiltersItem = {
+  index: number;
+  expression: string;
+  /** @nullable */
+  problem: string | null;
+};
+
+export type DesignTableColumnsItem = {
+  attributeId: number;
+  name: string;
+  dataType: string;
+  isPrimaryKey: boolean;
+  sources: FieldRef[];
+  expression: string;
+  serves: ItemRef[];
+  /** @nullable */
+  problem: string | null;
+  assumptionIds: number[];
+};
+
+export interface DesignTable {
+  entityId: number;
+  name: string;
+  role: string;
+  definition: string;
+  /** @nullable */
+  grain: string | null;
+  /** @nullable */
+  history: string | null;
+  /** @nullable */
+  process: string | null;
+  designed: boolean;
+  sources: DesignTableSourcesItem[];
+  joins: DesignTableJoinsItem[];
+  filters: DesignTableFiltersItem[];
+  notes: string;
+  serves: ItemRef[];
+  columns: DesignTableColumnsItem[];
+  assumptionIds: number[];
+  problems: string[];
+}
+
+export type DesignAssumptionTablesItem = {
+  entityId: number;
+  name: string;
+};
+
+export type DesignAssumptionColumnsItem = {
+  attributeId: number;
+  name: string;
+};
+
+export type DesignAssumptionSourcesItem = {
+  tableId: number;
+  name: string;
+};
+
+export interface DesignAssumption {
+  id: number;
+  kind: string;
+  title: string;
+  reason: string;
+  status: string;
+  /** @nullable */
+  instead: string | null;
+  /** @nullable */
+  replacesId: number | null;
+  tables: DesignAssumptionTablesItem[];
+  columns: DesignAssumptionColumnsItem[];
+  items: ItemRef[];
+  sources: DesignAssumptionSourcesItem[];
+  createdAt: string;
+}
+
+export type DesignViewProcessesItem = {
+  name: string;
+  grain: string;
+  factTable: string;
+  description: string;
+  /** @nullable */
+  factEntityId: number | null;
+};
+
+export type DesignViewBusMatrixRowsItem = {
+  factEntityId: number;
+  fact: string;
+  process: string;
+  grain: string;
+  dimensionEntityIds: number[];
+};
+
+export type DesignViewBusMatrixDimensionsItem = {
+  entityId: number;
+  name: string;
+  factCount: number;
+  conformed: boolean;
+};
+
+export type DesignViewBusMatrix = {
+  rows: DesignViewBusMatrixRowsItem[];
+  dimensions: DesignViewBusMatrixDimensionsItem[];
+};
+
+export type DesignViewCoverageItemStatus = typeof DesignViewCoverageItemStatus[keyof typeof DesignViewCoverageItemStatus];
+
+
+export const DesignViewCoverageItemStatus = {
+  served: 'served',
+  left_out: 'left_out',
+  gap: 'gap',
+} as const;
+
+export type DesignViewCoverageItemServedByItem = {
+  entityId: number;
+  /** @nullable */
+  attributeId: number | null;
+  label: string;
+};
+
+export type DesignViewCoverageItem = {
+  itemId: number;
+  kind: string;
+  name: string;
+  status: DesignViewCoverageItemStatus;
+  servedBy: DesignViewCoverageItemServedByItem[];
+  /** @nullable */
+  assumptionId: number | null;
+  /** @nullable */
+  reason: string | null;
+};
+
+export type DesignViewProblemsItem = {
+  entityId: number;
+  /** @nullable */
+  attributeId: number | null;
+  part: string;
+  /** @nullable */
+  index: number | null;
+  severity: string;
+  message: string;
+  entityName: string;
+};
+
+export type DesignViewProposalsItem = {
+  id: number;
+  title: string;
+  reason: string;
+  status: string;
+  /** @nullable */
+  result: string | null;
+  changeCount: number;
+  createdAt: string;
+};
+
+export type DesignViewSourceTablesItemFieldsItem = {
+  fieldId: number;
+  name: string;
+};
+
+export type DesignViewSourceTablesItem = {
+  tableId: number;
+  name: string;
+  fileName: string;
+  fields: DesignViewSourceTablesItemFieldsItem[];
+};
+
+export type DesignViewLinksItem = {
+  id: number;
+  text: string;
+  status: string;
+};
+
+export interface DesignView {
+  modelId: number;
+  /** @nullable */
+  diagramId: number | null;
+  status: string;
+  /** @nullable */
+  statusMessage: string | null;
+  summary: string;
+  /** @nullable */
+  designedAt: string | null;
+  processes: DesignViewProcessesItem[];
+  tables: DesignTable[];
+  busMatrix: DesignViewBusMatrix;
+  assumptions: DesignAssumption[];
+  coverage: DesignViewCoverageItem[];
+  problems: DesignViewProblemsItem[];
+  proposals: DesignViewProposalsItem[];
+  sourceTables: DesignViewSourceTablesItem[];
+  links: DesignViewLinksItem[];
+}
+
 export interface ErrorResponse {
   error: string;
 }
@@ -1219,6 +1502,7 @@ export type FindingSource = typeof FindingSource[keyof typeof FindingSource];
 export const FindingSource = {
   lint: 'lint',
   architect: 'architect',
+  lineage: 'lineage',
 } as const;
 
 export type FindingStatus = typeof FindingStatus[keyof typeof FindingStatus];

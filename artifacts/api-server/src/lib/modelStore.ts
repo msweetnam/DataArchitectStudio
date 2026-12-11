@@ -22,6 +22,8 @@ import {
   type RelationshipRow,
   type ChangeRow,
   type ColumnPairRow,
+  type TableLineage,
+  type ColumnLineage,
 } from "@workspace/db";
 
 import { outOfSyncCount } from "./compare";
@@ -282,6 +284,7 @@ function describeDiff(before: Record<string, unknown>, after: Record<string, unk
       f === "dataType" ? "type" : f === "isPrimaryKey" ? "primary key" : f === "isUnique" ? "unique" : f === "checkExpression" ? "check" : f === "allowedValues" ? "allowed values" : f === "domainId" ? "domain" : f === "attributeIds" ? "columns" : f;
     if (typeof a === "boolean") out.push(`${label} ${a ? "on" : "off"}`);
     else if (f === "definition") out.push("definition updated");
+    else if (f === "lineage") out.push("sources updated");
     else out.push(`${label} ${JSON.stringify(b ?? null)} -> ${JSON.stringify(a ?? null)}`);
   }
   return out;
@@ -299,6 +302,7 @@ export type EntityPatch = Partial<{
   x: number;
   y: number;
   sourceEntityId: number | null;
+  lineage: TableLineage | null;
 }>;
 
 async function nextPosition(diagramId: number): Promise<{ x: number; y: number }> {
@@ -324,6 +328,7 @@ export async function createEntity(diagramId: number, input: EntityPatch & { nam
       color: input.color ?? null,
       options: stringOptions(input.options),
       sourceEntityId: input.sourceEntityId ?? null,
+      lineage: input.lineage ?? null,
       ...pos,
     })
     .returning();
@@ -348,7 +353,7 @@ export async function updateEntity(entityId: number, patch: EntityPatch, actor: 
     .set(patch.options ? { ...patch, options: stringOptions(patch.options) } : patch)
     .where(eq(entitiesTable.id, entityId))
     .returning();
-  const diffs = describeDiff(before, after!, ["name", "schemaName", "role", "definition", "color", "options"]);
+  const diffs = describeDiff(before, after!, ["name", "schemaName", "role", "definition", "color", "options", "lineage"]);
   let change: ChangeRow | null = null;
   if (diffs.length) {
     change = await logChange({
@@ -410,6 +415,7 @@ export type AttributePatch = Partial<{
   checkExpression: string | null;
   allowedValues: string[];
   domainId: number | null;
+  lineage: ColumnLineage | null;
 }>;
 
 /** Fields a domain controls on its bound attributes. Physical attributes keep their own (target-specific) type. */
@@ -468,6 +474,7 @@ export async function createAttribute(
       checkExpression: input.checkExpression ?? null,
       allowedValues: input.allowedValues ?? [],
       domainId: input.domainId ?? null,
+      lineage: input.lineage ?? null,
     })
     .returning();
   const change = await logChange({
@@ -502,6 +509,7 @@ export async function updateAttribute(attributeId: number, patch: AttributePatch
     "checkExpression",
     "allowedValues",
     "domainId",
+    "lineage",
   ]);
   let change: ChangeRow | null = null;
   if (diffs.length) {

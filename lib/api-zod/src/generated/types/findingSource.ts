@@ -12,4 +12,5 @@ export type FindingSource = typeof FindingSource[keyof typeof FindingSource];
 export const FindingSource = {
   lint: 'lint',
   architect: 'architect',
+  lineage: 'lineage',
 } as const;

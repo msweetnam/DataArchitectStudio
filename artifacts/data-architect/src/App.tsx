@@ -13,6 +13,7 @@ import WorkbenchPage from '@/pages/workbench';
 import ComparePage from '@/pages/compare';
 import SourcesPage from '@/pages/sources';
 import DemandPage from '@/pages/demand';
+import DesignPage from '@/pages/design';
 import Targets from '@/pages/targets';
 import TargetDetail from '@/pages/target-detail';
 import Settings from '@/pages/settings';
@@ -30,6 +31,7 @@ function Router() {
           <Route path="/models/:modelId/compare/:diagramId" component={ComparePage} />
           <Route path="/models/:modelId/sources" component={SourcesPage} />
           <Route path="/models/:modelId/demand" component={DemandPage} />
+          <Route path="/models/:modelId/design" component={DesignPage} />
           <Route path="/models/:modelId" component={ModelDetail} />
           <Route path="/targets" component={Targets} />
           <Route path="/targets/:targetId" component={TargetDetail} />

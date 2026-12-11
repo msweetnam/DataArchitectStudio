@@ -7,6 +7,7 @@ import settingsRouter from "./settings";
 import compareRouter from "./compare";
 import sourcesRouter from "./sources";
 import demandRouter from "./demand";
+import designRouter from "./design";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use(settingsRouter);
 router.use(compareRouter);
 router.use(sourcesRouter);
 router.use(demandRouter);
+router.use(designRouter);
 
 export default router;

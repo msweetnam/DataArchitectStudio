@@ -28,6 +28,7 @@ import {
   demandScript,
   knownFieldNames,
 } from "../lib/demand/store";
+import { afterSourcesChanged } from "../lib/design/hooks";
 import { body, fail, intParam } from "./util";
 
 const router: IRouter = Router();
@@ -86,6 +87,7 @@ router.post(
     });
     if (abort.signal.aborted) return;
     const added = await addDemand(id, fileName, result);
+    await afterSourcesChanged(id);
     req.log.info({ modelId: id, demandFileId: added.demandFileId, kind: result.kind, readBy: result.readBy, items: result.items.length }, "demand added");
     res.status(201).json(AddDemandResponse.parse(added));
   }),
@@ -96,7 +98,7 @@ router.delete(
   handle(async (req, res) => {
     const id = intParam(req, "demandFileId");
     if (!id) return fail(res, 404, "Demand file not found");
-    await removeDemandFile(id);
+    await afterSourcesChanged(await removeDemandFile(id));
     res.status(204).end();
   }),
 );
@@ -106,7 +108,7 @@ router.post(
   handle(async (req, res) => {
     const id = intParam(req, "demandFileId");
     if (!id) return fail(res, 404, "Demand file not found");
-    await restoreDemandFile(id);
+    await afterSourcesChanged(await restoreDemandFile(id));
     res.status(204).end();
   }),
 );

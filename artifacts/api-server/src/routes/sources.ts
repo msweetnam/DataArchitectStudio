@@ -29,6 +29,7 @@ import {
   serializeFile,
 } from "../lib/sources/store";
 import { body, fail, intParam } from "./util";
+import { afterSourcesChanged } from "../lib/design/hooks";
 
 const router: IRouter = Router();
 
@@ -85,6 +86,7 @@ router.post(
     const keep = await keepSamples(id);
     const result = await readSource({ fileName: meta.fileName, chunks: req, totalBytes: meta.totalBytes, keepSamples: keep });
     const fileId = await addSource(id, meta.fileName, result);
+    await afterSourcesChanged(id);
     req.log.info({ modelId: id, fileId, kind: result.kind, tables: result.tables.length, bytesRead: result.bytesRead, bytesTotal: result.bytesTotal }, "source added");
     res.status(201).json(AddSourceResponse.parse({ source: await fileOut(fileId) }));
   }),
@@ -105,6 +107,7 @@ router.post(
     const keep = await keepSamples(f.modelId);
     const result = await readSource({ fileName: rereadName(f.fileName, meta.fileName), chunks: req, totalBytes: meta.totalBytes, keepSamples: keep });
     const { diff } = await rereadSource(id, meta.fileName, result);
+    await afterSourcesChanged(f.modelId);
     res.json(RereadSourceResponse.parse({ source: await fileOut(id), ...diff }));
   }),
 );
@@ -123,7 +126,7 @@ router.delete(
   handle(async (req, res) => {
     const id = intParam(req, "sourceId");
     if (!id) return fail(res, 404, "Source not found");
-    await removeSource(id);
+    await afterSourcesChanged(await removeSource(id));
     res.status(204).end();
   }),
 );
@@ -133,7 +136,7 @@ router.post(
   handle(async (req, res) => {
     const id = intParam(req, "sourceId");
     if (!id) return fail(res, 404, "Source not found");
-    await restoreSource(id);
+    await afterSourcesChanged(await restoreSource(id));
     res.status(204).end();
   }),
 );
@@ -170,6 +173,7 @@ router.post(
     const input = body(CreateSourceLinkBody, req, res);
     if (!input) return;
     const linkId = await createUserLink(id, input.childFieldIds, input.parentFieldIds);
+    await afterSourcesChanged(id);
     res.status(201).json(CreateSourceLinkResponse.parse({ id: linkId }));
   }),
 );
@@ -181,7 +185,7 @@ router.patch(
     if (!id) return fail(res, 404, "Link not found");
     const input = body(SetSourceLinkStatusBody, req, res);
     if (!input) return;
-    await setLinkStatus(id, input.status);
+    await afterSourcesChanged(await setLinkStatus(id, input.status));
     res.status(204).end();
   }),
 );
@@ -191,7 +195,7 @@ router.delete(
   handle(async (req, res) => {
     const id = intParam(req, "linkId");
     if (!id) return fail(res, 404, "Link not found");
-    await deleteUserLink(id);
+    await afterSourcesChanged(await deleteUserLink(id));
     res.status(204).end();
   }),
 );

@@ -17,6 +17,7 @@ tags:
   - name: compare
   - name: sources
   - name: demand
+  - name: design
 paths:
   /healthz:
     get:
@@ -1531,6 +1532,171 @@ paths:
         "204":
           description: Updated
 
+  /models/{modelId}/design:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getDesign
+      tags: [design]
+      summary: The target design made from the model's sources and demand, with bus matrix, traceability, assumptions, problems and proposals.
+      responses:
+        "200":
+          description: Design
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesignView" }
+    post:
+      operationId: startDesign
+      tags: [design]
+      summary: Ask the architect to design the logical target from all sources and demand. Runs in the background; poll the design.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DesignStart" }
+      responses:
+        "202":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesignView" }
+        "400":
+          description: Not possible now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Busy, or the logical model already has tables
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /models/{modelId}/design/cancel:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: cancelDesign
+      tags: [design]
+      responses:
+        "200":
+          description: Design after cancelling
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesignView" }
+
+  /design-assumptions/{assumptionId}/revise:
+    parameters:
+      - name: assumptionId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: reviseDesignAssumption
+      tags: [design]
+      summary: Reverse an assumption (instead empty) or say what to assume instead. The architect changes the target to match in the background.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssumptionRevision" }
+      responses:
+        "202":
+          description: Started
+        "400":
+          description: Not possible
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /design-proposals/{proposalId}/apply:
+    parameters:
+      - name: proposalId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: applyDesignProposal
+      tags: [design]
+      responses:
+        "200":
+          description: Applied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProposalApplyResult" }
+
+  /design-proposals/{proposalId}/dismiss:
+    parameters:
+      - name: proposalId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: dismissDesignProposal
+      tags: [design]
+      responses:
+        "204":
+          description: Dismissed
+
+  /entities/{entityId}/lineage:
+    parameters:
+      - name: entityId
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      operationId: setTableLineage
+      tags: [design]
+      summary: Set how a target table is built from sources (logged and undoable).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TableLineageInput" }
+      responses:
+        "204":
+          description: Updated
+
+  /attributes/{attributeId}/lineage:
+    parameters:
+      - name: attributeId
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      operationId: setColumnLineage
+      tags: [design]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ColumnLineageInput" }
+      responses:
+        "204":
+          description: Updated
+
+  /attributes/{attributeId}/trace:
+    parameters:
+      - name: attributeId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: traceAttribute
+      tags: [design]
+      summary: The source fields a column comes from; a physical column goes through its logical column.
+      responses:
+        "200":
+          description: Trace
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttributeTrace" }
+
 components:
   schemas:
     SourceProblem:
@@ -1943,6 +2109,319 @@ components:
           type: string
       required:
         - status
+
+    DesignStart:
+      type: object
+      properties:
+        instructions: { type: string }
+        replace: { type: boolean }
+
+    AssumptionRevision:
+      type: object
+      properties:
+        instead: { type: ["string", "null"] }
+
+    ProposalApplyResult:
+      type: object
+      required: [changes, errors]
+      properties:
+        changes: { type: integer }
+        errors: { type: array, items: { type: string } }
+
+    TableLineageInput:
+      type: object
+      required: [sourceTableIds, joins, filters, demandItemIds]
+      properties:
+        sourceTableIds: { type: array, items: { type: integer } }
+        joins:
+          type: array
+          items:
+            type: object
+            required: [leftFieldIds, rightFieldIds]
+            properties:
+              leftFieldIds: { type: array, items: { type: integer } }
+              rightFieldIds: { type: array, items: { type: integer } }
+              kind: { type: string }
+              linkId: { type: ["integer", "null"] }
+              note: { type: string }
+        filters:
+          type: array
+          items:
+            type: object
+            required: [expression]
+            properties:
+              expression: { type: string }
+        notes: { type: string }
+        demandItemIds: { type: array, items: { type: integer } }
+
+    ColumnLineageInput:
+      type: object
+      required: [fieldIds]
+      properties:
+        fieldIds: { type: array, items: { type: integer } }
+        expression: { type: string }
+        demandItemIds: { type: array, items: { type: integer } }
+
+    FieldRef:
+      type: object
+      required: [fieldId, label, fileName, active]
+      properties:
+        fieldId: { type: integer }
+        label: { type: string }
+        fileName: { type: string }
+        active: { type: boolean }
+
+    ItemRef:
+      type: object
+      required: [itemId, kind, name, active]
+      properties:
+        itemId: { type: integer }
+        kind: { type: string }
+        name: { type: string }
+        active: { type: boolean }
+
+    AttributeTrace:
+      type: object
+      required: [attributeId, logical, fields, expression, note]
+      properties:
+        attributeId: { type: integer }
+        logical:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [attributeId, entityId, name]
+              properties:
+                attributeId: { type: integer }
+                entityId: { type: integer }
+                name: { type: string }
+        fields: { type: array, items: { $ref: "#/components/schemas/FieldRef" } }
+        expression: { type: string }
+        note: { type: string }
+
+    DesignTable:
+      type: object
+      required: [entityId, name, role, definition, grain, history, process, designed, sources, joins, filters, notes, serves, columns, assumptionIds, problems]
+      properties:
+        entityId: { type: integer }
+        name: { type: string }
+        role: { type: string }
+        definition: { type: string }
+        grain: { type: ["string", "null"] }
+        history: { type: ["string", "null"] }
+        process: { type: ["string", "null"] }
+        designed: { type: boolean }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [tableId, name, fileName, active]
+            properties:
+              tableId: { type: integer }
+              name: { type: string }
+              fileName: { type: string }
+              active: { type: boolean }
+        joins:
+          type: array
+          items:
+            type: object
+            required: [index, text, kind, linkId, note, leftFieldIds, rightFieldIds, problem]
+            properties:
+              index: { type: integer }
+              text: { type: string }
+              kind: { type: string }
+              linkId: { type: ["integer", "null"] }
+              note: { type: string }
+              leftFieldIds: { type: array, items: { type: integer } }
+              rightFieldIds: { type: array, items: { type: integer } }
+              problem: { type: ["string", "null"] }
+        filters:
+          type: array
+          items:
+            type: object
+            required: [index, expression, problem]
+            properties:
+              index: { type: integer }
+              expression: { type: string }
+              problem: { type: ["string", "null"] }
+        notes: { type: string }
+        serves: { type: array, items: { $ref: "#/components/schemas/ItemRef" } }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [attributeId, name, dataType, isPrimaryKey, sources, expression, serves, problem, assumptionIds]
+            properties:
+              attributeId: { type: integer }
+              name: { type: string }
+              dataType: { type: string }
+              isPrimaryKey: { type: boolean }
+              sources: { type: array, items: { $ref: "#/components/schemas/FieldRef" } }
+              expression: { type: string }
+              serves: { type: array, items: { $ref: "#/components/schemas/ItemRef" } }
+              problem: { type: ["string", "null"] }
+              assumptionIds: { type: array, items: { type: integer } }
+        assumptionIds: { type: array, items: { type: integer } }
+        problems: { type: array, items: { type: string } }
+
+    DesignAssumption:
+      type: object
+      required: [id, kind, title, reason, status, instead, replacesId, tables, columns, items, sources, createdAt]
+      properties:
+        id: { type: integer }
+        kind: { type: string }
+        title: { type: string }
+        reason: { type: string }
+        status: { type: string }
+        instead: { type: ["string", "null"] }
+        replacesId: { type: ["integer", "null"] }
+        tables:
+          type: array
+          items:
+            type: object
+            required: [entityId, name]
+            properties:
+              entityId: { type: integer }
+              name: { type: string }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [attributeId, name]
+            properties:
+              attributeId: { type: integer }
+              name: { type: string }
+        items: { type: array, items: { $ref: "#/components/schemas/ItemRef" } }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [tableId, name]
+            properties:
+              tableId: { type: integer }
+              name: { type: string }
+        createdAt: { type: string }
+
+    DesignView:
+      type: object
+      required: [modelId, diagramId, status, statusMessage, summary, designedAt, processes, tables, busMatrix, assumptions, coverage, problems, proposals, sourceTables, links]
+      properties:
+        modelId: { type: integer }
+        diagramId: { type: ["integer", "null"] }
+        status: { type: string }
+        statusMessage: { type: ["string", "null"] }
+        summary: { type: string }
+        designedAt: { type: ["string", "null"] }
+        processes:
+          type: array
+          items:
+            type: object
+            required: [name, grain, factTable, description, factEntityId]
+            properties:
+              name: { type: string }
+              grain: { type: string }
+              factTable: { type: string }
+              description: { type: string }
+              factEntityId: { type: ["integer", "null"] }
+        tables: { type: array, items: { $ref: "#/components/schemas/DesignTable" } }
+        busMatrix:
+          type: object
+          required: [rows, dimensions]
+          properties:
+            rows:
+              type: array
+              items:
+                type: object
+                required: [factEntityId, fact, process, grain, dimensionEntityIds]
+                properties:
+                  factEntityId: { type: integer }
+                  fact: { type: string }
+                  process: { type: string }
+                  grain: { type: string }
+                  dimensionEntityIds: { type: array, items: { type: integer } }
+            dimensions:
+              type: array
+              items:
+                type: object
+                required: [entityId, name, factCount, conformed]
+                properties:
+                  entityId: { type: integer }
+                  name: { type: string }
+                  factCount: { type: integer }
+                  conformed: { type: boolean }
+        assumptions: { type: array, items: { $ref: "#/components/schemas/DesignAssumption" } }
+        coverage:
+          type: array
+          items:
+            type: object
+            required: [itemId, kind, name, status, servedBy, assumptionId, reason]
+            properties:
+              itemId: { type: integer }
+              kind: { type: string }
+              name: { type: string }
+              status: { type: string, enum: [served, left_out, gap] }
+              servedBy:
+                type: array
+                items:
+                  type: object
+                  required: [entityId, attributeId, label]
+                  properties:
+                    entityId: { type: integer }
+                    attributeId: { type: ["integer", "null"] }
+                    label: { type: string }
+              assumptionId: { type: ["integer", "null"] }
+              reason: { type: ["string", "null"] }
+        problems:
+          type: array
+          items:
+            type: object
+            required: [entityId, attributeId, part, index, severity, message, entityName]
+            properties:
+              entityId: { type: integer }
+              attributeId: { type: ["integer", "null"] }
+              part: { type: string }
+              index: { type: ["integer", "null"] }
+              severity: { type: string }
+              message: { type: string }
+              entityName: { type: string }
+        proposals:
+          type: array
+          items:
+            type: object
+            required: [id, title, reason, status, result, changeCount, createdAt]
+            properties:
+              id: { type: integer }
+              title: { type: string }
+              reason: { type: string }
+              status: { type: string }
+              result: { type: ["string", "null"] }
+              changeCount: { type: integer }
+              createdAt: { type: string }
+        sourceTables:
+          type: array
+          items:
+            type: object
+            required: [tableId, name, fileName, fields]
+            properties:
+              tableId: { type: integer }
+              name: { type: string }
+              fileName: { type: string }
+              fields:
+                type: array
+                items:
+                  type: object
+                  required: [fieldId, name]
+                  properties:
+                    fieldId: { type: integer }
+                    name: { type: string }
+        links:
+          type: array
+          items:
+            type: object
+            required: [id, text, status]
+            properties:
+              id: { type: integer }
+              text: { type: string }
+              status: { type: string }
 
     ErrorResponse:
       type: object
@@ -2546,7 +3025,7 @@ components:
           enum: [info, warning, critical]
         source:
           type: string
-          enum: [lint, architect]
+          enum: [lint, architect, lineage]
         ruleId: { type: ["string", "null"] }
         message: { type: string }
         suggestion: { type: ["string", "null"] }

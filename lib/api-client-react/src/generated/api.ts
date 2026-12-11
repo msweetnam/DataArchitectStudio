@@ -32,10 +32,13 @@ import type {
   ArchitectMessage,
   ArchitectMessageInput,
   ArchitectReply,
+  AssumptionRevision,
   Attribute,
   AttributeInput,
+  AttributeTrace,
   AttributeUpdate,
   ChangeEntry,
+  ColumnLineageInput,
   CompareIgnoreInput,
   CompareKeysInput,
   ComparePairInput,
@@ -53,6 +56,8 @@ import type {
   DemandMergeInput,
   DemandSplitInput,
   DemandView,
+  DesignStart,
+  DesignView,
   Diagram,
   DiagramSummary,
   DiagramUpdate,
@@ -80,6 +85,7 @@ import type {
   Practice,
   PracticeInput,
   PracticeUpdate,
+  ProposalApplyResult,
   PushApplyInput,
   PushPreview,
   Relationship,
@@ -98,6 +104,7 @@ import type {
   SubmodelInput,
   SubmodelUpdate,
   SyncResult,
+  TableLineageInput,
   TakeoverUpdate,
   Target,
   TargetDetail,
@@ -6904,4 +6911,698 @@ export const useSetSourceTakeover = <TError = ErrorType<unknown>,
       > => {
       return useMutation(getSetSourceTakeoverMutationOptions(options), queryClient);
     }
+
+export const getGetDesignUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/design`
+}
+
+/**
+ * @summary The target design made from the model's sources and demand, with bus matrix, traceability, assumptions, problems and proposals.
+ */
+export const getDesign = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<DesignView> => {
+
+  return customFetch<DesignView>(getGetDesignUrl(modelId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDesignQueryKey = (modelId: number,) => {
+    return [
+    `/api/models/${modelId}/design`
+    ] as const;
+    }
+
+
+export const getGetDesignQueryOptions = <TData = Awaited<ReturnType<typeof getDesign>>, TError = ErrorType<unknown>>(modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesign>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDesignQueryKey(modelId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDesign>>> = ({ signal }) => getDesign(modelId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: modelId !== null && modelId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDesign>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetDesignQueryResult = NonNullable<Awaited<ReturnType<typeof getDesign>>>
+export type GetDesignQueryError = ErrorType<unknown>
+
+
+/** @summary The target design made from the model's sources and demand, with bus matrix, traceability, assumptions, problems and proposals. */
+export function useGetDesign<TData = Awaited<ReturnType<typeof getDesign>>, TError = ErrorType<unknown>>(
+ modelId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesign>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDesign>>,
+          TError,
+          Awaited<ReturnType<typeof getDesign>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The target design made from the model's sources and demand, with bus matrix, traceability, assumptions, problems and proposals. */
+export function useGetDesign<TData = Awaited<ReturnType<typeof getDesign>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesign>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDesign>>,
+          TError,
+          Awaited<ReturnType<typeof getDesign>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The target design made from the model's sources and demand, with bus matrix, traceability, assumptions, problems and proposals. */
+export function useGetDesign<TData = Awaited<ReturnType<typeof getDesign>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesign>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The target design made from the model's sources and demand, with bus matrix, traceability, assumptions, problems and proposals. */
+export function useGetDesign<TData = Awaited<ReturnType<typeof getDesign>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesign>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetDesignQueryOptions(modelId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStartDesignUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/design`
+}
+
+/**
+ * @summary Ask the architect to design the logical target from all sources and demand. Runs in the background; poll the design.
+ */
+export const startDesign = async (modelId: number,
+    designStart: DesignStart, options?: Parameters<typeof customFetch>[1]): Promise<DesignView> => {
+
+  return customFetch<DesignView>(getStartDesignUrl(modelId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(designStart)
+  }
+);}
+
+
+
+
+
+export const getStartDesignMutationKey = () => ['startDesign'] as const;
+
+export const getStartDesignMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startDesign>>, TError,StartDesignMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startDesign>>, TError,StartDesignMutationVariables, TContext> => {
+
+const mutationKey = getStartDesignMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startDesign>>, StartDesignMutationVariables> = (props) => {
+          const {modelId,data} = props ?? {};
+
+          return  startDesign(modelId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartDesignMutationResult = NonNullable<Awaited<ReturnType<typeof startDesign>>>
+    export type StartDesignMutationBody = BodyType<DesignStart>
+    export type StartDesignMutationError = ErrorType<ErrorResponse>
+    export type StartDesignMutationVariables = {modelId: number;data: BodyType<DesignStart>}
+
+    /** @summary Ask the architect to design the logical target from all sources and demand. Runs in the background; poll the design. */
+export const useStartDesign = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startDesign>>, TError,StartDesignMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof startDesign>>,
+        TError,
+        StartDesignMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStartDesignMutationOptions(options), queryClient);
+    }
+
+export const getCancelDesignUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/design/cancel`
+}
+
+export const cancelDesign = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<DesignView> => {
+
+  return customFetch<DesignView>(getCancelDesignUrl(modelId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelDesignMutationKey = () => ['cancelDesign'] as const;
+
+export const getCancelDesignMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelDesign>>, TError,CancelDesignMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelDesign>>, TError,CancelDesignMutationVariables, TContext> => {
+
+const mutationKey = getCancelDesignMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelDesign>>, CancelDesignMutationVariables> = (props) => {
+          const {modelId} = props ?? {};
+
+          return  cancelDesign(modelId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelDesignMutationResult = NonNullable<Awaited<ReturnType<typeof cancelDesign>>>
+
+    export type CancelDesignMutationError = ErrorType<unknown>
+    export type CancelDesignMutationVariables = {modelId: number}
+
+    export const useCancelDesign = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelDesign>>, TError,CancelDesignMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelDesign>>,
+        TError,
+        CancelDesignMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelDesignMutationOptions(options), queryClient);
+    }
+
+export const getReviseDesignAssumptionUrl = (assumptionId: number,) => {
+
+
+
+
+  return `/api/design-assumptions/${assumptionId}/revise`
+}
+
+/**
+ * @summary Reverse an assumption (instead empty) or say what to assume instead. The architect changes the target to match in the background.
+ */
+export const reviseDesignAssumption = async (assumptionId: number,
+    assumptionRevision: AssumptionRevision, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getReviseDesignAssumptionUrl(assumptionId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(assumptionRevision)
+  }
+);}
+
+
+
+
+
+export const getReviseDesignAssumptionMutationKey = () => ['reviseDesignAssumption'] as const;
+
+export const getReviseDesignAssumptionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviseDesignAssumption>>, TError,ReviseDesignAssumptionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof reviseDesignAssumption>>, TError,ReviseDesignAssumptionMutationVariables, TContext> => {
+
+const mutationKey = getReviseDesignAssumptionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reviseDesignAssumption>>, ReviseDesignAssumptionMutationVariables> = (props) => {
+          const {assumptionId,data} = props ?? {};
+
+          return  reviseDesignAssumption(assumptionId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReviseDesignAssumptionMutationResult = NonNullable<Awaited<ReturnType<typeof reviseDesignAssumption>>>
+    export type ReviseDesignAssumptionMutationBody = BodyType<AssumptionRevision>
+    export type ReviseDesignAssumptionMutationError = ErrorType<ErrorResponse>
+    export type ReviseDesignAssumptionMutationVariables = {assumptionId: number;data: BodyType<AssumptionRevision>}
+
+    /** @summary Reverse an assumption (instead empty) or say what to assume instead. The architect changes the target to match in the background. */
+export const useReviseDesignAssumption = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviseDesignAssumption>>, TError,ReviseDesignAssumptionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof reviseDesignAssumption>>,
+        TError,
+        ReviseDesignAssumptionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReviseDesignAssumptionMutationOptions(options), queryClient);
+    }
+
+export const getApplyDesignProposalUrl = (proposalId: number,) => {
+
+
+
+
+  return `/api/design-proposals/${proposalId}/apply`
+}
+
+export const applyDesignProposal = async (proposalId: number, options?: Parameters<typeof customFetch>[1]): Promise<ProposalApplyResult> => {
+
+  return customFetch<ProposalApplyResult>(getApplyDesignProposalUrl(proposalId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getApplyDesignProposalMutationKey = () => ['applyDesignProposal'] as const;
+
+export const getApplyDesignProposalMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyDesignProposal>>, TError,ApplyDesignProposalMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof applyDesignProposal>>, TError,ApplyDesignProposalMutationVariables, TContext> => {
+
+const mutationKey = getApplyDesignProposalMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyDesignProposal>>, ApplyDesignProposalMutationVariables> = (props) => {
+          const {proposalId} = props ?? {};
+
+          return  applyDesignProposal(proposalId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplyDesignProposalMutationResult = NonNullable<Awaited<ReturnType<typeof applyDesignProposal>>>
+
+    export type ApplyDesignProposalMutationError = ErrorType<unknown>
+    export type ApplyDesignProposalMutationVariables = {proposalId: number}
+
+    export const useApplyDesignProposal = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyDesignProposal>>, TError,ApplyDesignProposalMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof applyDesignProposal>>,
+        TError,
+        ApplyDesignProposalMutationVariables,
+        TContext
+      > => {
+      return useMutation(getApplyDesignProposalMutationOptions(options), queryClient);
+    }
+
+export const getDismissDesignProposalUrl = (proposalId: number,) => {
+
+
+
+
+  return `/api/design-proposals/${proposalId}/dismiss`
+}
+
+export const dismissDesignProposal = async (proposalId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDismissDesignProposalUrl(proposalId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDismissDesignProposalMutationKey = () => ['dismissDesignProposal'] as const;
+
+export const getDismissDesignProposalMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissDesignProposal>>, TError,DismissDesignProposalMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof dismissDesignProposal>>, TError,DismissDesignProposalMutationVariables, TContext> => {
+
+const mutationKey = getDismissDesignProposalMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof dismissDesignProposal>>, DismissDesignProposalMutationVariables> = (props) => {
+          const {proposalId} = props ?? {};
+
+          return  dismissDesignProposal(proposalId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DismissDesignProposalMutationResult = NonNullable<Awaited<ReturnType<typeof dismissDesignProposal>>>
+
+    export type DismissDesignProposalMutationError = ErrorType<unknown>
+    export type DismissDesignProposalMutationVariables = {proposalId: number}
+
+    export const useDismissDesignProposal = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissDesignProposal>>, TError,DismissDesignProposalMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof dismissDesignProposal>>,
+        TError,
+        DismissDesignProposalMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDismissDesignProposalMutationOptions(options), queryClient);
+    }
+
+export const getSetTableLineageUrl = (entityId: number,) => {
+
+
+
+
+  return `/api/entities/${entityId}/lineage`
+}
+
+/**
+ * @summary Set how a target table is built from sources (logged and undoable).
+ */
+export const setTableLineage = async (entityId: number,
+    tableLineageInput: TableLineageInput, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getSetTableLineageUrl(entityId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(tableLineageInput)
+  }
+);}
+
+
+
+
+
+export const getSetTableLineageMutationKey = () => ['setTableLineage'] as const;
+
+export const getSetTableLineageMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setTableLineage>>, TError,SetTableLineageMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setTableLineage>>, TError,SetTableLineageMutationVariables, TContext> => {
+
+const mutationKey = getSetTableLineageMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setTableLineage>>, SetTableLineageMutationVariables> = (props) => {
+          const {entityId,data} = props ?? {};
+
+          return  setTableLineage(entityId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetTableLineageMutationResult = NonNullable<Awaited<ReturnType<typeof setTableLineage>>>
+    export type SetTableLineageMutationBody = BodyType<TableLineageInput>
+    export type SetTableLineageMutationError = ErrorType<unknown>
+    export type SetTableLineageMutationVariables = {entityId: number;data: BodyType<TableLineageInput>}
+
+    /** @summary Set how a target table is built from sources (logged and undoable). */
+export const useSetTableLineage = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setTableLineage>>, TError,SetTableLineageMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setTableLineage>>,
+        TError,
+        SetTableLineageMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetTableLineageMutationOptions(options), queryClient);
+    }
+
+export const getSetColumnLineageUrl = (attributeId: number,) => {
+
+
+
+
+  return `/api/attributes/${attributeId}/lineage`
+}
+
+export const setColumnLineage = async (attributeId: number,
+    columnLineageInput: ColumnLineageInput, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getSetColumnLineageUrl(attributeId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(columnLineageInput)
+  }
+);}
+
+
+
+
+
+export const getSetColumnLineageMutationKey = () => ['setColumnLineage'] as const;
+
+export const getSetColumnLineageMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setColumnLineage>>, TError,SetColumnLineageMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setColumnLineage>>, TError,SetColumnLineageMutationVariables, TContext> => {
+
+const mutationKey = getSetColumnLineageMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setColumnLineage>>, SetColumnLineageMutationVariables> = (props) => {
+          const {attributeId,data} = props ?? {};
+
+          return  setColumnLineage(attributeId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetColumnLineageMutationResult = NonNullable<Awaited<ReturnType<typeof setColumnLineage>>>
+    export type SetColumnLineageMutationBody = BodyType<ColumnLineageInput>
+    export type SetColumnLineageMutationError = ErrorType<unknown>
+    export type SetColumnLineageMutationVariables = {attributeId: number;data: BodyType<ColumnLineageInput>}
+
+    export const useSetColumnLineage = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setColumnLineage>>, TError,SetColumnLineageMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setColumnLineage>>,
+        TError,
+        SetColumnLineageMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetColumnLineageMutationOptions(options), queryClient);
+    }
+
+export const getTraceAttributeUrl = (attributeId: number,) => {
+
+
+
+
+  return `/api/attributes/${attributeId}/trace`
+}
+
+/**
+ * @summary The source fields a column comes from; a physical column goes through its logical column.
+ */
+export const traceAttribute = async (attributeId: number, options?: Parameters<typeof customFetch>[1]): Promise<AttributeTrace> => {
+
+  return customFetch<AttributeTrace>(getTraceAttributeUrl(attributeId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTraceAttributeQueryKey = (attributeId: number,) => {
+    return [
+    `/api/attributes/${attributeId}/trace`
+    ] as const;
+    }
+
+
+export const getTraceAttributeQueryOptions = <TData = Awaited<ReturnType<typeof traceAttribute>>, TError = ErrorType<unknown>>(attributeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof traceAttribute>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getTraceAttributeQueryKey(attributeId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof traceAttribute>>> = ({ signal }) => traceAttribute(attributeId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: attributeId !== null && attributeId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof traceAttribute>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type TraceAttributeQueryResult = NonNullable<Awaited<ReturnType<typeof traceAttribute>>>
+export type TraceAttributeQueryError = ErrorType<unknown>
+
+
+/** @summary The source fields a column comes from; a physical column goes through its logical column. */
+export function useTraceAttribute<TData = Awaited<ReturnType<typeof traceAttribute>>, TError = ErrorType<unknown>>(
+ attributeId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof traceAttribute>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof traceAttribute>>,
+          TError,
+          Awaited<ReturnType<typeof traceAttribute>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The source fields a column comes from; a physical column goes through its logical column. */
+export function useTraceAttribute<TData = Awaited<ReturnType<typeof traceAttribute>>, TError = ErrorType<unknown>>(
+ attributeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof traceAttribute>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof traceAttribute>>,
+          TError,
+          Awaited<ReturnType<typeof traceAttribute>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The source fields a column comes from; a physical column goes through its logical column. */
+export function useTraceAttribute<TData = Awaited<ReturnType<typeof traceAttribute>>, TError = ErrorType<unknown>>(
+ attributeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof traceAttribute>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The source fields a column comes from; a physical column goes through its logical column. */
+export function useTraceAttribute<TData = Awaited<ReturnType<typeof traceAttribute>>, TError = ErrorType<unknown>>(
+ attributeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof traceAttribute>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getTraceAttributeQueryOptions(attributeId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 

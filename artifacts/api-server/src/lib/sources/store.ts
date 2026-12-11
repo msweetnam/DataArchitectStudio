@@ -1,3 +1,4 @@
+import { targetDependents } from "../design/problems";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import {
   db,
@@ -621,7 +622,8 @@ export async function removePreview(fileId: number) {
       .filter((l) => l.status !== "rejected")
       .map((l) => ({ ...serializeLink(l, byId), crossSource: !(ids.includes(l.childTableId) && ids.includes(l.parentTableId)) })),
     // demand items built on this source: they will show as gaps once it is removed
-    dependents: await demandDependents(fileId),
+    // target tables built on it and demand items using it: marked as problems once it is removed
+    dependents: [...(await targetDependents(file.modelId, fileId)), ...(await demandDependents(fileId))],
   };
 }
 

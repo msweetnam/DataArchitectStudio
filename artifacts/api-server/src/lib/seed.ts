@@ -5,6 +5,7 @@ import { parseDdl } from "./importers/ddl";
 import { persistGraph } from "./persist";
 import { runLint } from "./lint";
 import { logger } from "./logger";
+import { seedSourcesSample } from "./design/sample";
 
 const SAMPLE_DDL = `
 CREATE TABLE Customer (
@@ -74,6 +75,7 @@ export async function seed(): Promise<void> {
     .where(eq(diagramsTable.status, "converting"));
 
   const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(modelsTable);
+  await seedSourcesSample();
   if (count > 0) return;
   const parsed = parseDdl(SAMPLE_DDL);
   const [m] = await db

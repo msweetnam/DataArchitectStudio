@@ -1,3 +1,4 @@
+import { syncLineageFindings } from "../lib/design/problems";
 import { Router, type IRouter } from "express";
 import { and, asc, desc, eq } from "drizzle-orm";
 import {
@@ -116,6 +117,8 @@ async function familyOf(targetId: string | null): Promise<string | null> {
 async function relint(diagramId: number) {
   const d = await getDiagramRow(diagramId);
   if (d) await runLint(d, await familyOf(d.targetId));
+  // a designed logical model: marks for sources that are gone follow edits and undo
+  if (d?.kind === "logical") await syncLineageFindings(d.modelId);
 }
 
 async function entityPayload(entityId: number) {

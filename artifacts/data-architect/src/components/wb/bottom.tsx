@@ -50,7 +50,7 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
     ].filter(Boolean).join("\n");
     try {
       const actions = await ask(content, f.entityId ? [f.entityId] : []);
-      if (actions.length && f.source !== "lint") set(f.id, "resolved");
+      if (actions.length && f.source === "architect") set(f.id, "resolved");
       else if (!actions.length) toast({ title: "The architect needs more from you", description: "It made no change. See its reply in the chat." });
     } catch (e) {
       toast({ title: "The architect could not resolve this", description: apiError(e, "Check AI settings and try again."), variant: "destructive" });

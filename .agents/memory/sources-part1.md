@@ -12,3 +12,6 @@ description: How the user wants the Sources/Demand/Architect spec delivered, and
 - Part 2 (Demand) was built and shown 2026-12-10; wait for the user's go-ahead before Part 3 (Architect designs the target).
 - AI-read demand (reports/screenshots) guesses table names, so its fields are matched by column name across all sources first; trusting the guessed table built bogus "orders" tables.
 - When a demand file reuses a table built from demand, it must go through the demand-table path so that file is added to the table's and field's demand file lists.
+- Part 3 (target design) was built and shown 2026-12-10; the spec is complete after it — stop and wait for the user.
+- Design AI tests are nondeterministic: assert structure (facts have grain, merge listed as assumption, reversal splits the sources), never exact table names. The AI may legitimately leave a whole source out (e.g. web orders) if no demand uses it.
+- Design results reference data only by handles (T/F/L/D ids); names from files never reach DDL except as quoted identifiers.
