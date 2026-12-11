@@ -10,6 +10,7 @@ import type { DesignTable } from './designTable';
 import type { DesignViewBusMatrix } from './designViewBusMatrix';
 import type { DesignViewCoverageItem } from './designViewCoverageItem';
 import type { DesignViewLinksItem } from './designViewLinksItem';
+import type { DesignViewPending } from './designViewPending';
 import type { DesignViewProblemsItem } from './designViewProblemsItem';
 import type { DesignViewProcessesItem } from './designViewProcessesItem';
 import type { DesignViewProposalsItem } from './designViewProposalsItem';
@@ -17,6 +18,8 @@ import type { DesignViewSourceTablesItem } from './designViewSourceTablesItem';
 
 export interface DesignView {
   modelId: number;
+  /** Source fields and demand items added since the design that it does not yet cover (0 before a design exists) */
+  pending: DesignViewPending;
   /** @nullable */
   diagramId: number | null;
   status: string;

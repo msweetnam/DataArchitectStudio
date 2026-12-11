@@ -45,7 +45,7 @@ import { Properties } from "@/components/wb/properties";
 import { DomainDialog } from "@/components/wb/domains";
 import { ArchitectPanel } from "@/components/wb/chat";
 import { BottomPanel } from "@/components/wb/bottom";
-import { GenerateDialog } from "@/pages/model-detail";
+import { GenerateDialog } from "@/components/model/generate-physical";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -76,7 +76,7 @@ function Workbench() {
     query: {
       enabled: !!diagramId,
       queryKey: getGetDiagramQueryKey(diagramId),
-      refetchInterval: (q) => (q.state.data?.diagram.status === "converting" ? 2000 : false),
+      refetchInterval: (q) => (q.state.data?.diagram.status === "converting" || q.state.data?.diagram.status === "updating" ? 2000 : false),
     },
   });
   const modelQ = useGetModel(modelId, { query: { enabled: !!modelId, queryKey: getGetModelQueryKey(modelId) } });
@@ -90,7 +90,7 @@ function Workbench() {
   // status transition: converting -> ready, refresh dependants
   const prevStatus = useRef(status);
   useEffect(() => {
-    if (prevStatus.current === "converting" && status && status !== "converting") {
+    if ((prevStatus.current === "converting" || prevStatus.current === "updating") && status && status !== prevStatus.current) {
       qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
       qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(diagramId) });
       qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
@@ -515,6 +515,12 @@ function Workbench() {
               <ResizablePanelGroup direction="vertical" autoSaveId="da-wb-v">
                 <ResizablePanel defaultSize={70} minSize={25}>
                   <div className="relative h-full" style={{ background: "hsl(42 30% 96%)" }}>
+                    {status === "updating" && (
+                      <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-card border rounded-sm px-3 py-1.5 text-[12px] shadow-sm" data-testid="status-updating">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--amber))] pulse-dot" />
+                        {d.diagram.statusMessage ?? "The architect is bringing in changes from the logical model"}
+                      </div>
+                    )}
                     {status === "converting" ? (
                       <div className="absolute inset-0 grid place-items-center" data-testid="status-converting">
                         <div className="w-[380px]">

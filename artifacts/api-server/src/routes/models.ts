@@ -8,6 +8,7 @@ import {
   findingsTable,
   targetsTable,
   changesTable,
+  designsTable,
 } from "@workspace/db";
 import {
   GetDashboardSummaryResponse,
@@ -187,6 +188,15 @@ router.post("/models/:modelId/physical", async (req, res): Promise<void> => {
   const target = await loadTarget(input.targetId);
   if (!target) return fail(res, 400, `Unknown target ${input.targetId}`);
   if (isLogicalFamily(target.family)) return fail(res, 400, `${target.name} designs the logical model; pick a physical platform to convert to.`);
+  // The physical model implements the logical model, so there must be one, and it must not be mid-design.
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(entitiesTable).where(eq(entitiesTable.diagramId, logical.id));
+  if (!n) return fail(res, 400, "Generate the logical model first: the physical model is built from it.");
+  const [design] = await db.select().from(designsTable).where(eq(designsTable.modelId, id));
+  if (design && ["designing", "revising", "proposing"].includes(design.status)) return fail(res, 409, "The logical model is still being designed. Generate the physical model when it finishes.");
+  const architecture = input.architecture === "medallion" && supportsMedallion(target.family) ? "medallion" : "single";
+  const existing = (await db.select().from(diagramsTable).where(and(eq(diagramsTable.modelId, id), eq(diagramsTable.kind, "physical"), eq(diagramsTable.targetId, target.id))))
+    .find((d) => d.architecture === architecture && !["failed", "cancelled"].includes(d.status));
+  if (existing) return fail(res, 409, `"${existing.name}" already implements this logical model on ${target.name}. Update it instead.`);
   const settings = await loadAiSettings();
   if (!isConfigured(settings)) return fail(res, 400, "The AI provider is not configured. Open Settings to set it up.");
   const formats = formatsForFamily(target.family);
@@ -200,11 +210,11 @@ router.post("/models/:modelId/physical", async (req, res): Promise<void> => {
       kind: "physical",
       targetId: target.id,
       sourceDiagramId: logical.id,
-      name: input.name?.trim() || (formats.length > 1 ? label : `${target.name} Physical`),
+      name: input.name?.trim() || `${formats.length > 1 ? label : `${target.name} Physical`}${architecture === "medallion" ? " (medallion)" : ""}`,
       status: "converting",
       statusMessage: `The ${target.name} architect is designing the physical model...`,
       outputFormat,
-      architecture: input.architecture === "medallion" && supportsMedallion(target.family) ? "medallion" : "single",
+      architecture,
     })
     .returning();
   void runConversion({

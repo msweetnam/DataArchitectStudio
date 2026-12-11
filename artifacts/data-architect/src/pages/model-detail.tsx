@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Trash2, Wand2, ArrowRight, Loader2 } from "lucide-react";
+import { Pencil, Trash2, Wand2, ArrowRight, Loader2, RefreshCw } from "lucide-react";
 import {
   useGetModel,
   getGetModelQueryKey,
   useCancelConversion,
   useUpdateModel,
   useDeleteModel,
-  useListTargets,
-  useCreatePhysicalDiagram,
+  useGetDesign,
+  getGetDesignQueryKey,
   getListModelsQueryKey,
   getGetDashboardSummaryQueryKey,
 } from "@workspace/api-client-react";
@@ -23,89 +23,19 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ago } from "@/lib/text";
 import { SourcesSection } from "@/components/sources/section";
 import { DemandSection } from "@/components/demand/section";
-import { DesignSection } from "@/components/design/section";
+import { Step, LogicalStep, DESIGN_BUSY } from "@/components/model/steps";
+import { GenerateDialog, updatePhysical } from "@/components/model/generate-physical";
+import { apiError } from "@/components/wb/ctx";
+
+export { GenerateDialog };
 
 export function StatusPill({ status }: { status: string }) {
-  const c = status === "ready" ? "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40" : status === "converting" ? "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/50" : status === "cancelled" ? "text-muted-foreground border-border" : "text-destructive border-destructive/40";
+  const c = status === "ready" ? "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40" : status === "converting" || status === "updating" ? "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/50" : status === "cancelled" ? "text-muted-foreground border-border" : "text-destructive border-destructive/40";
   return (
     <span className={`inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-wider border px-1.5 rounded-[2px] ${c}`}>
-      {status === "converting" && <span className="w-1.5 h-1.5 rounded-full bg-current pulse-dot" />}
+      {(status === "converting" || status === "updating") && <span className="w-1.5 h-1.5 rounded-full bg-current pulse-dot" />}
       {status}
     </span>
-  );
-}
-
-export function GenerateDialog({ modelId, open, onOpenChange }: { modelId: number; open: boolean; onOpenChange: (o: boolean) => void }) {
-  const [, nav] = useLocation();
-  const qc = useQueryClient();
-  const targets = useListTargets();
-  const create = useCreatePhysicalDiagram();
-  const [targetId, setTargetId] = useState("");
-  const [name, setName] = useState("");
-  const [instructions, setInstructions] = useState("");
-  const [architecture, setArchitecture] = useState<"single" | "medallion">("single");
-  const physical = targets.data?.filter((t) => t.family !== "logical") ?? [];
-  const tid = targetId || physical[0]?.id || "";
-  const lake = !!physical.find((t) => t.id === tid)?.supportsMedallion;
-  const arch = lake ? architecture : "single";
-  const go = () =>
-    create.mutate(
-      { modelId, data: { targetId: tid, name: name || undefined, architecture: arch, instructions: instructions || undefined } },
-      {
-        onSuccess: (d) => {
-          qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
-          qc.invalidateQueries({ queryKey: getListModelsQueryKey() });
-          onOpenChange(false);
-          nav(`/models/${modelId}/diagrams/${d.id}`);
-        },
-      },
-    );
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader><DialogTitle className="font-cond">Generate physical model</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div>
-            <div className="eyebrow mb-1">Target architect</div>
-            <div className="grid gap-1.5">
-              {targets.isLoading && <Skeleton className="h-12" />}
-              {physical.map((t) => (
-                <button key={t.id} data-testid={`button-target-${t.id}`} onClick={() => setTargetId(t.id)} className={`text-left border rounded-sm px-3 py-2 ${tid === t.id ? "border-foreground shadow-[inset_3px_0_0_hsl(var(--vermilion))] bg-card" : "hover:bg-secondary"}`}>
-                  <div className="flex items-center justify-between"><span className="font-medium">{t.name}</span><span className="font-mono text-[10px] text-muted-foreground">{t.family}</span></div>
-                  <div className="text-[11.5px] text-muted-foreground line-clamp-1">{t.description}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-          {lake && (
-            <div>
-              <div className="eyebrow mb-1">Lake architecture</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {([
-                  ["single", "Single model", "One consumption-ready (gold) schema, as today."],
-                  ["medallion", "Medallion", "Bronze, silver and gold layers, each in its own submodel, with the transformations between them."],
-                ] as const).map(([v, l, desc]) => (
-                  <button key={v} onClick={() => setArchitecture(v)} data-testid={`button-arch-${v}`} className={`text-left border rounded-sm px-3 py-2 ${arch === v ? "border-foreground shadow-[inset_3px_0_0_hsl(var(--vermilion))] bg-card" : "hover:bg-secondary"}`}>
-                    <div className="font-medium">{l}</div>
-                    <div className="text-[11.5px] text-muted-foreground leading-snug">{desc}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <label className="block"><span className="eyebrow">Diagram name</span><Input className="mt-1 h-8" placeholder="Defaults to model + target" value={name} onChange={(e) => setName(e.target.value)} data-testid="input-physical-name" /></label>
-          <div className="text-[11.5px] text-muted-foreground border-l-2 border-primary/50 pl-2">The architect implements the logical model as designed (facts, dimensions, keys and history from the Kimball architect) the way this platform needs it.</div>
-          <label className="block"><span className="eyebrow">Extra instructions</span><Textarea className="mt-1 text-[12.5px]" rows={3} placeholder="e.g. partition order facts by month; keep audit columns" value={instructions} onChange={(e) => setInstructions(e.target.value)} data-testid="input-instructions" /></label>
-          {create.isError && <div className="text-destructive text-[12px]">Conversion could not start. Check the AI provider settings.</div>}
-        </div>
-        <DialogFooter>
-          <Btn variant="outline" onClick={() => onOpenChange(false)}>Cancel</Btn>
-          <Btn variant="primary" onClick={go} disabled={!tid || create.isPending} data-testid="button-generate-physical">
-            {create.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />} Hand to architect
-          </Btn>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -130,16 +60,48 @@ function CancelConversionButton({ d, modelId }: { d: DiagramSummary; modelId: nu
   );
 }
 
-function DiagramRow({ d, modelId }: { d: DiagramSummary; modelId: number }) {
+function UpdatePhysicalButton({ d, modelId, onError }: { d: DiagramSummary; modelId: number; onError: (msg: string | null) => void }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const n = d.outOfSyncCount ?? 0;
   return (
-    <Link href={`/models/${modelId}/diagrams/${d.id}`} data-testid={`row-diagram-${d.id}`} className="grid grid-cols-[110px_1fr_70px_70px_70px_90px_20px] gap-2 items-center px-3 py-2.5 border-b last:border-0 hover:bg-secondary/60 group">
-      <span className={`font-mono text-[10px] uppercase tracking-wider ${d.kind === "logical" ? "text-foreground" : "text-primary"}`}>{d.kind === "logical" ? "Logical" : d.targetName ?? "Physical"}</span>
-      <span className="font-medium truncate group-hover:text-primary">{d.name}{d.status === "failed" && d.statusMessage && <span className="block text-[11px] text-destructive font-normal truncate">{d.statusMessage}</span>}</span>
+    <button
+      title={n ? `Bring ${n} logical change${n === 1 ? "" : "s"} into this physical model` : "Check for logical changes and bring them in"}
+      className={`inline-flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-wider border rounded-[2px] px-1.5 disabled:opacity-50 ${n ? "border-[hsl(var(--amber))]/60 text-[hsl(var(--amber))] hover:bg-[hsl(var(--amber))]/10" : "hover:border-foreground"}`}
+      disabled={busy}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setBusy(true);
+        onError(null);
+        updatePhysical(d.id)
+          .then((msg) => onError(msg), (err) => onError(apiError(err, "The update could not start.")))
+          .finally(() => {
+            setBusy(false);
+            qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
+          });
+      }}
+      data-testid={`button-update-physical-${d.id}`}
+    >
+      {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <RefreshCw className="w-2.5 h-2.5" />} Update{n ? ` · ${n}` : ""}
+    </button>
+  );
+}
+
+function DiagramRow({ d, modelId, onMessage }: { d: DiagramSummary; modelId: number; onMessage?: (msg: string | null) => void }) {
+  return (
+    <Link href={`/models/${modelId}/diagrams/${d.id}`} data-testid={`row-diagram-${d.id}`} className="grid grid-cols-[150px_1fr_60px_60px_70px_150px_20px] gap-2 items-center px-3 py-2.5 border-b last:border-0 hover:bg-secondary/60 group">
+      <span className={`font-mono text-[10px] uppercase tracking-wider truncate ${d.kind === "logical" ? "text-foreground" : "text-primary"}`}>{d.kind === "logical" ? "Logical" : d.targetName ?? "Physical"}{d.architecture === "medallion" && <span className="text-muted-foreground"> · medallion</span>}</span>
+      <span className="font-medium truncate group-hover:text-primary">
+        {d.name}
+        {d.statusMessage && d.status !== "converting" && <span className={`block text-[11px] font-normal truncate ${d.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{d.statusMessage}</span>}
+      </span>
       <span className="font-mono text-right tabular-nums">{d.entityCount}</span>
       <span className="font-mono text-right tabular-nums">{d.relationshipCount}</span>
       <span className={`font-mono text-right tabular-nums ${d.openFindingCount ? "text-primary" : "text-muted-foreground"}`}>{d.openFindingCount}</span>
       <span className="text-right flex items-center justify-end gap-1.5">
         {d.status === "converting" && <CancelConversionButton d={d} modelId={modelId} />}
+        {d.kind === "physical" && d.status === "ready" && onMessage && <UpdatePhysicalButton d={d} modelId={modelId} onError={onMessage} />}
         <StatusPill status={d.status} />
       </span>
       <ArrowRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary" />
@@ -156,9 +118,11 @@ export default function ModelDetail() {
     query: {
       enabled: !!id,
       queryKey: getGetModelQueryKey(id),
-      refetchInterval: (q) => (q.state.data?.diagrams.some((d) => d.status === "converting") ? 3000 : false),
+      refetchInterval: (q) => (q.state.data?.diagrams.some((d) => d.status === "converting" || d.status === "updating") ? 3000 : false),
     },
   });
+  const design = useGetDesign(id, { query: { enabled: !!id, queryKey: getGetDesignQueryKey(id) } });
+  const [physMsg, setPhysMsg] = useState<string | null>(null);
   const update = useUpdateModel();
   const del = useDeleteModel();
   const [gen, setGen] = useState(false);
@@ -171,35 +135,50 @@ export default function ModelDetail() {
   if (model.isLoading) return <div className="p-6 space-y-3"><Skeleton className="h-10 w-80" /><Skeleton className="h-40" /></div>;
   if (!m) return <div className="p-6">Model not found. <button className="text-primary underline" onClick={() => model.refetch()}>Retry</button></div>;
 
-  const logical = m.diagrams.filter((d) => d.kind === "logical");
+  const logical = m.diagrams.find((d) => d.kind === "logical");
   const physical = m.diagrams.filter((d) => d.kind === "physical");
+  const logicalReady = !!logical?.entityCount;
+  const designBusy = DESIGN_BUSY.includes(design.data?.status ?? "");
+  const canPhysical = logicalReady && !designBusy;
+  const sourceCount = design.data?.sourceTables.length ?? 0;
 
   return (
     <div className="h-full overflow-y-auto scroll-thin">
       <PageHeader eyebrow="Model" title={m.name}>
         <Btn variant="outline" onClick={() => { setName(m.name); setDesc(m.description); setEdit(true); }} data-testid="button-edit-model"><Pencil className="w-3.5 h-3.5" /> Rename</Btn>
         <Btn variant="danger" onClick={() => setConfirmDel(true)} data-testid="button-delete-model"><Trash2 className="w-3.5 h-3.5" /></Btn>
-        <Btn variant="primary" className="h-8" onClick={() => setGen(true)} data-testid="button-open-generate"><Wand2 className="w-3.5 h-3.5" /> Generate physical model</Btn>
       </PageHeader>
-      <div className="p-6 max-w-5xl space-y-6">
-        {m.description && <p className="text-muted-foreground max-w-2xl">{m.description}</p>}
-        <SourcesSection modelId={m.id} />
-        <DemandSection modelId={m.id} />
-        <DesignSection modelId={m.id} />
-        {[["Logical", logical], ["Physical", physical]].map(([label, list]) => (
-          <section key={label as string}>
-            <div className="flex items-baseline justify-between mb-2"><h2 className="eyebrow">{label as string} diagrams</h2><span className="font-mono text-[10px] text-muted-foreground">updated {ago(m.updatedAt)}</span></div>
-            <div className="border bg-card rounded-sm">
-              <div className="grid grid-cols-[110px_1fr_70px_70px_70px_90px_20px] gap-2 px-3 py-1.5 border-b eyebrow"><span>Platform</span><span>Diagram</span><span className="text-right">Tables</span><span className="text-right">Rels</span><span className="text-right">Findings</span><span className="text-right">Status</span><span /></div>
-              {(list as DiagramSummary[]).map((d) => <DiagramRow key={d.id} d={d} modelId={m.id} />)}
-              {(list as DiagramSummary[]).length === 0 && (
-                <div className="p-6 text-center text-[12.5px] text-muted-foreground">
-                  No physical diagrams yet. <button className="text-primary underline" onClick={() => setGen(true)}>Ask a target architect</button> to design one.
-                </div>
-              )}
-            </div>
-          </section>
-        ))}
+      <div className="p-6 max-w-5xl space-y-2">
+        {m.description && <p className="text-muted-foreground max-w-2xl pb-3">{m.description}</p>}
+        <Step n={1} testid="step-sources" title="Sources and demand" done={sourceCount > 0} hint="What data you have, and how it is used. Changes here flow into the logical model as updates you review.">
+          <SourcesSection modelId={m.id} />
+          <DemandSection modelId={m.id} />
+        </Step>
+        <LogicalStep modelId={m.id} logical={logical} />
+        <Step
+          n={3}
+          testid="step-physical"
+          title="Physical models"
+          done={physical.some((d) => d.status === "ready")}
+          hint={canPhysical ? "One per platform. Generating again for a platform that has one updates it with the logical changes." : designBusy ? "Wait for the logical model to finish." : "Generate the logical model first: physical models are built from it."}
+          actions={
+            <Btn variant="primary" className="h-8" disabled={!canPhysical} onClick={() => setGen(true)} data-testid="button-open-generate">
+              <Wand2 className="w-3.5 h-3.5" /> Generate physical model
+            </Btn>
+          }
+        >
+          <div className="border bg-card rounded-sm">
+            <div className="grid grid-cols-[150px_1fr_60px_60px_70px_150px_20px] gap-2 px-3 py-1.5 border-b eyebrow"><span>Platform</span><span>Diagram</span><span className="text-right">Tables</span><span className="text-right">Rels</span><span className="text-right">Findings</span><span className="text-right">Status</span><span /></div>
+            {physical.map((d) => <DiagramRow key={d.id} d={d} modelId={m.id} onMessage={setPhysMsg} />)}
+            {physical.length === 0 && (
+              <div className="p-6 text-center text-[12.5px] text-muted-foreground">
+                {canPhysical ? <>No physical models yet. <button className="text-primary underline" onClick={() => setGen(true)}>Ask a target architect</button> to implement the logical model.</> : "No physical models yet."}
+              </div>
+            )}
+          </div>
+          {physMsg && <div className="text-[12px] text-muted-foreground" data-testid="text-physical-message">{physMsg}</div>}
+          <div className="font-mono text-[10px] text-muted-foreground">model updated {ago(m.updatedAt)}</div>
+        </Step>
       </div>
       <GenerateDialog modelId={m.id} open={gen} onOpenChange={setGen} />
       <Dialog open={edit} onOpenChange={setEdit}>

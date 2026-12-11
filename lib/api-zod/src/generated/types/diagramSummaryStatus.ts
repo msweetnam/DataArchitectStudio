@@ -12,6 +12,7 @@ export type DiagramSummaryStatus = typeof DiagramSummaryStatus[keyof typeof Diag
 export const DiagramSummaryStatus = {
   ready: 'ready',
   converting: 'converting',
+  updating: 'updating',
   failed: 'failed',
   cancelled: 'cancelled',
 } as const;

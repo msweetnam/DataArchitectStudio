@@ -1,14 +1,14 @@
 import { eq, sql } from "drizzle-orm";
-import { db, modelsTable, diagramsTable, changesTable } from "@workspace/db";
+import { db, modelsTable, diagramsTable } from "@workspace/db";
 import { seedTargets } from "./targetPacks";
-import { parseDdl } from "./importers/ddl";
-import { persistGraph } from "./persist";
-import { runLint } from "./lint";
+import { readSource, chunksOf } from "./sources/read";
+import { addSource } from "./sources/store";
 import { logger } from "./logger";
 import { seedSourcesSample } from "./design/sample";
 import { convertLogicalModelsToSources } from "./design/convert";
 
-const SAMPLE_DDL = `
+export const RETAIL_ORDERS_FILE = "retail_orders_schema.sql";
+export const SAMPLE_DDL = `
 CREATE TABLE Customer (
   CustomerId INTEGER NOT NULL PRIMARY KEY,
   Email VARCHAR(255) NOT NULL UNIQUE,
@@ -74,36 +74,31 @@ export async function seed(): Promise<void> {
     .update(diagramsTable)
     .set({ status: "failed", statusMessage: "The conversion was interrupted by a server restart. Delete this diagram and try again." })
     .where(eq(diagramsTable.status, "converting"));
+  // An update from the logical model left mid-way: the diagram itself is intact, so it goes back to ready.
+  await db
+    .update(diagramsTable)
+    .set({ status: "ready", statusMessage: "The update from the logical model was interrupted by a server restart. Generate the physical model again to finish it." })
+    .where(eq(diagramsTable.status, "updating"));
 
   const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(modelsTable);
   await seedSourcesSample();
   if (count === 0) await seedRetailOrders();
-  // Logical models are designed from sources now: a logical model with no design (made the old way, or the sample above) becomes a source.
+  // Logical models are designed from sources now: a logical model with no design (made the old way) becomes a source.
   await convertLogicalModelsToSources();
 }
 
+/** The Retail Orders sample: its order-management schema as a DDL source, ready for "Generate logical model". */
 async function seedRetailOrders(): Promise<void> {
-  const parsed = parseDdl(SAMPLE_DDL);
   const [m] = await db
     .insert(modelsTable)
     .values({
       name: "Retail Orders (sample)",
-      description: "A small order-management model to try the tool with: customers, products, orders and order lines.",
-      sourceType: "ddl",
+      description: "A small order-management system to try the flow with: its schema (customers, products, orders and order lines) is the source. Generate the logical model, then a physical model per platform.",
+      sourceType: "sources",
     })
     .returning();
-  const [d] = await db.insert(diagramsTable).values({ modelId: m!.id, kind: "logical", name: "Logical Model" }).returning();
-  const r = await persistGraph(d!.id, parsed.tables, parsed.relationships);
-  await db.insert(changesTable).values({
-    diagramId: d!.id,
-    actor: "import",
-    action: "create",
-    objectType: "diagram",
-    objectId: d!.id,
-    objectName: d!.name,
-    summary: `Imported ${r.entityCount} entities and ${r.relationshipCount} relationships from sample DDL`,
-    reviewed: true,
-  });
-  await runLint(d!, null);
+  await db.insert(diagramsTable).values({ modelId: m!.id, kind: "logical", name: "Logical Model" });
+  const buf = Buffer.from(SAMPLE_DDL);
+  await addSource(m!.id, RETAIL_ORDERS_FILE, await readSource({ fileName: RETAIL_ORDERS_FILE, chunks: chunksOf(buf), totalBytes: buf.length, keepSamples: true }));
   logger.info({ modelId: m!.id }, "Seeded sample model");
 }

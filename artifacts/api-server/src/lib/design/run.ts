@@ -113,13 +113,20 @@ async function setStatus(modelId: number, status: string, statusMessage: string 
 const BUSY = ["designing", "revising", "proposing"];
 
 /** Start a design in the background. A logical diagram that already has tables is only replaced when the user says so. */
-export async function startDesign(modelId: number, opts: { instructions?: string; replace?: boolean } = {}) {
+export async function startDesign(modelId: number, opts: { instructions?: string; replace?: boolean; update?: boolean } = {}) {
   if (!isConfigured(await loadAiSettings())) throw new DesignError(400, "The AI provider is not configured. Open Settings to set it up.");
   const { design, diagram } = await ensureDesign(modelId);
   if (BUSY.includes(design.status)) throw new DesignError(409, "The architect is already working on this design.");
   const inp = await loadDesignInputs(modelId);
   if (![...inp.idx.tables.values()].some((t) => t.active)) throw new DesignError(400, "Add at least one source or demand file before asking for a design.");
   const g = await loadDiagramGraph(diagram.id);
+  // Update: a design exists, so only what is new in the sources and demand is worked in (flagged for review).
+  if (opts.update && !opts.replace && design.designedAt && g.entities.length) {
+    const r = await proposeForChanges(modelId, { ai: true });
+    if (!r.updates && !r.pendingAi) await setStatus(modelId, "ready", "The logical model is up to date: nothing in the sources or demand is new since it was designed.");
+    else if (!r.pendingAi) await setStatus(modelId, "ready", `Worked in ${r.updates} update${r.updates === 1 ? "" : "s"} from the sources. Review them under Changes.`);
+    return;
+  }
   if (g.entities.length && !opts.replace) throw new DesignError(409, `The logical model already has ${g.entities.length} tables. Confirm that the design should replace them.`);
   await setStatus(modelId, "designing", "Reading the sources and demand");
   void runDesign(modelId, opts).catch((err) => logger.error({ err, modelId }, "design run crashed"));

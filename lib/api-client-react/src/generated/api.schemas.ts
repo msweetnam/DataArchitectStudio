@@ -635,7 +635,17 @@ export interface HealthStatus {
 
 export interface DesignStart {
   instructions?: string;
+  /** Redesign from scratch */
   replace?: boolean;
+  /** When a design exists */
+  update?: boolean;
+}
+
+export interface PhysicalUpdateStart {
+  started: boolean;
+  message: string;
+  /** Logical differences being brought in */
+  changes: number;
 }
 
 export interface AssumptionRevision {
@@ -797,6 +807,14 @@ export interface DesignAssumption {
   createdAt: string;
 }
 
+/**
+ * Source fields and demand items added since the design that it does not yet cover (0 before a design exists)
+ */
+export type DesignViewPending = {
+  fields: number;
+  items: number;
+};
+
 export type DesignViewProcessesItem = {
   name: string;
   grain: string;
@@ -900,6 +918,8 @@ export type DesignViewLinksItem = {
 
 export interface DesignView {
   modelId: number;
+  /** Source fields and demand items added since the design that it does not yet cover (0 before a design exists) */
+  pending: DesignViewPending;
   /** @nullable */
   diagramId: number | null;
   status: string;
@@ -972,6 +992,7 @@ export type DiagramSummaryStatus = typeof DiagramSummaryStatus[keyof typeof Diag
 export const DiagramSummaryStatus = {
   ready: 'ready',
   converting: 'converting',
+  updating: 'updating',
   failed: 'failed',
   cancelled: 'cancelled',
 } as const;

@@ -95,7 +95,7 @@ export const CreateModelResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "status": zod.enum(['ready', 'converting', 'updating', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -134,7 +134,7 @@ export const GetModelResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "status": zod.enum(['ready', 'converting', 'updating', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -177,7 +177,7 @@ export const UpdateModelResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "status": zod.enum(['ready', 'converting', 'updating', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -222,7 +222,7 @@ export const CreatePhysicalDiagramResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "status": zod.enum(['ready', 'converting', 'updating', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -231,6 +231,20 @@ export const CreatePhysicalDiagramResponse = zod.object({
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Bring every logical change not yet in this physical model into it through its target architect. Runs in the background (status "updating"); poll the diagram.
+ */
+export const UpdatePhysicalFromLogicalParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const UpdatePhysicalFromLogicalResponse = zod.object({
+  "started": zod.boolean(),
+  "message": zod.string(),
+  "changes": zod.int().describe('Logical differences being brought in')
 })
 
 
@@ -247,7 +261,7 @@ export const GetDiagramResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "status": zod.enum(['ready', 'converting', 'updating', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -357,7 +371,7 @@ export const UpdateDiagramResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "status": zod.enum(['ready', 'converting', 'updating', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -1205,7 +1219,7 @@ export const CancelConversionResponse = zod.object({
   "targetName": zod.string().nullish(),
   "sourceDiagramId": zod.int().nullish(),
   "name": zod.string(),
-  "status": zod.enum(['ready', 'converting', 'failed', 'cancelled']),
+  "status": zod.enum(['ready', 'converting', 'updating', 'failed', 'cancelled']),
   "statusMessage": zod.string().nullish(),
   "createdAt": zod.coerce.date().optional(),
   "entityCount": zod.int(),
@@ -2382,6 +2396,10 @@ export const GetDesignParams = zod.object({
 
 export const GetDesignResponse = zod.object({
   "modelId": zod.int(),
+  "pending": zod.object({
+  "fields": zod.int(),
+  "items": zod.int()
+}).describe('Source fields and demand items added since the design that it does not yet cover (0 before a design exists)'),
   "diagramId": zod.int().nullable(),
   "status": zod.string(),
   "statusMessage": zod.string().nullable(),
@@ -2556,11 +2574,16 @@ export const StartDesignParams = zod.object({
 
 export const StartDesignBody = zod.object({
   "instructions": zod.string().optional(),
-  "replace": zod.boolean().optional()
+  "replace": zod.boolean().optional().describe('Redesign from scratch'),
+  "update": zod.boolean().optional().describe('When a design exists')
 })
 
 export const StartDesignResponse = zod.object({
   "modelId": zod.int(),
+  "pending": zod.object({
+  "fields": zod.int(),
+  "items": zod.int()
+}).describe('Source fields and demand items added since the design that it does not yet cover (0 before a design exists)'),
   "diagramId": zod.int().nullable(),
   "status": zod.string(),
   "statusMessage": zod.string().nullable(),
@@ -2732,6 +2755,10 @@ export const CancelDesignParams = zod.object({
 
 export const CancelDesignResponse = zod.object({
   "modelId": zod.int(),
+  "pending": zod.object({
+  "fields": zod.int(),
+  "items": zod.int()
+}).describe('Source fields and demand items added since the design that it does not yet cover (0 before a design exists)'),
   "diagramId": zod.int().nullable(),
   "status": zod.string(),
   "statusMessage": zod.string().nullable(),

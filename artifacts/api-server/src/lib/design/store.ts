@@ -121,8 +121,15 @@ export async function getDesign(modelId: number) {
     .filter((t) => t.active)
     .map((t) => ({ tableId: t.id, name: t.name, fileName: t.file.fileName, fields: inp.idx.fieldsOf(t.id).filter((f) => f.active).map((f) => ({ fieldId: f.id, name: f.name })) }));
 
+  const knownF = new Set(row?.knownFieldIds ?? []);
+  const knownI = new Set(row?.knownItemIds ?? []);
+  const pending = row?.designedAt
+    ? { fields: [...inp.idx.fields.values()].filter((f) => f.active && !knownF.has(f.id)).length, items: inp.items.filter((i) => !knownI.has(i.id)).length }
+    : { fields: 0, items: 0 };
+
   return {
     modelId,
+    pending,
     diagramId: d?.id ?? null,
     status: row?.status ?? "idle",
     statusMessage: row?.statusMessage ?? null,

@@ -210,7 +210,8 @@ export async function loadCompareContext(physicalDiagramId: number): Promise<Com
   if (!physicalRow) throw new CompareError("Diagram not found");
   if (physicalRow.kind !== "physical" || !physicalRow.sourceDiagramId)
     throw new CompareError("Compare works on a physical diagram generated from a logical model.");
-  if (physicalRow.status !== "ready") throw new CompareError("The physical model is not ready yet.");
+  // "updating" is the background update from the logical model, which compares and pushes itself; routes refuse user pushes meanwhile.
+  if (physicalRow.status !== "ready" && physicalRow.status !== "updating") throw new CompareError("The physical model is not ready yet.");
   const logicalRow = await getDiagramRow(physicalRow.sourceDiagramId);
   if (!logicalRow) throw new CompareError("The logical source diagram no longer exists.");
   const [L, fullP] = await Promise.all([loadDiagramGraph(logicalRow.id), loadDiagramGraph(physicalRow.id)]);

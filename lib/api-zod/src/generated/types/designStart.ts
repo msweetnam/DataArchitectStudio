@@ -8,5 +8,8 @@
 
 export interface DesignStart {
   instructions?: string;
+  /** Redesign from scratch */
   replace?: boolean;
+  /** When a design exists */
+  update?: boolean;
 }

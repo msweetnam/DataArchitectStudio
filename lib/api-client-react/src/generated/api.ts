@@ -83,6 +83,7 @@ import type {
   ModelSummary,
   ModelUpdate,
   PhysicalConversionInput,
+  PhysicalUpdateStart,
   Practice,
   PracticeInput,
   PracticeUpdate,
@@ -1024,6 +1025,78 @@ export const useCreatePhysicalDiagram = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getCreatePhysicalDiagramMutationOptions(options), queryClient);
+    }
+
+export const getUpdatePhysicalFromLogicalUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/update-from-logical`
+}
+
+/**
+ * @summary Bring every logical change not yet in this physical model into it through its target architect. Runs in the background (status "updating"); poll the diagram.
+ */
+export const updatePhysicalFromLogical = async (diagramId: number, options?: Parameters<typeof customFetch>[1]): Promise<PhysicalUpdateStart> => {
+
+  return customFetch<PhysicalUpdateStart>(getUpdatePhysicalFromLogicalUrl(diagramId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getUpdatePhysicalFromLogicalMutationKey = () => ['updatePhysicalFromLogical'] as const;
+
+export const getUpdatePhysicalFromLogicalMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePhysicalFromLogical>>, TError,UpdatePhysicalFromLogicalMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updatePhysicalFromLogical>>, TError,UpdatePhysicalFromLogicalMutationVariables, TContext> => {
+
+const mutationKey = getUpdatePhysicalFromLogicalMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updatePhysicalFromLogical>>, UpdatePhysicalFromLogicalMutationVariables> = (props) => {
+          const {diagramId} = props ?? {};
+
+          return  updatePhysicalFromLogical(diagramId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdatePhysicalFromLogicalMutationResult = NonNullable<Awaited<ReturnType<typeof updatePhysicalFromLogical>>>
+
+    export type UpdatePhysicalFromLogicalMutationError = ErrorType<ErrorResponse>
+    export type UpdatePhysicalFromLogicalMutationVariables = {diagramId: number}
+
+    /** @summary Bring every logical change not yet in this physical model into it through its target architect. Runs in the background (status "updating"); poll the diagram. */
+export const useUpdatePhysicalFromLogical = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePhysicalFromLogical>>, TError,UpdatePhysicalFromLogicalMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updatePhysicalFromLogical>>,
+        TError,
+        UpdatePhysicalFromLogicalMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdatePhysicalFromLogicalMutationOptions(options), queryClient);
     }
 
 export const getGetDiagramUrl = (diagramId: number,) => {

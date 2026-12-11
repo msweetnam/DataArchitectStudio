@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { Database, FileSearch, Download, Upload, ArrowRight, X, Check, Loader2, AlertTriangle, Square } from "lucide-react";
-import { createModel, startDesign, getListModelsQueryKey, getGetDashboardSummaryQueryKey } from "@workspace/api-client-react";
+import { createModel, getListModelsQueryKey, getGetDashboardSummaryQueryKey } from "@workspace/api-client-react";
 import { PageHeader, Btn } from "@/components/shell";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -59,7 +59,6 @@ export default function ModelNew() {
   const [sources, setSources] = useState<File[]>([]);
   const [demand, setDemand] = useState<File[]>([]);
   const [ddl, setDdl] = useState("");
-  const [instructions, setInstructions] = useState("");
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [modelId, setModelId] = useState<number | null>(null);
@@ -86,7 +85,6 @@ export default function ModelNew() {
       const list: Step[] = [
         ...srcFiles.map((f) => ({ name: `Read source ${f.name}`, state: "waiting" as const })),
         ...demand.map((f) => ({ name: `Read demand ${f.name}`, state: "waiting" as const })),
-        { name: "Ask the Kimball architect to design the logical model", state: "waiting" },
       ];
       setSteps(list);
       const set = (i: number, s: Partial<Step>) => setSteps((cur) => cur!.map((x, j) => (j === i ? { ...x, ...s } : x)));
@@ -103,19 +101,9 @@ export default function ModelNew() {
         try { await uploadDemand(m.id, f, ctl.signal); set(i, { state: "done" }); } catch (e) { failed++; set(i, { state: "failed", error: errorOf(e) }); }
         i++;
       }
-      if (failed === srcFiles.length + demand.length) {
-        set(i, { state: "failed", error: "No file could be read." });
-        return setError("None of the files could be read. Open the model to add others.");
-      }
-      set(i, { state: "working" });
-      try {
-        await startDesign(m.id, { instructions: instructions.trim() || undefined });
-        set(i, { state: "done" });
-        nav(`/models/${m.id}/design`);
-      } catch (e) {
-        set(i, { state: "failed", error: errorOf(e) });
-        setError("The files were added, but the design could not start. Open the model to start it from the design page.");
-      }
+      if (failed === srcFiles.length + demand.length) return setError("None of the files could be read. Open the model to add others.");
+      if (failed) return setError(`${failed} file${failed === 1 ? "" : "s"} could not be read (see above). Open the model to add others or generate the logical model from the rest.`);
+      nav(`/models/${m.id}`);
     } catch (e) {
       setError(errorOf(e));
     }
@@ -147,7 +135,7 @@ export default function ModelNew() {
       <PageHeader eyebrow="New model" title="Start from your sources" />
       <div className="max-w-4xl p-6 space-y-5">
         <p className="text-muted-foreground text-[12.5px] max-w-2xl">
-          Add what data you have (files, database DDL, logical models of other systems) and, if you have them, how the data is used (reports, SQL, dashboards). The Kimball architect designs the logical model from all of it. You then generate physical models for each platform.
+          Add what data you have (files, database DDL, logical models of other systems) and, if you have them, how the data is used (reports, SQL, dashboards). On the model page you then generate the logical model from all of it, and after that a physical model for each platform.
         </p>
         <div className="grid sm:grid-cols-2 gap-3">
           <label className="block"><span className="eyebrow">Model name</span><Input data-testid="input-model-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Order management" className="mt-1 h-8" /></label>
@@ -166,11 +154,10 @@ export default function ModelNew() {
           <span className="eyebrow">Or paste DDL · added as a source</span>
           <Textarea data-testid="input-ddl" value={ddl} onChange={(e) => setDdl(e.target.value)} spellCheck={false} placeholder={"CREATE TABLE customer (\n  customer_id INTEGER PRIMARY KEY,\n  email VARCHAR(255) NOT NULL\n);"} className="mt-1 font-mono text-[12px] min-h-[160px] bg-card" />
         </label>
-        <label className="block"><span className="eyebrow">Guidance for the architect · optional</span><Textarea data-testid="input-design-instructions" value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={2} placeholder="e.g. focus on sales and returns; keep customer history (SCD2)" className="mt-1 text-[12.5px]" /></label>
         {error && <div className="text-destructive text-[12px]" data-testid="text-create-error">{error}</div>}
         <div className="flex items-center gap-3">
           <Btn variant="primary" className="h-8" onClick={() => void create(false)} data-testid="button-create-model">
-            Create and design <ArrowRight className="w-3.5 h-3.5" />
+            Create and read files <ArrowRight className="w-3.5 h-3.5" />
           </Btn>
           <button onClick={() => void create(true)} className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground hover:text-foreground" data-testid="button-create-blank">
             <Square className="w-3.5 h-3.5" /> Start blank instead (add sources later)

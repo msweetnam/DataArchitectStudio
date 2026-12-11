@@ -13,10 +13,11 @@ import {
   PullCompareChangesResponse,
   UndoCompareBatchBody,
   UndoCompareBatchResponse,
+  UpdatePhysicalFromLogicalResponse,
 } from "@workspace/api-zod";
 import { getDiagramRow, serializeChange } from "../lib/modelStore";
 import { compareDiagrams, setIgnored, setPair, CompareError } from "../lib/compare";
-import { pushPreview, pushApply, pull, undoBatch, type SyncResult } from "../lib/sync";
+import { pushPreview, pushApply, pull, undoBatch, startUpdateFromLogical, UpdateBusyError, type SyncResult } from "../lib/sync";
 import type { AiOp } from "../lib/architect";
 import { loadTarget } from "../lib/architect";
 import { AiNotConfiguredError, describeAiError } from "../lib/ai";
@@ -46,11 +47,14 @@ function syncJson(r: SyncResult) {
 function handle(fn: (id: number, req: Request, res: Response) => Promise<void>) {
   return async (req: Request, res: Response): Promise<void> => {
     const id = intParam(req, "diagramId");
-    if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
+    const row = id ? await getDiagramRow(id) : null;
+    if (!id || !row) return fail(res, 404, "Diagram not found");
+    if (row.status === "updating" && req.method !== "GET") return fail(res, 409, "The architect is updating this physical model from the logical model. Try again when it finishes.");
     try {
       await fn(id, req, res);
     } catch (err) {
       if (err instanceof CompareError) return fail(res, 400, err.message);
+      if (err instanceof UpdateBusyError) return fail(res, 409, err.message);
       req.log.error({ err }, "Compare request failed");
       fail(res, err instanceof AiNotConfiguredError ? 400 : 500, describeAiError(err));
     }
@@ -81,6 +85,13 @@ router.post(
     if (!input) return;
     await setPair(id, input);
     res.json(SetComparePairResponse.parse(await payload(id)));
+  }),
+);
+
+router.post(
+  "/diagrams/:diagramId/update-from-logical",
+  handle(async (id, _req, res) => {
+    res.json(UpdatePhysicalFromLogicalResponse.parse(await startUpdateFromLogical(id)));
   }),
 );
 

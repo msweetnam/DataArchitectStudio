@@ -166,7 +166,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DiagramSummary" }
         "400":
-          description: Invalid request (e.g. AI provider not configured)
+          description: Invalid request (e.g. AI provider not configured, or no logical model yet)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: A physical model for this platform and architecture already exists (update it instead), or the logical model is being designed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/update-from-logical:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: updatePhysicalFromLogical
+      tags: [compare]
+      summary: Bring every logical change not yet in this physical model into it through its target architect. Runs in the background (status "updating"); poll the diagram.
+      responses:
+        "200":
+          description: Started, or nothing to update
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PhysicalUpdateStart" }
+        "400":
+          description: Not possible (not a physical model, AI not configured)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Busy
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -2306,7 +2338,16 @@ components:
       type: object
       properties:
         instructions: { type: string }
-        replace: { type: boolean }
+        replace: { type: boolean, description: Redesign from scratch, replacing the current logical model }
+        update: { type: boolean, description: When a design exists, work in only what is new in the sources and demand }
+
+    PhysicalUpdateStart:
+      type: object
+      required: [started, message, changes]
+      properties:
+        started: { type: boolean }
+        message: { type: string }
+        changes: { type: integer, description: Logical differences being brought in }
 
     AssumptionRevision:
       type: object
@@ -2495,9 +2536,16 @@ components:
 
     DesignView:
       type: object
-      required: [modelId, diagramId, status, statusMessage, summary, designedAt, processes, tables, busMatrix, assumptions, coverage, problems, proposals, sourceTables, links]
+      required: [modelId, diagramId, status, statusMessage, summary, designedAt, processes, tables, busMatrix, assumptions, coverage, problems, proposals, sourceTables, links, pending]
       properties:
         modelId: { type: integer }
+        pending:
+          type: object
+          description: Source fields and demand items added since the design that it does not yet cover (0 before a design exists)
+          required: [fields, items]
+          properties:
+            fields: { type: integer }
+            items: { type: integer }
         diagramId: { type: ["integer", "null"] }
         status: { type: string }
         statusMessage: { type: ["string", "null"] }
@@ -2711,7 +2759,7 @@ components:
         name: { type: string }
         status:
           type: string
-          enum: [ready, converting, failed, cancelled]
+          enum: [ready, converting, updating, failed, cancelled]
         statusMessage: { type: ["string", "null"] }
         createdAt: { type: string, format: date-time }
         entityCount: { type: integer }

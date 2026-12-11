@@ -378,7 +378,7 @@ export default function DesignPage() {
       {!designed ? (
         <div className="flex-1 overflow-y-auto p-6">
           <div className="max-w-[720px] border bg-card rounded-sm p-5 space-y-3">
-            <h2 className="font-semibold text-[16px] flex items-center gap-2"><Sparkles className="w-4 h-4 text-primary" /> Have the architect design the target</h2>
+            <h2 className="font-semibold text-[16px] flex items-center gap-2"><Sparkles className="w-4 h-4 text-primary" /> Generate the logical model</h2>
             <p className="text-[12.5px] text-muted-foreground">
               The architect reads every source and every demand file together, works out the business processes, and proposes facts with their grain, shared (conformed) dimensions and a bus matrix. Each table and column records where it comes from; each demand item is served or listed as left out. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.
             </p>
@@ -391,7 +391,7 @@ export default function DesignPage() {
               </div>
             ) : (
               <Btn variant="primary" className="h-8" disabled={busy} onClick={() => (hasTables ? setConfirmReplace(true) : start(false))} data-testid="button-start-design">
-                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} Design the target
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} Generate logical model
               </Btn>
             )}
           </div>

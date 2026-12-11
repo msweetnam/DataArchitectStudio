@@ -3,8 +3,8 @@
  * selected compare items. Every change goes through the normal change log, and each batch records the sync marks
  * it replaced so undoing the batch brings the differences back.
  */
-import { eq } from "drizzle-orm";
-import { db, entitiesTable, attributesTable, constraintsTable, type ChangeRow, type AttributeRow, type SyncBatch } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
+import { db, diagramsTable, entitiesTable, attributesTable, constraintsTable, type ChangeRow, type AttributeRow, type SyncBatch } from "@workspace/db";
 import {
   getDiagramRow,
   createEntity,
@@ -35,6 +35,7 @@ import {
   TABLE_PREFIX,
   AUDIT_RE,
   CompareError,
+  clearOutOfSyncCache,
   type CompareResult,
   type DiffItem,
   type CompareContext,
@@ -583,3 +584,45 @@ export async function pull(physicalDiagramId: number, keys: string[]): Promise<S
   await runLint(ctx.logicalRow, null);
   return { diagramId: L, changes, errors };
 }
+
+// ---------------- update from the logical model ----------------
+
+/** Differences that come from the logical model and are not yet in the physical model (what the out-of-sync count counts). */
+export function logicalChanges(items: DiffItem[]): DiffItem[] {
+  return items.filter((i) => !i.expected && !i.ignored && (i.origin === "logical" || i.origin === "both"));
+}
+
+async function setDiagramStatus(id: number, status: string, statusMessage: string | null, onlyIf?: string) {
+  const where = onlyIf ? and(eq(diagramsTable.id, id), eq(diagramsTable.status, onlyIf)) : eq(diagramsTable.id, id);
+  await db.update(diagramsTable).set({ status, statusMessage }).where(where);
+  clearOutOfSyncCache(id);
+}
+
+/**
+ * "Generate physical" for a platform that already has a physical model: push every logical change it does not have yet
+ * through its target architect, in the background. The diagram is "updating" meanwhile.
+ */
+export async function startUpdateFromLogical(physicalDiagramId: number): Promise<{ started: boolean; message: string; changes: number }> {
+  const row = await getDiagramRow(physicalDiagramId);
+  if (!row) throw new CompareError("Diagram not found");
+  if (row.status === "updating" || row.status === "converting") throw new UpdateBusyError("The architect is already working on this physical model.");
+  if (row.status !== "ready") throw new CompareError("This physical model did not finish. Delete it and generate it again.");
+  const cmp = await compareDiagrams(physicalDiagramId);
+  const items = logicalChanges(cmp.items);
+  if (!items.length) return { started: false, message: "This physical model already has every change from the logical model.", changes: 0 };
+  const keys = items.map((i) => i.key);
+  await setDiagramStatus(physicalDiagramId, "updating", `Bringing in ${keys.length} change${keys.length === 1 ? "" : "s"} from the logical model`);
+  void (async () => {
+    try {
+      const preview = await pushPreview(physicalDiagramId, keys);
+      const r = await pushApply(physicalDiagramId, { keys, operations: preview.operations.map((o) => o.op), decisions: preview.decisions, findings: preview.findings, reply: preview.reply });
+      await setDiagramStatus(physicalDiagramId, "ready", r.errors.length ? `Updated from the logical model; some changes could not be applied: ${r.errors.join("; ")}` : null, "updating");
+    } catch (err) {
+      const { describeAiError } = await import("./ai");
+      await setDiagramStatus(physicalDiagramId, "ready", `The update from the logical model failed: ${describeAiError(err)}`, "updating");
+    }
+  })();
+  return { started: true, message: `The architect is bringing ${keys.length} logical change${keys.length === 1 ? "" : "s"} into this physical model.`, changes: keys.length };
+}
+
+export class UpdateBusyError extends Error {}
