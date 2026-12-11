@@ -3,7 +3,7 @@ import { ChevronRight, Plus, Trash2, Table2, GitBranch, Search, Layers, Shapes, 
 import type { Entity, Relationship } from "@workspace/api-client-react";
 import { useWb } from "./ctx";
 import { submodelTree, LAYER_DOT, MoveTargets } from "./selection";
-import { ManualRowBadge } from "./manual-marks";
+import { ManualRowBadge, onlyReplaced } from "./manual-marks";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 function Rename({ value, onCommit, onDone, testId }: { value: string; onCommit: (v: string) => void; onDone: () => void; testId: string }) {
@@ -158,7 +158,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
                 ) : (
                   <span className="truncate flex-1">{e.name}</span>
                 )}
-                {mm && <ManualRowBadge mark={mm} entityId={e.id} selected={sel} />}
+                {mm && !onlyReplaced(mm) && <ManualRowBadge mark={mm} entityId={e.id} selected={sel} />}
                 {!!fc && <span className={`font-mono text-[9.5px] ${sel ? "" : "text-primary"}`}>{fc}</span>}
                 <button className="opacity-0 group-hover:opacity-100 hover:text-primary" title="Add attribute" onClick={(ev) => { ev.stopPropagation(); setOpen((s) => new Set(s).add(e.id)); ops.createAttribute(e.id, { name: `new_column_${e.attributes.length + 1}`, dataType: isPhysical ? "varchar(100)" : "String(100)", nullable: true, ordinal: e.attributes.length + 1 }, (id) => { select({ type: "attribute", id, entityId: e.id }); setRenaming(`a${id}`); }); }} data-testid={`button-tree-add-attr-${e.id}`}><Plus className="w-3 h-3" /></button>
                 <button className="opacity-0 group-hover:opacity-100 hover:text-destructive" title="Delete" onClick={(ev) => { ev.stopPropagation(); confirm(`Delete ${e.name} and its relationships?`, () => ops.deleteEntity(e.id, () => select(null))); }} data-testid={`button-tree-delete-entity-${e.id}`}><Trash2 className="w-3 h-3" /></button>

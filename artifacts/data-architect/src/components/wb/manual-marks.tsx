@@ -14,6 +14,8 @@ export type ManualMark = {
   locked: boolean;
   /** Open conflicts: a source disagrees and the user has not chosen yet. */
   open: number;
+  /** Changes the user handed to the sources (Use source / unlocked): the source's value is in the model now. */
+  replaced: ManualChange[];
 };
 export type ManualMarks = { byEntity: Map<number, ManualMark>; byAttr: Map<number, ManualMark> };
 
@@ -22,8 +24,10 @@ export const EMPTY_MARKS: ManualMarks = { byEntity: new Map(), byAttr: new Map()
 const AMBER = "hsl(var(--amber))";
 
 function add(m: Map<number, ManualMark>, id: number, e: ManualChange | null, c: ManualConflict | null) {
-  const cur = m.get(id) ?? { entries: [], conflicts: [], locked: false, open: 0 };
-  if (e && !cur.entries.includes(e)) {
+  const cur = m.get(id) ?? { entries: [], conflicts: [], locked: false, open: 0, replaced: [] };
+  if (e && e.status === "replaced") {
+    if (!cur.replaced.includes(e)) cur.replaced.push(e);
+  } else if (e && !cur.entries.includes(e)) {
     cur.entries.push(e);
     if (e.locked) cur.locked = true;
   }
@@ -34,14 +38,19 @@ function add(m: Map<number, ManualMark>, id: number, e: ManualChange | null, c: 
   m.set(id, cur);
 }
 
-/** Group the model's active manual changes (and their conflicts) by table and column, for one diagram. */
+/** True when the only thing on this table or column is a change the user handed to the sources. */
+export function onlyReplaced(m: ManualMark) {
+  return m.entries.length === 0 && m.conflicts.length === 0 && m.replaced.length > 0;
+}
+
+/** Group the model's manual changes (active, and those handed to the sources) and their conflicts by table and column, for one diagram. */
 export function buildManualMarks(v: ManualChanges | undefined, diagramId: number): ManualMarks {
   if (!v) return EMPTY_MARKS;
   const byEntity = new Map<number, ManualMark>();
   const byAttr = new Map<number, ManualMark>();
   const mine = new Map(v.entries.filter((e) => e.diagramId === diagramId).map((e) => [e.id, e]));
   for (const e of mine.values()) {
-    if (e.status !== "active") continue;
+    if (e.status !== "active" && e.status !== "replaced") continue;
     if (e.entityId) add(byEntity, e.entityId, e, null);
     if (e.attributeId) add(byAttr, e.attributeId, e, null);
   }
@@ -56,29 +65,38 @@ export function buildManualMarks(v: ManualChanges | undefined, diagramId: number
   return { byEntity, byAttr };
 }
 
-/** Lock marker for a table or column; amber when a source disagrees. Click opens the changes and conflicts. */
+/**
+ * Lock marker for a table or column; amber when a source disagrees. Click opens the changes and conflicts.
+ * When the only change here was handed to the sources, the marker is a muted, dashed open lock.
+ */
 export function ManualMarker({ mark, entityId, attributeId, label }: { mark: ManualMark; entityId: number; attributeId?: number; label: string }) {
   const { modelId } = useWb();
   const a = useManualActions(modelId);
   const [open, setOpen] = useState(false);
   const amber = mark.open > 0;
+  const handed = onlyReplaced(mark);
   const Icon = mark.locked ? Lock : LockOpen;
   const tip = amber
     ? `${mark.open} ${mark.open === 1 ? "source disagrees" : "sources disagree"} with your change. Click to choose.`
-    : mark.locked
-      ? "You changed this yourself. Locked: your change wins over the sources."
-      : "You changed this yourself. Unlocked: the sources decide.";
+    : handed
+      ? "You handed your change to the sources. Click to make yours win again."
+      : mark.locked
+        ? "You changed this yourself. Locked: your change wins over the sources."
+        : "You changed this yourself. Unlocked: the sources decide.";
   const testId = attributeId ? `manual-mark-attr-${attributeId}` : `manual-mark-entity-${entityId}`;
+  const color = amber ? AMBER : handed ? "hsl(var(--muted-foreground) / 0.75)" : "hsl(var(--primary))";
+  const border = attributeId ? undefined : amber ? AMBER : handed ? "hsl(var(--muted-foreground) / 0.45)" : "hsl(var(--primary) / 0.45)";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`nodrag nopan inline-flex items-center gap-0.5 font-mono text-[9px] font-semibold leading-none rounded-[2px] ${attributeId ? "px-0" : "px-0.5 h-4 border"}`}
-          style={{ color: amber ? AMBER : "hsl(var(--primary))", borderColor: attributeId ? undefined : amber ? AMBER : "hsl(var(--primary) / 0.45)", background: amber && !attributeId ? "hsl(var(--amber) / 0.12)" : undefined }}
+          className={`nodrag nopan inline-flex items-center gap-0.5 font-mono text-[9px] font-semibold leading-none rounded-[2px] ${attributeId ? "px-0" : "px-0.5 h-4 border"} ${handed && !attributeId ? "border-dashed" : ""}`}
+          style={{ color, borderColor: border, background: amber && !attributeId ? "hsl(var(--amber) / 0.12)" : undefined }}
           title={tip}
           data-testid={testId}
           data-state-amber={amber ? "true" : "false"}
+          data-state-replaced={handed ? "true" : "false"}
           onClick={(ev) => ev.stopPropagation()}
           onDoubleClick={(ev) => ev.stopPropagation()}
         >
@@ -112,7 +130,13 @@ function ManualChangesList({ mark, entityId, attributeId, label, a, testPrefix =
       <div className="flex items-center gap-2 px-3 py-2 border-b">
         <div className="min-w-0 flex-1">
           <div className="font-medium text-[12.5px]">Your changes · <span className="font-mono">{label}</span></div>
-          <div className="text-[11px] text-muted-foreground">{tableLocked ? "Locked: your changes win when a source disagrees." : "Some changes are unlocked: the sources decide for those."}</div>
+          <div className="text-[11px] text-muted-foreground">
+            {mark.entries.length === 0
+              ? "You handed these changes to the sources. Make yours win to restore your value."
+              : tableLocked
+                ? "Locked: your changes win when a source disagrees."
+                : "Some changes are unlocked: the sources decide for those."}
+          </div>
         </div>
         {!attributeId && mark.entries.length > 0 && (
           <button
@@ -149,6 +173,26 @@ function ManualChangesList({ mark, entityId, attributeId, label, a, testPrefix =
           </div>
         ))}
       </div>
+      {mark.replaced.length > 0 && (
+        <div className="border-t" data-testid={`${testPrefix}manual-mark-replaced`}>
+          <div className="px-3 pt-1.5 pb-0.5 text-[10.5px] uppercase tracking-wider text-muted-foreground">Handed to the sources</div>
+          {mark.replaced.map((e) => (
+            <div key={e.id} className="flex items-center gap-2 px-3 py-1" data-testid={`${testPrefix}manual-mark-replaced-${e.id}`}>
+              <LockOpen className="w-2.5 h-2.5 shrink-0 text-muted-foreground" />
+              <span className="flex-1 min-w-0 truncate text-muted-foreground line-through decoration-muted-foreground/50" title={`${e.summary} (the source's value is used now)`}>{e.summary}</span>
+              <button
+                className="h-5 px-1 rounded-[2px] border border-primary/50 text-primary text-[10.5px] inline-flex items-center gap-1 shrink-0 hover:bg-primary/5 disabled:opacity-40"
+                disabled={a.busy}
+                onClick={() => a.lock(e.id, true)}
+                title="Lock it again: put your value back and let it win over the sources"
+                data-testid={`${testPrefix}button-manual-mark-relock-${e.id}`}
+              >
+                <Lock className="w-2.5 h-2.5" /> Make mine win again
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }
@@ -158,13 +202,14 @@ export function ManualChangesSection({ entityId, attributeId, label }: { entityI
   const { modelId, manual } = useWb();
   const a = useManualActions(modelId);
   const mark = attributeId ? manual.byAttr.get(attributeId) : manual.byEntity.get(entityId);
-  if (!mark || (mark.entries.length === 0 && mark.conflicts.length === 0)) return null;
+  if (!mark || (mark.entries.length === 0 && mark.conflicts.length === 0 && mark.replaced.length === 0)) return null;
   const amber = mark.open > 0;
   return (
     <div className="pt-2" data-testid={attributeId ? `prop-manual-attr-${attributeId}` : `prop-manual-entity-${entityId}`}>
       <div className="eyebrow mb-1 flex items-center gap-1">
         {mark.locked ? <Lock className="w-3 h-3" /> : <LockOpen className="w-3 h-3" />}
         Your changes
+        {onlyReplaced(mark) && <span className="normal-case tracking-normal text-muted-foreground">· handed to the sources</span>}
         {amber && <span className="normal-case tracking-normal font-mono" style={{ color: AMBER }}>· {mark.open} to review</span>}
       </div>
       <div className="border rounded-[2px] bg-card text-[12px]" style={amber ? { borderColor: AMBER } : undefined}>
