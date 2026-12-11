@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
-import { ArrowLeft, FileUp, Loader2, RefreshCw, Trash2, AlertTriangle, Pencil, ChevronDown, ChevronRight, X } from "lucide-react";
+import { ArrowLeft, FileCode, FileUp, Loader2, RefreshCw, Trash2, AlertTriangle, Pencil, ChevronDown, ChevronRight, X } from "lucide-react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useListSources, getListSourcesQueryKey, useGetModel, getGetModelQueryKey } from "@workspace/api-client-react";
 import type { SourceFile, SourceTable, SourceLink, SourcesView } from "@workspace/api-client-react";
@@ -12,8 +12,10 @@ import { ACCEPT, bytes, KIND_LABEL } from "@/components/sources/upload";
 import { StructurePill, LinkStatusPill, Confidence } from "@/components/sources/bits";
 import { FieldDialog, TableRenameDialog, LinkPanel, RereadDialog, RemoveDialog } from "@/components/sources/dialogs";
 import { SourcesDiagram } from "@/components/sources/diagram";
+import { FromDemandPill } from "@/components/demand/bits";
+import { ScriptDialog } from "@/components/demand/script";
 
-function FileHeader({ f, onReread, onRemove }: { f: SourceFile; onReread: () => void; onRemove: () => void }) {
+function FileHeader({ f, onReread, onRemove, onScript }: { f: SourceFile; onReread: () => void; onRemove: () => void; onScript: () => void }) {
   const [showProblems, setShowProblems] = useState(false);
   const partial = f.bytesRead < f.bytesTotal;
   return (
@@ -22,17 +24,21 @@ function FileHeader({ f, onReread, onRemove }: { f: SourceFile; onReread: () => 
         <span className="font-semibold">{f.fileName}</span>
         {f.version > 1 && <span className="font-mono text-[10px] text-muted-foreground">v{f.version}</span>}
         <span className="font-mono text-[10.5px] text-muted-foreground">{KIND_LABEL[f.kind]}{f.format ? ` · ${f.format}` : ""}</span>
-        <StructurePill s={f.structure} />
+        {f.origin === "demand" ? <FromDemandPill /> : <StructurePill s={f.structure} />}
         <span className="ml-auto flex items-center gap-1">
+          {f.origin === "demand" ? (
+            <Btn variant="ghost" className="h-6 px-2 text-[11.5px]" onClick={onScript} data-testid={`button-script-${f.id}`}><FileCode className="w-3 h-3" /> View script</Btn>
+          ) : (<>
           <Btn variant="ghost" className="h-6 px-2 text-[11.5px]" onClick={onReread} data-testid={`button-reread-${f.id}`}><RefreshCw className="w-3 h-3" /> Re-read</Btn>
           <Btn variant="ghost" className="h-6 px-2 text-[11.5px] hover:text-destructive" onClick={onRemove} data-testid={`button-remove-source-${f.id}`}><Trash2 className="w-3 h-3" /> Remove</Btn>
+          </>)}
         </span>
       </div>
       <div className="text-[11.5px] text-muted-foreground mt-0.5" data-testid={`text-read-${f.id}`}>
-        {partial
+        {f.origin === "demand" ? `Inferred from how demand files use the data, starting with ${f.demandFileName ?? "a demand file"}. Add the real file as a source and it takes over.` : partial
           ? `Read the first ${bytes(f.bytesRead)} of ${bytes(f.bytesTotal)} (${Math.max(1, Math.round((f.bytesRead / f.bytesTotal) * 100))}%)`
           : `Read all ${bytes(f.bytesTotal)}`}
-        {f.rowsRead > 0 && ` · ${f.rowsRead.toLocaleString()} rows profiled`}
+        {f.origin !== "demand" && f.rowsRead > 0 && ` · ${f.rowsRead.toLocaleString()} rows profiled`}
         {f.problemCount > 0 && (
           <button className="ml-2 text-[hsl(var(--amber))] inline-flex items-center gap-1 hover:underline" onClick={() => setShowProblems((s) => !s)} data-testid={`button-problems-${f.id}`}>
             <AlertTriangle className="w-3 h-3" /> {f.problemCount} {f.problemCount === 1 ? "thing" : "things"} could not be read
@@ -63,6 +69,9 @@ function TableBlock({ t, view, onField, onRename, onLink }: { t: SourceTable; vi
         <button onClick={onRename} className="text-muted-foreground hover:text-foreground" title="Rename"><Pencil className="w-3 h-3" /></button>
         {parent && <span className="text-[11px] text-muted-foreground">nested in {parent.name}</span>}
         {t.path && <span className="font-mono text-[10px] text-muted-foreground truncate">{t.path}</span>}
+        {t.demandFiles.length > 0 && <span className="text-[11px] text-muted-foreground truncate" data-testid={`text-demand-files-${t.id}`}>used by {t.demandFiles.map((d) => d.fileName).join(", ")}</span>}
+        {t.replacedByName && <span className="text-[11px] text-[hsl(var(--amber))]">partly taken over by {t.replacedByName}</span>}
+        {t.keptApartFrom && <span className="text-[11px] text-[hsl(var(--amber))]">kept apart from {t.keptApartFrom}</span>}
         <span className="ml-auto font-mono text-[10.5px] text-muted-foreground">{t.fields.length} fields{t.rowCount !== null ? ` · ${t.rowCount.toLocaleString()} rows` : ""}</span>
       </div>
       {open && (
@@ -75,7 +84,7 @@ function TableBlock({ t, view, onField, onRename, onLink }: { t: SourceTable; vi
             const s = f.stats;
             return (
               <div key={f.id} onClick={() => onField(f.id)} className="grid grid-cols-[minmax(120px,1.2fr)_minmax(90px,1fr)_minmax(90px,1fr)_50px_40px_80px_minmax(120px,1.5fr)_minmax(110px,1fr)] gap-2 items-center px-3 pl-9 py-[3px] text-[12px] hover:bg-secondary/60 cursor-pointer" data-testid={`row-source-field-${f.id}`}>
-                <span className="truncate font-medium">{f.name}{f.corrected.length > 0 && <span className="ml-1 font-mono text-[9px] uppercase text-primary" title={`You corrected: ${f.corrected.join(", ")}`}>fixed</span>}</span>
+                <span className="truncate font-medium" title={f.demandFiles.length ? `Used by ${f.demandFiles.map((d) => d.fileName).join(", ")}` : undefined}>{f.name}{f.corrected.length > 0 && <span className="ml-1 font-mono text-[9px] uppercase text-primary" title={`You corrected: ${f.corrected.join(", ")}`}>fixed</span>}</span>
                 <span className="font-mono text-[11px] truncate text-muted-foreground" title={f.typeOrigin === "declared" ? "Declared by the source" : "Worked out from the data"}>{f.sourceType}</span>
                 <span className="font-mono text-[11px] truncate">{f.logicalType}</span>
                 <span className="font-mono text-[11px]" title={s ? `${s.empty} of ${s.values} empty` : undefined}>{f.nullable ? "yes" : "no"}</span>
@@ -113,6 +122,7 @@ export default function SourcesPage() {
   const [linkSel, setLinkSel] = useState<number | null>(null);
   const [rereading, setRereading] = useState<number | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
+  const [script, setScript] = useState<number | null>(null);
   const { add, pending, busy, clearErrors } = useAddSources(id);
   const drop = useDropFiles(add);
   const input = useRef<HTMLInputElement>(null);
@@ -164,7 +174,7 @@ export default function SourcesPage() {
             <div className="h-full overflow-y-auto scroll-thin p-6 space-y-4">
               {ordered.map((f) => (
                 <section key={f.id} className={`border bg-card rounded-sm ${f.id === focusFile ? "ring-1 ring-primary/40" : ""}`} data-testid={`section-source-${f.id}`}>
-                  <FileHeader f={f} onReread={() => setRereading(f.id)} onRemove={() => setRemoving(f.id)} />
+                  <FileHeader f={f} onReread={() => setRereading(f.id)} onRemove={() => setRemoving(f.id)} onScript={() => setScript(f.id)} />
                   {v.tables.filter((t) => t.sourceFileId === f.id).map((t) => (
                     <TableBlock key={t.id} t={t} view={v} onField={(fid) => setFieldSel({ tableId: t.id, fieldId: fid })} onRename={() => setRenaming(t.id)} onLink={setLinkSel} />
                   ))}
@@ -189,6 +199,7 @@ export default function SourcesPage() {
       {selTable && <FieldDialog modelId={id} table={selTable} field={selField} onClose={() => setFieldSel(null)} />}
       <TableRenameDialog modelId={id} table={v.tables.find((t) => t.id === renaming) ?? null} onClose={() => setRenaming(null)} />
       <RereadDialog modelId={id} file={v.files.find((f) => f.id === rereading) ?? null} onClose={() => setRereading(null)} />
+      <ScriptDialog sourceId={script} onClose={() => setScript(null)} />
       <RemoveDialog modelId={id} file={v.files.find((f) => f.id === removing) ?? null} onClose={() => setRemoving(null)} onRemoved={() => setLinkSel(null)} />
     </div>
   );

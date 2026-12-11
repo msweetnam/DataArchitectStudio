@@ -1,0 +1,5 @@
+ledger_id,product_id,supplier_code,unit_cost,posted_on
+1,10,SUP-A,12.40,2024-01-02
+2,11,SUP-B,7.10,2024-01-03
+3,12,SUP-A,15.95,2024-01-09
+4,13,SUP-C,9.30,2024-02-01

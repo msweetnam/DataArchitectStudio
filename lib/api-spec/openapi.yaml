@@ -16,6 +16,7 @@ tags:
   - name: settings
   - name: compare
   - name: sources
+  - name: demand
 paths:
   /healthz:
     get:
@@ -1351,6 +1352,185 @@ paths:
         "204":
           description: Deleted
 
+  /sources/{sourceId}/script:
+    parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getSourceScript
+      tags: [demand]
+      summary: The DDL script of a source built from demand.
+      responses:
+        "200":
+          description: Script
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceScript" }
+
+  /models/{modelId}/demand:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listDemand
+      tags: [demand]
+      summary: The model's demand files, items (each once, most used first), assumptions, gaps and unused source data.
+      responses:
+        "200":
+          description: Demand
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DemandView" }
+    post:
+      operationId: addDemand
+      tags: [demand]
+      summary: Add one file as demand. The body is the file's bytes; the query string carries fileName and totalBytes.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The new demand file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DemandAddResult" }
+        "400":
+          description: Unsupported file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /demand-files/{demandFileId}:
+    parameters:
+      - name: demandFileId
+        in: path
+        required: true
+        schema: { type: integer }
+    delete:
+      operationId: removeDemandFile
+      tags: [demand]
+      summary: Remove a demand file. It can be restored (undo).
+      responses:
+        "204":
+          description: Removed
+
+  /demand-files/{demandFileId}/restore:
+    parameters:
+      - name: demandFileId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: restoreDemandFile
+      tags: [demand]
+      responses:
+        "204":
+          description: Restored
+
+  /demand-items/{itemId}:
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateDemandItem
+      tags: [demand]
+      summary: Rename, mark as important, remove or restore a demand item.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DemandItemUpdate" }
+      responses:
+        "204":
+          description: Updated
+
+  /demand-items/{itemId}/merge:
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: mergeDemandItems
+      tags: [demand]
+      summary: Merge other items into this one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DemandMergeInput" }
+      responses:
+        "204":
+          description: Merged
+
+  /demand-items/{itemId}/split:
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: splitDemandItem
+      tags: [demand]
+      summary: Split some references off into a new item.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DemandSplitInput" }
+      responses:
+        "201":
+          description: The new item
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdResult" }
+
+  /demand-bindings/{bindingId}:
+    parameters:
+      - name: bindingId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateDemandBinding
+      tags: [demand]
+      summary: Point a demand item at another source field, or confirm the app's match.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DemandBindingUpdate" }
+      responses:
+        "204":
+          description: Updated
+
+  /source-tables/{tableId}/takeover:
+    parameters:
+      - name: tableId
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      operationId: setSourceTakeover
+      tags: [demand]
+      summary: For a table built from demand, use the real table with the same name (or keep them apart).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TakeoverUpdate" }
+      responses:
+        "204":
+          description: Updated
+
 components:
   schemas:
     SourceProblem:
@@ -1386,7 +1566,7 @@ components:
 
     SourceFile:
       type: object
-      required: [id, modelId, name, fileName, kind, format, structure, bytesTotal, bytesRead, rowsRead, problems, problemCount, version, tableCount, createdAt, updatedAt]
+      required: [id, modelId, name, fileName, kind, format, structure, bytesTotal, bytesRead, rowsRead, problems, problemCount, version, origin, tableCount, createdAt, updatedAt]
       properties:
         id: { type: integer }
         modelId: { type: integer }
@@ -1401,13 +1581,22 @@ components:
         problems: { type: array, items: { $ref: "#/components/schemas/SourceProblem" } }
         problemCount: { type: integer }
         version: { type: integer }
+        origin: { type: string, enum: [file, demand], description: "file: read from a real file; demand: built from how demand files use the data" }
+        demandFileName: { type: ["string", "null"], description: "For a source built from demand: the demand file it was first built from" }
         tableCount: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
+    DemandFileRef:
+      type: object
+      required: [id, fileName]
+      properties:
+        id: { type: integer }
+        fileName: { type: string }
+
     SourceField:
       type: object
-      required: [id, sourceTableId, name, ordinal, sourceType, typeOrigin, logicalType, nullable, isKey, confidence, confidenceNote, samples, stats, definition, corrected]
+      required: [id, sourceTableId, name, ordinal, sourceType, typeOrigin, logicalType, nullable, isKey, confidence, confidenceNote, samples, stats, definition, corrected, demandFiles]
       properties:
         id: { type: integer }
         sourceTableId: { type: integer }
@@ -1427,10 +1616,11 @@ components:
             - { type: "null" }
         definition: { type: string }
         corrected: { type: array, items: { type: string } }
+        demandFiles: { type: array, items: { $ref: "#/components/schemas/DemandFileRef" }, description: "Demand files that use this field (fields built from demand)" }
 
     SourceTable:
       type: object
-      required: [id, sourceFileId, name, schemaName, path, parentTableId, definition, structure, rowCount, keys, corrected, fields]
+      required: [id, sourceFileId, name, schemaName, path, parentTableId, definition, structure, rowCount, keys, corrected, fields, demandFiles, replacedByTableId, replacedByName, keptApartFrom]
       properties:
         id: { type: integer }
         sourceFileId: { type: integer }
@@ -1444,6 +1634,10 @@ components:
         keys: { type: array, items: { $ref: "#/components/schemas/SourceKey" } }
         corrected: { type: array, items: { type: string } }
         fields: { type: array, items: { $ref: "#/components/schemas/SourceField" } }
+        demandFiles: { type: array, items: { $ref: "#/components/schemas/DemandFileRef" } }
+        replacedByTableId: { type: ["integer", "null"], description: "A real table that took over this table built from demand" }
+        replacedByName: { type: ["string", "null"] }
+        keptApartFrom: { type: ["string", "null"], description: "A real table with the same name the user chose not to use" }
 
     SourceLink:
       type: object
@@ -1456,7 +1650,7 @@ components:
         parentFieldIds: { type: array, items: { type: integer } }
         childTableName: { type: string }
         parentTableName: { type: string }
-        origin: { type: string, enum: [declared, nested, suggested, user] }
+        origin: { type: string, enum: [declared, nested, suggested, user, demand] }
         status: { type: string, enum: [suggested, confirmed, rejected] }
         decidedBy: { type: string, enum: [app, user] }
         score: { type: number }
@@ -1557,6 +1751,184 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [suggested, confirmed, rejected] }
+
+    SourceScript:
+      type: object
+      required: [fileName, script]
+      properties:
+        fileName: { type: string }
+        script: { type: string }
+
+    DemandFile:
+      type: object
+      required: [id, name, fileName, kind, format, readBy, summary, bytesTotal, problems, problemCount, itemCount, tables, createdAt]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        fileName: { type: string }
+        kind: { type: string, enum: [sql, report, bi, document] }
+        format: { type: ["string", "null"] }
+        readBy: { type: string, enum: [parsed, ai] }
+        summary: { type: string }
+        bytesTotal: { type: integer }
+        problems: { type: array, items: { $ref: "#/components/schemas/SourceProblem" } }
+        problemCount: { type: integer }
+        itemCount: { type: integer }
+        tables: { type: array, items: { type: string } }
+        createdAt: { type: string, format: date-time }
+
+    DemandRef:
+      type: object
+      required: [id, demandFileId, fileName, place, text, role, detail]
+      properties:
+        id: { type: integer }
+        demandFileId: { type: integer }
+        fileName: { type: string }
+        place: { type: string }
+        text: { type: string }
+        role: { type: ["string", "null"] }
+        detail: { type: string }
+
+    DemandFieldOption:
+      type: object
+      required: [fieldId, label, sourceName]
+      properties:
+        fieldId: { type: integer }
+        label: { type: string }
+        sourceName: { type: string }
+
+    DemandBinding:
+      type: object
+      required: [id, sourceFieldId, fieldName, tableId, tableName, sourceFileId, sourceFileName, fromDemand, logicalType, asNamed, match, confidence, note, movedFromDemand, alternatives, problem]
+      properties:
+        id: { type: integer }
+        sourceFieldId: { type: integer }
+        fieldName: { type: string }
+        tableId: { type: ["integer", "null"] }
+        tableName: { type: string }
+        sourceFileId: { type: ["integer", "null"] }
+        sourceFileName: { type: string }
+        fromDemand: { type: boolean }
+        logicalType: { type: string }
+        asNamed: { type: string }
+        match: { type: string, enum: [exact, close, assumed, demand, user] }
+        confidence: { type: number }
+        note: { type: string }
+        movedFromDemand: { type: boolean }
+        alternatives: { type: array, items: { $ref: "#/components/schemas/DemandFieldOption" } }
+        problem: { type: ["string", "null"] }
+
+    DemandItem:
+      type: object
+      required: [id, kind, name, aggregation, calculation, level, important, removed, fileCount, files, refs, bindings, problem]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [measure, attribute, filter, grain, join, kpi] }
+        name: { type: string }
+        aggregation: { type: ["string", "null"] }
+        calculation: { type: string }
+        level: { type: ["string", "null"] }
+        important: { type: boolean }
+        removed: { type: boolean }
+        fileCount: { type: integer }
+        files: { type: array, items: { $ref: "#/components/schemas/DemandFileRef" } }
+        refs: { type: array, items: { $ref: "#/components/schemas/DemandRef" } }
+        bindings: { type: array, items: { $ref: "#/components/schemas/DemandBinding" } }
+        problem: { type: ["string", "null"] }
+
+    DemandAssumption:
+      type: object
+      required: [kind, itemId, bindingId, bindingIds, tableId, what, why, affects, alternatives]
+      properties:
+        kind: { type: string, enum: [match, takeover] }
+        itemId: { type: ["integer", "null"] }
+        bindingId: { type: ["integer", "null"] }
+        bindingIds: { type: array, items: { type: integer }, description: "Every binding that rests on this match" }
+        alternatives: { type: array, items: { $ref: "#/components/schemas/DemandFieldOption" } }
+        tableId: { type: ["integer", "null"] }
+        what: { type: string }
+        why: { type: string }
+        affects: { type: array, items: { type: string } }
+
+    UnusedTable:
+      type: object
+      required: [tableId, tableName, sourceFileId, sourceFileName, fieldCount, fields]
+      properties:
+        tableId: { type: integer }
+        tableName: { type: string }
+        sourceFileId: { type: integer }
+        sourceFileName: { type: string }
+        fieldCount: { type: integer }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [id, name, logicalType]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              logicalType: { type: string }
+
+    DemandGap:
+      type: object
+      required: [itemId, name, kind, problem]
+      properties:
+        itemId: { type: integer }
+        name: { type: string }
+        kind: { type: string }
+        problem: { type: string }
+
+    DemandView:
+      type: object
+      required: [modelId, files, items, assumptions, unused, gaps]
+      properties:
+        modelId: { type: integer }
+        files: { type: array, items: { $ref: "#/components/schemas/DemandFile" } }
+        items: { type: array, items: { $ref: "#/components/schemas/DemandItem" } }
+        assumptions: { type: array, items: { $ref: "#/components/schemas/DemandAssumption" } }
+        unused: { type: array, items: { $ref: "#/components/schemas/UnusedTable" } }
+        gaps: { type: array, items: { $ref: "#/components/schemas/DemandGap" } }
+
+    DemandAddResult:
+      type: object
+      required: [demandFileId, itemCount, createdTables, createdFields]
+      properties:
+        demandFileId: { type: integer }
+        itemCount: { type: integer }
+        createdTables: { type: integer }
+        createdFields: { type: integer }
+
+    DemandItemUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        important: { type: boolean }
+        removed: { type: boolean }
+
+    DemandMergeInput:
+      type: object
+      required: [itemIds]
+      properties:
+        itemIds: { type: array, items: { type: integer }, minItems: 1 }
+
+    DemandSplitInput:
+      type: object
+      required: [refIds]
+      properties:
+        refIds: { type: array, items: { type: integer }, minItems: 1 }
+        name: { type: string }
+
+    DemandBindingUpdate:
+      type: object
+      properties:
+        sourceFieldId: { type: integer }
+        accept: { type: boolean }
+
+    TakeoverUpdate:
+      type: object
+      required: [useReal]
+      properties:
+        useReal: { type: boolean }
 
     IdResult:
       type: object

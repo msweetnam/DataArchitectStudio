@@ -1,0 +1,47 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook source-build='2023.3.0' version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource caption='Sales' inline='true' name='federated.sales01' version='18.1'>
+      <connection class='federated'>
+        <relation connection='postgres.1' name='sales' table='[public].[sales]' type='table' />
+        <metadata-records>
+          <metadata-record class='column'>
+            <remote-name>region</remote-name>
+            <local-name>[region]</local-name>
+            <parent-name>[sales]</parent-name>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>sales_amount</remote-name>
+            <local-name>[sales_amount]</local-name>
+            <parent-name>[sales]</parent-name>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>sale_date</remote-name>
+            <local-name>[sale_date]</local-name>
+            <parent-name>[sales]</parent-name>
+          </metadata-record>
+        </metadata-records>
+      </connection>
+      <column caption='Region' datatype='string' name='[region]' role='dimension' type='nominal' />
+      <column caption='Sales Amount' datatype='real' name='[sales_amount]' role='measure' type='quantitative' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sales by Region'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sales' name='federated.sales01' />
+          </datasources>
+          <datasource-dependencies datasource='federated.sales01'>
+            <column-instance column='[region]' derivation='None' name='[none:region:nk]' pivot='key' type='nominal' />
+            <column-instance column='[sales_amount]' derivation='Sum' name='[sum:sales_amount:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[sale_date]' derivation='Month-Trunc' name='[tmn:sale_date:qk]' pivot='key' type='ordinal' />
+          </datasource-dependencies>
+        </view>
+        <rows>[federated.sales01].[sum:sales_amount:qk]</rows>
+        <cols>([federated.sales01].[none:region:nk] / [federated.sales01].[tmn:sale_date:qk])</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+</workbook>

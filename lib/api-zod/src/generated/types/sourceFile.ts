@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { SourceFileKind } from './sourceFileKind';
+import type { SourceFileOrigin } from './sourceFileOrigin';
 import type { SourceFileStructure } from './sourceFileStructure';
 import type { SourceProblem } from './sourceProblem';
 
@@ -24,6 +25,13 @@ export interface SourceFile {
   problems: SourceProblem[];
   problemCount: number;
   version: number;
+  /** file: read from a real file; demand: built from how demand files use the data */
+  origin: SourceFileOrigin;
+  /**
+     * For a source built from demand: the demand file it was first built from
+     * @nullable
+     */
+  demandFileName?: string | null;
   tableCount: number;
   createdAt: Date;
   updatedAt: Date;

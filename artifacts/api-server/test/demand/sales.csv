@@ -1,0 +1,7 @@
+sale_id,region,sale_date,product_id,customer_id,quantity,sales_amount,channel
+1,West,2024-01-05,10,100,2,40.50,web
+2,East,2024-01-17,11,101,1,15.00,store
+3,West,2024-02-02,10,102,5,101.25,web
+4,North,2024-02-21,12,100,3,66.00,store
+5,East,2024-03-09,11,103,4,60.00,web
+6,South,2024-03-30,13,104,1,22.75,store

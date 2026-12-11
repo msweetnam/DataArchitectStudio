@@ -1883,6 +1883,8 @@ export const ListSourcesResponse = zod.object({
 })),
   "problemCount": zod.int(),
   "version": zod.int(),
+  "origin": zod.enum(['file', 'demand']).describe('file: read from a real file; demand: built from how demand files use the data'),
+  "demandFileName": zod.string().nullish().describe('For a source built from demand: the demand file it was first built from'),
   "tableCount": zod.int(),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
@@ -1928,8 +1930,19 @@ export const ListSourcesResponse = zod.object({
   "kinds": zod.record(zod.string(), zod.int()).optional()
 }),zod.null()]),
   "definition": zod.string(),
-  "corrected": zod.array(zod.string())
-}))
+  "corrected": zod.array(zod.string()),
+  "demandFiles": zod.array(zod.object({
+  "id": zod.int(),
+  "fileName": zod.string()
+})).describe('Demand files that use this field (fields built from demand)')
+})),
+  "demandFiles": zod.array(zod.object({
+  "id": zod.int(),
+  "fileName": zod.string()
+})),
+  "replacedByTableId": zod.int().nullable().describe('A real table that took over this table built from demand'),
+  "replacedByName": zod.string().nullable(),
+  "keptApartFrom": zod.string().nullable().describe('A real table with the same name the user chose not to use')
 })),
   "links": zod.array(zod.object({
   "id": zod.int(),
@@ -1939,7 +1952,7 @@ export const ListSourcesResponse = zod.object({
   "parentFieldIds": zod.array(zod.int()),
   "childTableName": zod.string(),
   "parentTableName": zod.string(),
-  "origin": zod.enum(['declared', 'nested', 'suggested', 'user']),
+  "origin": zod.enum(['declared', 'nested', 'suggested', 'user', 'demand']),
   "status": zod.enum(['suggested', 'confirmed', 'rejected']),
   "decidedBy": zod.enum(['app', 'user']),
   "score": zod.number(),
@@ -1973,6 +1986,8 @@ export const AddSourceResponse = zod.object({
 })),
   "problemCount": zod.int(),
   "version": zod.int(),
+  "origin": zod.enum(['file', 'demand']).describe('file: read from a real file; demand: built from how demand files use the data'),
+  "demandFileName": zod.string().nullish().describe('For a source built from demand: the demand file it was first built from'),
   "tableCount": zod.int(),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
@@ -2005,6 +2020,8 @@ export const RereadSourceResponse = zod.object({
 })),
   "problemCount": zod.int(),
   "version": zod.int(),
+  "origin": zod.enum(['file', 'demand']).describe('file: read from a real file; demand: built from how demand files use the data'),
+  "demandFileName": zod.string().nullish().describe('For a source built from demand: the demand file it was first built from'),
   "tableCount": zod.int(),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
@@ -2043,7 +2060,7 @@ export const GetSourceRemovePreviewResponse = zod.object({
   "parentFieldIds": zod.array(zod.int()),
   "childTableName": zod.string(),
   "parentTableName": zod.string(),
-  "origin": zod.enum(['declared', 'nested', 'suggested', 'user']),
+  "origin": zod.enum(['declared', 'nested', 'suggested', 'user', 'demand']),
   "status": zod.enum(['suggested', 'confirmed', 'rejected']),
   "decidedBy": zod.enum(['app', 'user']),
   "score": zod.number(),
@@ -2158,5 +2175,248 @@ export const DeleteSourceLinkParams = zod.object({
 })
 
 export const DeleteSourceLinkResponse = zod.void()
+
+
+/**
+ * @summary The DDL script of a source built from demand.
+ */
+export const GetSourceScriptParams = zod.object({
+  "sourceId": zod.coerce.number().int()
+})
+
+export const GetSourceScriptResponse = zod.object({
+  "fileName": zod.string(),
+  "script": zod.string()
+})
+
+
+/**
+ * @summary The model's demand files, items (each once, most used first), assumptions, gaps and unused source data.
+ */
+export const ListDemandParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const ListDemandResponse = zod.object({
+  "modelId": zod.int(),
+  "files": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "fileName": zod.string(),
+  "kind": zod.enum(['sql', 'report', 'bi', 'document']),
+  "format": zod.string().nullable(),
+  "readBy": zod.enum(['parsed', 'ai']),
+  "summary": zod.string(),
+  "bytesTotal": zod.int(),
+  "problems": zod.array(zod.object({
+  "place": zod.string(),
+  "message": zod.string()
+})),
+  "problemCount": zod.int(),
+  "itemCount": zod.int(),
+  "tables": zod.array(zod.string()),
+  "createdAt": zod.coerce.date()
+})),
+  "items": zod.array(zod.object({
+  "id": zod.int(),
+  "kind": zod.enum(['measure', 'attribute', 'filter', 'grain', 'join', 'kpi']),
+  "name": zod.string(),
+  "aggregation": zod.string().nullable(),
+  "calculation": zod.string(),
+  "level": zod.string().nullable(),
+  "important": zod.boolean(),
+  "removed": zod.boolean(),
+  "fileCount": zod.int(),
+  "files": zod.array(zod.object({
+  "id": zod.int(),
+  "fileName": zod.string()
+})),
+  "refs": zod.array(zod.object({
+  "id": zod.int(),
+  "demandFileId": zod.int(),
+  "fileName": zod.string(),
+  "place": zod.string(),
+  "text": zod.string(),
+  "role": zod.string().nullable(),
+  "detail": zod.string()
+})),
+  "bindings": zod.array(zod.object({
+  "id": zod.int(),
+  "sourceFieldId": zod.int(),
+  "fieldName": zod.string(),
+  "tableId": zod.int().nullable(),
+  "tableName": zod.string(),
+  "sourceFileId": zod.int().nullable(),
+  "sourceFileName": zod.string(),
+  "fromDemand": zod.boolean(),
+  "logicalType": zod.string(),
+  "asNamed": zod.string(),
+  "match": zod.enum(['exact', 'close', 'assumed', 'demand', 'user']),
+  "confidence": zod.number(),
+  "note": zod.string(),
+  "movedFromDemand": zod.boolean(),
+  "alternatives": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "label": zod.string(),
+  "sourceName": zod.string()
+})),
+  "problem": zod.string().nullable()
+})),
+  "problem": zod.string().nullable()
+})),
+  "assumptions": zod.array(zod.object({
+  "kind": zod.enum(['match', 'takeover']),
+  "itemId": zod.int().nullable(),
+  "bindingId": zod.int().nullable(),
+  "bindingIds": zod.array(zod.int()).describe('Every binding that rests on this match'),
+  "alternatives": zod.array(zod.object({
+  "fieldId": zod.int(),
+  "label": zod.string(),
+  "sourceName": zod.string()
+})),
+  "tableId": zod.int().nullable(),
+  "what": zod.string(),
+  "why": zod.string(),
+  "affects": zod.array(zod.string())
+})),
+  "unused": zod.array(zod.object({
+  "tableId": zod.int(),
+  "tableName": zod.string(),
+  "sourceFileId": zod.int(),
+  "sourceFileName": zod.string(),
+  "fieldCount": zod.int(),
+  "fields": zod.array(zod.object({
+  "id": zod.int(),
+  "name": zod.string(),
+  "logicalType": zod.string()
+}))
+})),
+  "gaps": zod.array(zod.object({
+  "itemId": zod.int(),
+  "name": zod.string(),
+  "kind": zod.string(),
+  "problem": zod.string()
+}))
+})
+
+
+/**
+ * @summary Add one file as demand. The body is the file's bytes; the query string carries fileName and totalBytes.
+ */
+export const AddDemandParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const AddDemandResponse = zod.object({
+  "demandFileId": zod.int(),
+  "itemCount": zod.int(),
+  "createdTables": zod.int(),
+  "createdFields": zod.int()
+})
+
+
+/**
+ * @summary Remove a demand file. It can be restored (undo).
+ */
+export const RemoveDemandFileParams = zod.object({
+  "demandFileId": zod.coerce.number().int()
+})
+
+export const RemoveDemandFileResponse = zod.void()
+
+
+export const RestoreDemandFileParams = zod.object({
+  "demandFileId": zod.coerce.number().int()
+})
+
+export const RestoreDemandFileResponse = zod.void()
+
+
+/**
+ * @summary Rename, mark as important, remove or restore a demand item.
+ */
+export const UpdateDemandItemParams = zod.object({
+  "itemId": zod.coerce.number().int()
+})
+
+export const updateDemandItemBodyNameMin = 1;
+
+
+
+export const UpdateDemandItemBody = zod.object({
+  "name": zod.string().min(updateDemandItemBodyNameMin).optional(),
+  "important": zod.boolean().optional(),
+  "removed": zod.boolean().optional()
+})
+
+export const UpdateDemandItemResponse = zod.void()
+
+
+/**
+ * @summary Merge other items into this one.
+ */
+export const MergeDemandItemsParams = zod.object({
+  "itemId": zod.coerce.number().int()
+})
+
+export const mergeDemandItemsBodyItemIdsMin = 1;
+
+
+
+export const MergeDemandItemsBody = zod.object({
+  "itemIds": zod.array(zod.int()).min(mergeDemandItemsBodyItemIdsMin)
+})
+
+export const MergeDemandItemsResponse = zod.void()
+
+
+/**
+ * @summary Split some references off into a new item.
+ */
+export const SplitDemandItemParams = zod.object({
+  "itemId": zod.coerce.number().int()
+})
+
+export const splitDemandItemBodyRefIdsMin = 1;
+
+
+
+export const SplitDemandItemBody = zod.object({
+  "refIds": zod.array(zod.int()).min(splitDemandItemBodyRefIdsMin),
+  "name": zod.string().optional()
+})
+
+export const SplitDemandItemResponse = zod.object({
+  "id": zod.int()
+})
+
+
+/**
+ * @summary Point a demand item at another source field, or confirm the app's match.
+ */
+export const UpdateDemandBindingParams = zod.object({
+  "bindingId": zod.coerce.number().int()
+})
+
+export const UpdateDemandBindingBody = zod.object({
+  "sourceFieldId": zod.int().optional(),
+  "accept": zod.boolean().optional()
+})
+
+export const UpdateDemandBindingResponse = zod.void()
+
+
+/**
+ * @summary For a table built from demand, use the real table with the same name (or keep them apart).
+ */
+export const SetSourceTakeoverParams = zod.object({
+  "tableId": zod.coerce.number().int()
+})
+
+export const SetSourceTakeoverBody = zod.object({
+  "useReal": zod.boolean()
+})
+
+export const SetSourceTakeoverResponse = zod.void()
 
 

@@ -7,6 +7,7 @@ import {
   sourceFieldsTable,
   sourceLinksTable,
   sourceCorrectionsTable,
+  demandFilesTable,
   type SourceFileRow,
   type SourceTableRow,
   type SourceFieldRow,
@@ -15,6 +16,9 @@ import {
 } from "@workspace/db";
 import type { ReadField, ReadResult, ReadTable } from "./types";
 import { suggestLinks, type LinkTable } from "./links";
+import { loadSourceIndex, matchDemandTables } from "../demand/sourceIndex";
+import { canon } from "../demand/match";
+import { demandDependents } from "../demand/store";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Db = typeof db | Tx;
@@ -157,6 +161,7 @@ export async function addSource(modelId: number, fileName: string, result: ReadR
     const ids = await insertTables(tx, file!.id, result.tables, keep);
     await setParents(tx, result.tables, ids);
     await writeStatedLinks(tx, modelId, result, ids);
+    await matchDemandTables(tx, modelId);
     await refreshSuggestions(tx, modelId);
     return file!.id;
   });
@@ -226,42 +231,92 @@ export type SourcesView = Awaited<ReturnType<typeof getSources>>;
 
 export async function getSources(modelId: number) {
   const keep = await keepSamplesFor(db, modelId);
+  const idx = await loadSourceIndex(db, modelId);
+  const demandNames = new Map(
+    (await db.select({ id: demandFilesTable.id, fileName: demandFilesTable.fileName }).from(demandFilesTable).where(eq(demandFilesTable.modelId, modelId))).map((d) => [d.id, d.fileName]),
+  );
+  const demandRefs = (ids: number[]) => ids.filter((i) => idx.activeDemand.has(i)).map((id) => ({ id, fileName: demandNames.get(id) ?? "" }));
   const files = await db
     .select()
     .from(sourceFilesTable)
     .where(and(eq(sourceFilesTable.modelId, modelId), isNull(sourceFilesTable.removedAt)))
     .orderBy(sourceFilesTable.id);
   const fileIds = files.map((f) => f.id);
-  const tables = fileIds.length
+  const allTables = fileIds.length
     ? await db.select().from(sourceTablesTable).where(inArray(sourceTablesTable.sourceFileId, fileIds)).orderBy(sourceTablesTable.sourceFileId, sourceTablesTable.ordinal)
     : [];
+  // tables and fields built from demand are shown while a demand file that uses them is in the model
+  const tables = allTables.filter((t) => idx.tables.get(t.id)?.active);
   const tableIds = tables.map((t) => t.id);
-  const fields = tableIds.length
+  const allFields = tableIds.length
     ? await db.select().from(sourceFieldsTable).where(inArray(sourceFieldsTable.sourceTableId, tableIds)).orderBy(sourceFieldsTable.ordinal)
     : [];
+  const activeReal = (t: SourceTableRow) => {
+    const r = t.replacedByTableId ? idx.tables.get(t.replacedByTableId) : undefined;
+    return r?.active ? r : undefined;
+  };
+  const tableById = new Map(tables.map((t) => [t.id, t]));
+  // a field built from demand that a real file now holds shows on the real table instead
+  const movedTo = new Map<number, number>();
+  const fields = allFields.filter((f) => {
+    if (!idx.fields.get(f.id)?.active) return false;
+    const real = activeReal(tableById.get(f.sourceTableId)!);
+    if (!real) return true;
+    const rf = idx.fieldsOf(real.id).find((x) => x.active && canon(x.name) === canon(f.name));
+    if (rf) movedTo.set(f.id, rf.id);
+    return !rf;
+  });
   const corrections = fileIds.length ? await db.select().from(sourceCorrectionsTable).where(inArray(sourceCorrectionsTable.sourceFileId, fileIds)) : [];
+  const fieldTable = new Map(allFields.map((f) => [f.id, f.sourceTableId]));
+  const mapField = (id: number) => movedTo.get(id) ?? id;
   const links = tableIds.length
-    ? await db
-        .select()
-        .from(sourceLinksTable)
-        .where(and(eq(sourceLinksTable.modelId, modelId), inArray(sourceLinksTable.childTableId, tableIds), inArray(sourceLinksTable.parentTableId, tableIds)))
-        .orderBy(sourceLinksTable.id)
+    ? (
+        await db
+          .select()
+          .from(sourceLinksTable)
+          .where(and(eq(sourceLinksTable.modelId, modelId), inArray(sourceLinksTable.childTableId, tableIds), inArray(sourceLinksTable.parentTableId, tableIds)))
+          .orderBy(sourceLinksTable.id)
+      )
+        .filter((l) => l.origin !== "demand" || l.demandFileIds.some((d) => idx.activeDemand.has(d)))
+        .map((l) => {
+          if (l.origin !== "demand") return l;
+          const childFieldIds = l.childFieldIds.map(mapField);
+          const parentFieldIds = l.parentFieldIds.map(mapField);
+          const tableOf = (id: number) => idx.fields.get(id)?.sourceTableId ?? fieldTable.get(id)!;
+          return { ...l, childFieldIds, parentFieldIds, childTableId: tableOf(childFieldIds[0]!), parentTableId: tableOf(parentFieldIds[0]!) };
+        })
     : [];
+  // a table built from demand that a real file has fully taken over is not shown (the takeover is listed as an assumption)
+  const shown = tables.filter((t) => !activeReal(t) || fields.some((f) => f.sourceTableId === t.id));
   const correctedProps = (fileId: number, kind: string, key: string) =>
     corrections.filter((c) => c.sourceFileId === fileId && c.objectKind === kind && c.objectKey === key).map((c) => c.property);
-  const tableById = new Map(tables.map((t) => [t.id, t]));
+  const linkTables = new Map<number, SourceTableRow>([...idx.tables.values()].map((t) => [t.id, t]));
   return {
     modelId,
     keepSampleValues: keep,
-    files: files.map((f) => serializeFile(f, tables.filter((t) => t.sourceFileId === f.id).length)),
-    tables: tables.map((t) => ({
-      ...serializeTable(t),
-      corrected: correctedProps(t.sourceFileId, "table", t.origKey),
-      fields: fields
-        .filter((f) => f.sourceTableId === t.id)
-        .map((f) => ({ ...serializeField(f), corrected: correctedProps(t.sourceFileId, "field", `${t.origKey}${FIELD_SEP}${f.origKey}`) })),
-    })),
-    links: links.map((l) => serializeLink(l, tableById)),
+    files: files
+      .map((f) => ({ ...serializeFile(f, shown.filter((t) => t.sourceFileId === f.id).length), demandFileName: f.demandFileId ? (demandNames.get(f.demandFileId) ?? null) : null }))
+      .filter((f) => f.origin === "file" || f.tableCount > 0),
+    tables: shown.map((t) => {
+      const real = activeReal(t);
+      const sameName = t.keepSeparate ? [...idx.tables.values()].find((r) => !r.fromDemand && r.active && canon(r.name) === canon(t.name)) : undefined;
+      return {
+        ...serializeTable(t),
+        corrected: correctedProps(t.sourceFileId, "table", t.origKey),
+        demandFiles: demandRefs(t.demandFileIds),
+        replacedByTableId: real?.id ?? null,
+        replacedByName: real ? `${real.name} (${real.file.fileName})` : null,
+        keptApartFrom: sameName ? `${sameName.name} (${sameName.file.fileName})` : null,
+        fields: fields
+          .filter((f) => f.sourceTableId === t.id)
+          .map((f) => ({
+            ...serializeField(f),
+            demandFiles: demandRefs(f.demandFileIds),
+            corrected: correctedProps(t.sourceFileId, "field", `${t.origKey}${FIELD_SEP}${f.origKey}`),
+          })),
+      };
+    }),
+    links: links.map((l) => serializeLink(l, linkTables)),
   };
 }
 
@@ -280,6 +335,7 @@ export function serializeFile(f: SourceFileRow, tableCount: number) {
     problems: f.problems,
     problemCount: f.problemCount,
     version: f.version,
+    origin: f.origin,
     tableCount,
     createdAt: f.createdAt.toISOString(),
     updatedAt: f.updatedAt.toISOString(),
@@ -432,6 +488,7 @@ export async function rereadSource(fileId: number, fileName: string, result: Rea
   return db.transaction(async (tx) => {
     const [file] = await tx.select().from(sourceFilesTable).where(eq(sourceFilesTable.id, fileId));
     if (!file || file.removedAt) throw new SourceError(404, "Source not found");
+    if (file.origin === "demand") throw new SourceError(400, "This source was built from demand files; add the real file as a new source and it will take over");
     if (result.kind !== file.kind) throw new SourceError(400, `This source was read from a ${file.kind} file; the new file is ${result.kind}`);
     const keep = await keepSamplesFor(tx, file.modelId);
     const oldTables = await tx.select().from(sourceTablesTable).where(eq(sourceTablesTable.sourceFileId, fileId));
@@ -533,6 +590,7 @@ export async function rereadSource(fileId: number, fileName: string, result: Rea
       })
       .where(eq(sourceFilesTable.id, fileId));
     await writeStatedLinks(tx, file.modelId, result, ids);
+    await matchDemandTables(tx, file.modelId);
     await refreshSuggestions(tx, file.modelId);
     return { modelId: file.modelId, diff: { changes, correctionsKept: kept, correctionsLost: lost } };
   });
@@ -562,8 +620,8 @@ export async function removePreview(fileId: number) {
     links: links
       .filter((l) => l.status !== "rejected")
       .map((l) => ({ ...serializeLink(l, byId), crossSource: !(ids.includes(l.childTableId) && ids.includes(l.parentTableId)) })),
-    // things built on this source that would be marked as having a problem (none until the target design uses sources)
-    dependents: [] as { kind: string; name: string; problem: string }[],
+    // demand items built on this source: they will show as gaps once it is removed
+    dependents: await demandDependents(fileId),
   };
 }
 
@@ -571,7 +629,9 @@ export async function removeSource(fileId: number) {
   return db.transaction(async (tx) => {
     const [file] = await tx.select().from(sourceFilesTable).where(eq(sourceFilesTable.id, fileId));
     if (!file || file.removedAt) throw new SourceError(404, "Source not found");
+    if (file.origin === "demand") throw new SourceError(400, "This source was built from demand files; remove those demand files instead");
     await tx.update(sourceFilesTable).set({ removedAt: new Date() }).where(eq(sourceFilesTable.id, fileId));
+    await matchDemandTables(tx, file.modelId);
     return file.modelId;
   });
 }
@@ -582,6 +642,7 @@ export async function restoreSource(fileId: number) {
     if (!file) throw new SourceError(404, "Source not found");
     if (!file.removedAt) return file.modelId;
     await tx.update(sourceFilesTable).set({ removedAt: null }).where(eq(sourceFilesTable.id, fileId));
+    await matchDemandTables(tx, file.modelId);
     await refreshSuggestions(tx, file.modelId);
     return file.modelId;
   });

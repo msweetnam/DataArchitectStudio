@@ -47,6 +47,12 @@ import type {
   CopyEntitiesResult,
   DashboardSummary,
   Decision,
+  DemandAddResult,
+  DemandBindingUpdate,
+  DemandItemUpdate,
+  DemandMergeInput,
+  DemandSplitInput,
+  DemandView,
   Diagram,
   DiagramSummary,
   DiagramUpdate,
@@ -85,12 +91,14 @@ import type {
   SourceLinkStatusUpdate,
   SourceRemovePreview,
   SourceRereadResult,
+  SourceScript,
   SourceTableUpdate,
   SourcesView,
   Submodel,
   SubmodelInput,
   SubmodelUpdate,
   SyncResult,
+  TakeoverUpdate,
   Target,
   TargetDetail,
   TargetUpdate,
@@ -6115,5 +6123,785 @@ export const useDeleteSourceLink = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getDeleteSourceLinkMutationOptions(options), queryClient);
+    }
+
+export const getGetSourceScriptUrl = (sourceId: number,) => {
+
+
+
+
+  return `/api/sources/${sourceId}/script`
+}
+
+/**
+ * @summary The DDL script of a source built from demand.
+ */
+export const getSourceScript = async (sourceId: number, options?: Parameters<typeof customFetch>[1]): Promise<SourceScript> => {
+
+  return customFetch<SourceScript>(getGetSourceScriptUrl(sourceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSourceScriptQueryKey = (sourceId: number,) => {
+    return [
+    `/api/sources/${sourceId}/script`
+    ] as const;
+    }
+
+
+export const getGetSourceScriptQueryOptions = <TData = Awaited<ReturnType<typeof getSourceScript>>, TError = ErrorType<unknown>>(sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceScript>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSourceScriptQueryKey(sourceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSourceScript>>> = ({ signal }) => getSourceScript(sourceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: sourceId !== null && sourceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSourceScript>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSourceScriptQueryResult = NonNullable<Awaited<ReturnType<typeof getSourceScript>>>
+export type GetSourceScriptQueryError = ErrorType<unknown>
+
+
+/** @summary The DDL script of a source built from demand. */
+export function useGetSourceScript<TData = Awaited<ReturnType<typeof getSourceScript>>, TError = ErrorType<unknown>>(
+ sourceId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceScript>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSourceScript>>,
+          TError,
+          Awaited<ReturnType<typeof getSourceScript>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The DDL script of a source built from demand. */
+export function useGetSourceScript<TData = Awaited<ReturnType<typeof getSourceScript>>, TError = ErrorType<unknown>>(
+ sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceScript>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSourceScript>>,
+          TError,
+          Awaited<ReturnType<typeof getSourceScript>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The DDL script of a source built from demand. */
+export function useGetSourceScript<TData = Awaited<ReturnType<typeof getSourceScript>>, TError = ErrorType<unknown>>(
+ sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceScript>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The DDL script of a source built from demand. */
+export function useGetSourceScript<TData = Awaited<ReturnType<typeof getSourceScript>>, TError = ErrorType<unknown>>(
+ sourceId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSourceScript>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSourceScriptQueryOptions(sourceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListDemandUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/demand`
+}
+
+/**
+ * @summary The model's demand files, items (each once, most used first), assumptions, gaps and unused source data.
+ */
+export const listDemand = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<DemandView> => {
+
+  return customFetch<DemandView>(getListDemandUrl(modelId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListDemandQueryKey = (modelId: number,) => {
+    return [
+    `/api/models/${modelId}/demand`
+    ] as const;
+    }
+
+
+export const getListDemandQueryOptions = <TData = Awaited<ReturnType<typeof listDemand>>, TError = ErrorType<unknown>>(modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDemand>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListDemandQueryKey(modelId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDemand>>> = ({ signal }) => listDemand(modelId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: modelId !== null && modelId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listDemand>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListDemandQueryResult = NonNullable<Awaited<ReturnType<typeof listDemand>>>
+export type ListDemandQueryError = ErrorType<unknown>
+
+
+/** @summary The model's demand files, items (each once, most used first), assumptions, gaps and unused source data. */
+export function useListDemand<TData = Awaited<ReturnType<typeof listDemand>>, TError = ErrorType<unknown>>(
+ modelId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDemand>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDemand>>,
+          TError,
+          Awaited<ReturnType<typeof listDemand>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's demand files, items (each once, most used first), assumptions, gaps and unused source data. */
+export function useListDemand<TData = Awaited<ReturnType<typeof listDemand>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDemand>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDemand>>,
+          TError,
+          Awaited<ReturnType<typeof listDemand>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's demand files, items (each once, most used first), assumptions, gaps and unused source data. */
+export function useListDemand<TData = Awaited<ReturnType<typeof listDemand>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDemand>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's demand files, items (each once, most used first), assumptions, gaps and unused source data. */
+export function useListDemand<TData = Awaited<ReturnType<typeof listDemand>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDemand>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListDemandQueryOptions(modelId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAddDemandUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/demand`
+}
+
+/**
+ * @summary Add one file as demand. The body is the file's bytes; the query string carries fileName and totalBytes.
+ */
+export const addDemand = async (modelId: number,
+    addDemandBody: Blob, options?: Parameters<typeof customFetch>[1]): Promise<DemandAddResult> => {
+
+  return customFetch<DemandAddResult>(getAddDemandUrl(modelId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/octet-stream' }, options?.headers),
+    body: addDemandBody
+  }
+);}
+
+
+
+
+
+export const getAddDemandMutationKey = () => ['addDemand'] as const;
+
+export const getAddDemandMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addDemand>>, TError,AddDemandMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof addDemand>>, TError,AddDemandMutationVariables, TContext> => {
+
+const mutationKey = getAddDemandMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addDemand>>, AddDemandMutationVariables> = (props) => {
+          const {modelId,data} = props ?? {};
+
+          return  addDemand(modelId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddDemandMutationResult = NonNullable<Awaited<ReturnType<typeof addDemand>>>
+    export type AddDemandMutationBody = BodyType<Blob>
+    export type AddDemandMutationError = ErrorType<ErrorResponse>
+    export type AddDemandMutationVariables = {modelId: number;data: BodyType<Blob>}
+
+    /** @summary Add one file as demand. The body is the file's bytes; the query string carries fileName and totalBytes. */
+export const useAddDemand = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addDemand>>, TError,AddDemandMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof addDemand>>,
+        TError,
+        AddDemandMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAddDemandMutationOptions(options), queryClient);
+    }
+
+export const getRemoveDemandFileUrl = (demandFileId: number,) => {
+
+
+
+
+  return `/api/demand-files/${demandFileId}`
+}
+
+/**
+ * @summary Remove a demand file. It can be restored (undo).
+ */
+export const removeDemandFile = async (demandFileId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getRemoveDemandFileUrl(demandFileId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveDemandFileMutationKey = () => ['removeDemandFile'] as const;
+
+export const getRemoveDemandFileMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeDemandFile>>, TError,RemoveDemandFileMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeDemandFile>>, TError,RemoveDemandFileMutationVariables, TContext> => {
+
+const mutationKey = getRemoveDemandFileMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeDemandFile>>, RemoveDemandFileMutationVariables> = (props) => {
+          const {demandFileId} = props ?? {};
+
+          return  removeDemandFile(demandFileId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveDemandFileMutationResult = NonNullable<Awaited<ReturnType<typeof removeDemandFile>>>
+
+    export type RemoveDemandFileMutationError = ErrorType<unknown>
+    export type RemoveDemandFileMutationVariables = {demandFileId: number}
+
+    /** @summary Remove a demand file. It can be restored (undo). */
+export const useRemoveDemandFile = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeDemandFile>>, TError,RemoveDemandFileMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeDemandFile>>,
+        TError,
+        RemoveDemandFileMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRemoveDemandFileMutationOptions(options), queryClient);
+    }
+
+export const getRestoreDemandFileUrl = (demandFileId: number,) => {
+
+
+
+
+  return `/api/demand-files/${demandFileId}/restore`
+}
+
+export const restoreDemandFile = async (demandFileId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getRestoreDemandFileUrl(demandFileId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRestoreDemandFileMutationKey = () => ['restoreDemandFile'] as const;
+
+export const getRestoreDemandFileMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDemandFile>>, TError,RestoreDemandFileMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreDemandFile>>, TError,RestoreDemandFileMutationVariables, TContext> => {
+
+const mutationKey = getRestoreDemandFileMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreDemandFile>>, RestoreDemandFileMutationVariables> = (props) => {
+          const {demandFileId} = props ?? {};
+
+          return  restoreDemandFile(demandFileId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreDemandFileMutationResult = NonNullable<Awaited<ReturnType<typeof restoreDemandFile>>>
+
+    export type RestoreDemandFileMutationError = ErrorType<unknown>
+    export type RestoreDemandFileMutationVariables = {demandFileId: number}
+
+    export const useRestoreDemandFile = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDemandFile>>, TError,RestoreDemandFileMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof restoreDemandFile>>,
+        TError,
+        RestoreDemandFileMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRestoreDemandFileMutationOptions(options), queryClient);
+    }
+
+export const getUpdateDemandItemUrl = (itemId: number,) => {
+
+
+
+
+  return `/api/demand-items/${itemId}`
+}
+
+/**
+ * @summary Rename, mark as important, remove or restore a demand item.
+ */
+export const updateDemandItem = async (itemId: number,
+    demandItemUpdate: DemandItemUpdate, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getUpdateDemandItemUrl(itemId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(demandItemUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateDemandItemMutationKey = () => ['updateDemandItem'] as const;
+
+export const getUpdateDemandItemMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDemandItem>>, TError,UpdateDemandItemMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDemandItem>>, TError,UpdateDemandItemMutationVariables, TContext> => {
+
+const mutationKey = getUpdateDemandItemMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDemandItem>>, UpdateDemandItemMutationVariables> = (props) => {
+          const {itemId,data} = props ?? {};
+
+          return  updateDemandItem(itemId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDemandItemMutationResult = NonNullable<Awaited<ReturnType<typeof updateDemandItem>>>
+    export type UpdateDemandItemMutationBody = BodyType<DemandItemUpdate>
+    export type UpdateDemandItemMutationError = ErrorType<unknown>
+    export type UpdateDemandItemMutationVariables = {itemId: number;data: BodyType<DemandItemUpdate>}
+
+    /** @summary Rename, mark as important, remove or restore a demand item. */
+export const useUpdateDemandItem = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDemandItem>>, TError,UpdateDemandItemMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDemandItem>>,
+        TError,
+        UpdateDemandItemMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateDemandItemMutationOptions(options), queryClient);
+    }
+
+export const getMergeDemandItemsUrl = (itemId: number,) => {
+
+
+
+
+  return `/api/demand-items/${itemId}/merge`
+}
+
+/**
+ * @summary Merge other items into this one.
+ */
+export const mergeDemandItems = async (itemId: number,
+    demandMergeInput: DemandMergeInput, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getMergeDemandItemsUrl(itemId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(demandMergeInput)
+  }
+);}
+
+
+
+
+
+export const getMergeDemandItemsMutationKey = () => ['mergeDemandItems'] as const;
+
+export const getMergeDemandItemsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mergeDemandItems>>, TError,MergeDemandItemsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof mergeDemandItems>>, TError,MergeDemandItemsMutationVariables, TContext> => {
+
+const mutationKey = getMergeDemandItemsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof mergeDemandItems>>, MergeDemandItemsMutationVariables> = (props) => {
+          const {itemId,data} = props ?? {};
+
+          return  mergeDemandItems(itemId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MergeDemandItemsMutationResult = NonNullable<Awaited<ReturnType<typeof mergeDemandItems>>>
+    export type MergeDemandItemsMutationBody = BodyType<DemandMergeInput>
+    export type MergeDemandItemsMutationError = ErrorType<unknown>
+    export type MergeDemandItemsMutationVariables = {itemId: number;data: BodyType<DemandMergeInput>}
+
+    /** @summary Merge other items into this one. */
+export const useMergeDemandItems = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof mergeDemandItems>>, TError,MergeDemandItemsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof mergeDemandItems>>,
+        TError,
+        MergeDemandItemsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMergeDemandItemsMutationOptions(options), queryClient);
+    }
+
+export const getSplitDemandItemUrl = (itemId: number,) => {
+
+
+
+
+  return `/api/demand-items/${itemId}/split`
+}
+
+/**
+ * @summary Split some references off into a new item.
+ */
+export const splitDemandItem = async (itemId: number,
+    demandSplitInput: DemandSplitInput, options?: Parameters<typeof customFetch>[1]): Promise<IdResult> => {
+
+  return customFetch<IdResult>(getSplitDemandItemUrl(itemId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(demandSplitInput)
+  }
+);}
+
+
+
+
+
+export const getSplitDemandItemMutationKey = () => ['splitDemandItem'] as const;
+
+export const getSplitDemandItemMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof splitDemandItem>>, TError,SplitDemandItemMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof splitDemandItem>>, TError,SplitDemandItemMutationVariables, TContext> => {
+
+const mutationKey = getSplitDemandItemMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof splitDemandItem>>, SplitDemandItemMutationVariables> = (props) => {
+          const {itemId,data} = props ?? {};
+
+          return  splitDemandItem(itemId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SplitDemandItemMutationResult = NonNullable<Awaited<ReturnType<typeof splitDemandItem>>>
+    export type SplitDemandItemMutationBody = BodyType<DemandSplitInput>
+    export type SplitDemandItemMutationError = ErrorType<unknown>
+    export type SplitDemandItemMutationVariables = {itemId: number;data: BodyType<DemandSplitInput>}
+
+    /** @summary Split some references off into a new item. */
+export const useSplitDemandItem = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof splitDemandItem>>, TError,SplitDemandItemMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof splitDemandItem>>,
+        TError,
+        SplitDemandItemMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSplitDemandItemMutationOptions(options), queryClient);
+    }
+
+export const getUpdateDemandBindingUrl = (bindingId: number,) => {
+
+
+
+
+  return `/api/demand-bindings/${bindingId}`
+}
+
+/**
+ * @summary Point a demand item at another source field, or confirm the app's match.
+ */
+export const updateDemandBinding = async (bindingId: number,
+    demandBindingUpdate: DemandBindingUpdate, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getUpdateDemandBindingUrl(bindingId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(demandBindingUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateDemandBindingMutationKey = () => ['updateDemandBinding'] as const;
+
+export const getUpdateDemandBindingMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDemandBinding>>, TError,UpdateDemandBindingMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDemandBinding>>, TError,UpdateDemandBindingMutationVariables, TContext> => {
+
+const mutationKey = getUpdateDemandBindingMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDemandBinding>>, UpdateDemandBindingMutationVariables> = (props) => {
+          const {bindingId,data} = props ?? {};
+
+          return  updateDemandBinding(bindingId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDemandBindingMutationResult = NonNullable<Awaited<ReturnType<typeof updateDemandBinding>>>
+    export type UpdateDemandBindingMutationBody = BodyType<DemandBindingUpdate>
+    export type UpdateDemandBindingMutationError = ErrorType<unknown>
+    export type UpdateDemandBindingMutationVariables = {bindingId: number;data: BodyType<DemandBindingUpdate>}
+
+    /** @summary Point a demand item at another source field, or confirm the app's match. */
+export const useUpdateDemandBinding = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDemandBinding>>, TError,UpdateDemandBindingMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDemandBinding>>,
+        TError,
+        UpdateDemandBindingMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateDemandBindingMutationOptions(options), queryClient);
+    }
+
+export const getSetSourceTakeoverUrl = (tableId: number,) => {
+
+
+
+
+  return `/api/source-tables/${tableId}/takeover`
+}
+
+/**
+ * @summary For a table built from demand, use the real table with the same name (or keep them apart).
+ */
+export const setSourceTakeover = async (tableId: number,
+    takeoverUpdate: TakeoverUpdate, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getSetSourceTakeoverUrl(tableId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(takeoverUpdate)
+  }
+);}
+
+
+
+
+
+export const getSetSourceTakeoverMutationKey = () => ['setSourceTakeover'] as const;
+
+export const getSetSourceTakeoverMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSourceTakeover>>, TError,SetSourceTakeoverMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setSourceTakeover>>, TError,SetSourceTakeoverMutationVariables, TContext> => {
+
+const mutationKey = getSetSourceTakeoverMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSourceTakeover>>, SetSourceTakeoverMutationVariables> = (props) => {
+          const {tableId,data} = props ?? {};
+
+          return  setSourceTakeover(tableId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetSourceTakeoverMutationResult = NonNullable<Awaited<ReturnType<typeof setSourceTakeover>>>
+    export type SetSourceTakeoverMutationBody = BodyType<TakeoverUpdate>
+    export type SetSourceTakeoverMutationError = ErrorType<unknown>
+    export type SetSourceTakeoverMutationVariables = {tableId: number;data: BodyType<TakeoverUpdate>}
+
+    /** @summary For a table built from demand, use the real table with the same name (or keep them apart). */
+export const useSetSourceTakeover = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSourceTakeover>>, TError,SetSourceTakeoverMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setSourceTakeover>>,
+        TError,
+        SetSourceTakeoverMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetSourceTakeoverMutationOptions(options), queryClient);
     }
 

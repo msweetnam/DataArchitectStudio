@@ -59,6 +59,17 @@ export const SourceFileStructure = {
   mixed: 'mixed',
 } as const;
 
+/**
+ * file: read from a real file; demand: built from how demand files use the data
+ */
+export type SourceFileOrigin = typeof SourceFileOrigin[keyof typeof SourceFileOrigin];
+
+
+export const SourceFileOrigin = {
+  file: 'file',
+  demand: 'demand',
+} as const;
+
 export interface SourceFile {
   id: number;
   modelId: number;
@@ -74,9 +85,21 @@ export interface SourceFile {
   problems: SourceProblem[];
   problemCount: number;
   version: number;
+  /** file: read from a real file; demand: built from how demand files use the data */
+  origin: SourceFileOrigin;
+  /**
+     * For a source built from demand: the demand file it was first built from
+     * @nullable
+     */
+  demandFileName?: string | null;
   tableCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DemandFileRef {
+  id: number;
+  fileName: string;
 }
 
 export type SourceFieldTypeOrigin = typeof SourceFieldTypeOrigin[keyof typeof SourceFieldTypeOrigin];
@@ -103,6 +126,8 @@ export interface SourceField {
   stats: FieldStats | null;
   definition: string;
   corrected: string[];
+  /** Demand files that use this field (fields built from demand) */
+  demandFiles: DemandFileRef[];
 }
 
 export type SourceTableStructure = typeof SourceTableStructure[keyof typeof SourceTableStructure];
@@ -130,6 +155,19 @@ export interface SourceTable {
   keys: SourceKey[];
   corrected: string[];
   fields: SourceField[];
+  demandFiles: DemandFileRef[];
+  /**
+     * A real table that took over this table built from demand
+     * @nullable
+     */
+  replacedByTableId: number | null;
+  /** @nullable */
+  replacedByName: string | null;
+  /**
+     * A real table with the same name the user chose not to use
+     * @nullable
+     */
+  keptApartFrom: string | null;
 }
 
 export type SourceLinkOrigin = typeof SourceLinkOrigin[keyof typeof SourceLinkOrigin];
@@ -140,6 +178,7 @@ export const SourceLinkOrigin = {
   nested: 'nested',
   suggested: 'suggested',
   user: 'user',
+  demand: 'demand',
 } as const;
 
 export type SourceLinkStatus = typeof SourceLinkStatus[keyof typeof SourceLinkStatus];
@@ -268,6 +307,216 @@ export const SourceLinkStatusUpdateStatus = {
 
 export interface SourceLinkStatusUpdate {
   status: SourceLinkStatusUpdateStatus;
+}
+
+export interface SourceScript {
+  fileName: string;
+  script: string;
+}
+
+export type DemandFileKind = typeof DemandFileKind[keyof typeof DemandFileKind];
+
+
+export const DemandFileKind = {
+  sql: 'sql',
+  report: 'report',
+  bi: 'bi',
+  document: 'document',
+} as const;
+
+export type DemandFileReadBy = typeof DemandFileReadBy[keyof typeof DemandFileReadBy];
+
+
+export const DemandFileReadBy = {
+  parsed: 'parsed',
+  ai: 'ai',
+} as const;
+
+export interface DemandFile {
+  id: number;
+  name: string;
+  fileName: string;
+  kind: DemandFileKind;
+  /** @nullable */
+  format: string | null;
+  readBy: DemandFileReadBy;
+  summary: string;
+  bytesTotal: number;
+  problems: SourceProblem[];
+  problemCount: number;
+  itemCount: number;
+  tables: string[];
+  createdAt: string;
+}
+
+export interface DemandRef {
+  id: number;
+  demandFileId: number;
+  fileName: string;
+  place: string;
+  text: string;
+  /** @nullable */
+  role: string | null;
+  detail: string;
+}
+
+export interface DemandFieldOption {
+  fieldId: number;
+  label: string;
+  sourceName: string;
+}
+
+export type DemandBindingMatch = typeof DemandBindingMatch[keyof typeof DemandBindingMatch];
+
+
+export const DemandBindingMatch = {
+  exact: 'exact',
+  close: 'close',
+  assumed: 'assumed',
+  demand: 'demand',
+  user: 'user',
+} as const;
+
+export interface DemandBinding {
+  id: number;
+  sourceFieldId: number;
+  fieldName: string;
+  /** @nullable */
+  tableId: number | null;
+  tableName: string;
+  /** @nullable */
+  sourceFileId: number | null;
+  sourceFileName: string;
+  fromDemand: boolean;
+  logicalType: string;
+  asNamed: string;
+  match: DemandBindingMatch;
+  confidence: number;
+  note: string;
+  movedFromDemand: boolean;
+  alternatives: DemandFieldOption[];
+  /** @nullable */
+  problem: string | null;
+}
+
+export type DemandItemKind = typeof DemandItemKind[keyof typeof DemandItemKind];
+
+
+export const DemandItemKind = {
+  measure: 'measure',
+  attribute: 'attribute',
+  filter: 'filter',
+  grain: 'grain',
+  join: 'join',
+  kpi: 'kpi',
+} as const;
+
+export interface DemandItem {
+  id: number;
+  kind: DemandItemKind;
+  name: string;
+  /** @nullable */
+  aggregation: string | null;
+  calculation: string;
+  /** @nullable */
+  level: string | null;
+  important: boolean;
+  removed: boolean;
+  fileCount: number;
+  files: DemandFileRef[];
+  refs: DemandRef[];
+  bindings: DemandBinding[];
+  /** @nullable */
+  problem: string | null;
+}
+
+export type DemandAssumptionKind = typeof DemandAssumptionKind[keyof typeof DemandAssumptionKind];
+
+
+export const DemandAssumptionKind = {
+  match: 'match',
+  takeover: 'takeover',
+} as const;
+
+export interface DemandAssumption {
+  kind: DemandAssumptionKind;
+  /** @nullable */
+  itemId: number | null;
+  /** @nullable */
+  bindingId: number | null;
+  /** Every binding that rests on this match */
+  bindingIds: number[];
+  alternatives: DemandFieldOption[];
+  /** @nullable */
+  tableId: number | null;
+  what: string;
+  why: string;
+  affects: string[];
+}
+
+export type UnusedTableFieldsItem = {
+  id: number;
+  name: string;
+  logicalType: string;
+};
+
+export interface UnusedTable {
+  tableId: number;
+  tableName: string;
+  sourceFileId: number;
+  sourceFileName: string;
+  fieldCount: number;
+  fields: UnusedTableFieldsItem[];
+}
+
+export interface DemandGap {
+  itemId: number;
+  name: string;
+  kind: string;
+  problem: string;
+}
+
+export interface DemandView {
+  modelId: number;
+  files: DemandFile[];
+  items: DemandItem[];
+  assumptions: DemandAssumption[];
+  unused: UnusedTable[];
+  gaps: DemandGap[];
+}
+
+export interface DemandAddResult {
+  demandFileId: number;
+  itemCount: number;
+  createdTables: number;
+  createdFields: number;
+}
+
+export interface DemandItemUpdate {
+  /** @minLength 1 */
+  name?: string;
+  important?: boolean;
+  removed?: boolean;
+}
+
+export interface DemandMergeInput {
+  /** @minItems 1 */
+  itemIds: number[];
+}
+
+export interface DemandSplitInput {
+  /** @minItems 1 */
+  refIds: number[];
+  name?: string;
+}
+
+export interface DemandBindingUpdate {
+  sourceFieldId?: number;
+  accept?: boolean;
+}
+
+export interface TakeoverUpdate {
+  useReal: boolean;
 }
 
 export interface IdResult {

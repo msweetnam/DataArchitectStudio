@@ -5,6 +5,7 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+import type { DemandFileRef } from './demandFileRef';
 import type { SourceField } from './sourceField';
 import type { SourceKey } from './sourceKey';
 import type { SourceTableStructure } from './sourceTableStructure';
@@ -26,4 +27,17 @@ export interface SourceTable {
   keys: SourceKey[];
   corrected: string[];
   fields: SourceField[];
+  demandFiles: DemandFileRef[];
+  /**
+     * A real table that took over this table built from demand
+     * @nullable
+     */
+  replacedByTableId: number | null;
+  /** @nullable */
+  replacedByName: string | null;
+  /**
+     * A real table with the same name the user chose not to use
+     * @nullable
+     */
+  keptApartFrom: string | null;
 }

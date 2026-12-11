@@ -9,6 +9,7 @@ import { Btn } from "@/components/shell";
 import { useAddSources, useDropFiles } from "./hooks";
 import { ACCEPT, bytes, KIND_LABEL } from "./upload";
 import { StructurePill } from "./bits";
+import { FromDemandPill } from "@/components/demand/bits";
 
 /** Sources on the model page: what has been added, a drop zone to add more, and the sample-values switch. */
 export function SourcesSection({ modelId }: { modelId: number }) {
@@ -47,9 +48,9 @@ export function SourcesSection({ modelId }: { modelId: number }) {
             <div className="grid grid-cols-[1fr_90px_80px_60px_120px_70px] gap-2 px-3 py-1.5 border-b eyebrow"><span>File</span><span>Kind</span><span>Structure</span><span className="text-right">Tables</span><span className="text-right">Read</span><span className="text-right">Problems</span></div>
             {v.files.map((f) => (
               <Link key={f.id} href={`/models/${modelId}/sources?file=${f.id}`} className="grid grid-cols-[1fr_90px_80px_60px_120px_70px] gap-2 items-center px-3 py-2 border-b hover:bg-secondary/60" data-testid={`row-source-${f.id}`}>
-                <span className="font-medium truncate">{f.fileName}{f.version > 1 && <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">v{f.version}</span>}</span>
+                <span className="font-medium truncate">{f.fileName}{f.version > 1 && <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">v{f.version}</span>}{f.origin === "demand" && <span className="ml-1.5"><FromDemandPill title={`Inferred from ${f.demandFileName ?? "demand files"}`} /></span>}</span>
                 <span className="font-mono text-[10.5px] text-muted-foreground truncate" title={f.format ?? ""}>{KIND_LABEL[f.kind]}{f.format && f.kind === "ddl" ? ` · ${f.format}` : ""}</span>
-                <span><StructurePill s={f.structure} /></span>
+                <span>{f.origin === "demand" ? null : <StructurePill s={f.structure} />}</span>
                 <span className="font-mono text-right tabular-nums">{f.tableCount}</span>
                 <span className="font-mono text-right tabular-nums text-[11px]" title={`${f.bytesRead} of ${f.bytesTotal} bytes`}>{f.bytesRead >= f.bytesTotal ? bytes(f.bytesTotal) : `${bytes(f.bytesRead)} of ${bytes(f.bytesTotal)}`}</span>
                 <span className={`font-mono text-right tabular-nums ${f.problemCount ? "text-[hsl(var(--amber))]" : "text-muted-foreground"}`}>{f.problemCount}</span>

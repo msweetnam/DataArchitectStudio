@@ -14,4 +14,5 @@ export const SourceLinkOrigin = {
   nested: 'nested',
   suggested: 'suggested',
   user: 'user',
+  demand: 'demand',
 } as const;

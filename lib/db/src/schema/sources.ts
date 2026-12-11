@@ -44,6 +44,10 @@ export const sourceFilesTable = pgTable(
     rowsRead: integer("rows_read").notNull().default(0),
     problems: jsonb("problems").$type<SourceProblem[]>().notNull().default([]),
     problemCount: integer("problem_count").notNull().default(0),
+    /** file: a real file the user added; demand: built by the app from what demand files use (no real file yet). */
+    origin: text("origin").notNull().default("file"),
+    /** For a source built from demand: the demand file it is named after. */
+    demandFileId: integer("demand_file_id"),
     /** How many times the file was re-read from a newer version. */
     version: integer("version").notNull().default(1),
     /** Soft delete, so removing a source can be undone. */
@@ -79,6 +83,12 @@ export const sourceTablesTable = pgTable(
     /** Keys the file states or the app found: primary and unique, by field origKey. */
     keys: jsonb("keys").$type<SourceKey[]>().notNull().default([]),
     ordinal: integer("ordinal").notNull().default(0),
+    /** Built from demand: every demand file that uses this table. */
+    demandFileIds: jsonb("demand_file_ids").$type<number[]>().notNull().default([]),
+    /** Built from demand: the real source table that took over (same name), while that table is in the model. */
+    replacedByTableId: integer("replaced_by_table_id"),
+    /** The user reversed the take-over: keep this table even though a real table has the same name. */
+    keepSeparate: boolean("keep_separate").notNull().default(false),
   },
   (t) => [index("source_tables_file_idx").on(t.sourceFileId)],
 );
@@ -108,6 +118,8 @@ export const sourceFieldsTable = pgTable(
     /** Short hashes of distinct values read (id-like fields only), to measure overlap for suggested links. */
     valueHashes: jsonb("value_hashes").$type<string[]>().notNull().default([]),
     definition: text("definition").notNull().default(""),
+    /** Built from demand: every demand file that uses this field. */
+    demandFileIds: jsonb("demand_file_ids").$type<number[]>().notNull().default([]),
   },
   (t) => [index("source_fields_table_idx").on(t.sourceTableId)],
 );
@@ -131,7 +143,7 @@ export const sourceLinksTable = pgTable(
       .references(() => sourceTablesTable.id, { onDelete: "cascade" }),
     childFieldIds: jsonb("child_field_ids").$type<number[]>().notNull().default([]),
     parentFieldIds: jsonb("parent_field_ids").$type<number[]>().notNull().default([]),
-    /** declared | nested | suggested | user */
+    /** declared | nested | suggested | user | demand (two fields joined in a demand file) */
     origin: text("origin").notNull(),
     /** suggested | confirmed | rejected */
     status: text("status").notNull(),
@@ -139,6 +151,8 @@ export const sourceLinksTable = pgTable(
     decidedBy: text("decided_by").notNull().default("app"),
     score: doublePrecision("score").notNull().default(0),
     evidence: jsonb("evidence").$type<string[]>().notNull().default([]),
+    /** For a link from demand: the demand files that join these fields. */
+    demandFileIds: jsonb("demand_file_ids").$type<number[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("source_links_model_idx").on(t.modelId)],

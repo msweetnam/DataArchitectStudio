@@ -5,6 +5,7 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+import type { DemandFileRef } from './demandFileRef';
 import type { FieldStats } from './fieldStats';
 import type { SourceFieldTypeOrigin } from './sourceFieldTypeOrigin';
 
@@ -24,4 +25,6 @@ export interface SourceField {
   stats: FieldStats | null;
   definition: string;
   corrected: string[];
+  /** Demand files that use this field (fields built from demand) */
+  demandFiles: DemandFileRef[];
 }
