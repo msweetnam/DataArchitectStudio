@@ -28,7 +28,9 @@ import {
   getListDiagramDecisionsQueryKey,
   getListTransformationsQueryKey,
   getGetModelQueryKey,
+  getListManualChangesQueryKey,
 } from "@workspace/api-client-react";
+import type { ManualMarks } from "./manual-marks";
 import type {
   Finding,
   EntityInput,
@@ -63,6 +65,8 @@ export type WbCtx = {
   select: (s: Selection) => void;
   findingsByEntity: Map<number, Finding[]>;
   findingsByAttr: Map<number, Finding[]>;
+  /** The user's own changes by table / column (logical diagrams only). */
+  manual: ManualMarks;
   ops: ReturnType<typeof useDiagramOps>;
   confirm: (message: string, action: () => void) => void;
   focusEntity: (id: number) => void;
@@ -121,6 +125,7 @@ export function useInvalidateDiagram(diagramId: number, modelId?: number) {
     if (modelId) {
       qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
       qc.invalidateQueries({ queryKey: getGetDesignQueryKey(modelId) });
+      qc.invalidateQueries({ queryKey: getListManualChangesQueryKey(modelId) });
     }
     qc.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && /^\/api\/attributes\/\d+\/trace/.test(q.queryKey[0] as string) });
   }, [qc, diagramId, modelId]);

@@ -6,6 +6,7 @@ import { AlertTriangle, Plus } from "lucide-react";
 import type { Entity, Relationship, Attribute, Finding } from "@workspace/api-client-react";
 import { useWb, ROLE_COLOR } from "./ctx";
 import { keyMarkers } from "./keys";
+import { ManualMarker } from "./manual-marks";
 
 export type EntityNodeT = Node<{ entity: Entity }, "entity">;
 export type RelEdgeT = Edge<{ rel: Relationship }, "rel">;
@@ -19,7 +20,8 @@ function worst(fs: Finding[] | undefined) {
 const SEV = { critical: "hsl(352 70% 44%)", warning: "hsl(38 85% 45%)", info: "hsl(190 60% 32%)" } as const;
 
 function AttrRow({ a, entityId, keys }: { a: Attribute; entityId: number; keys: string[] }) {
-  const { selection, select, findingsByAttr } = useWb();
+  const { selection, select, findingsByAttr, manual } = useWb();
+  const mm = manual.byAttr.get(a.id);
   const sel = selection?.type === "attribute" && selection.id === a.id;
   const w = worst(findingsByAttr.get(a.id));
   const marks: { t: string; c: string }[] = [
@@ -44,6 +46,7 @@ function AttrRow({ a, entityId, keys }: { a: Attribute; entityId: number; keys: 
         {a.name}
         {hasRule && <span className="ml-1 font-mono text-[8px] text-[hsl(var(--teal))]" title={[a.checkExpression && `CHECK ${a.checkExpression}`, a.allowedValues.length && `IN (${a.allowedValues.join(", ")})`].filter(Boolean).join("\n")}>ck</span>}
         {w && <AlertTriangle className="inline w-2.5 h-2.5 ml-1 -mt-0.5" style={{ color: SEV[w] }} />}
+        {mm && <span className="ml-1 inline-flex align-middle -mt-0.5"><ManualMarker mark={mm} entityId={entityId} attributeId={a.id} label={a.name} /></span>}
       </span>
       <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[96px]">{a.dataType}</span>
       <span className={`font-mono text-[8.5px] text-right ${a.nullable ? "text-muted-foreground/60" : "text-foreground font-semibold"}`}>{a.nullable ? "N" : "NN"}</span>
@@ -53,7 +56,8 @@ function AttrRow({ a, entityId, keys }: { a: Attribute; entityId: number; keys: 
 
 export const EntityNode = memo(function EntityNode({ data }: NodeProps<EntityNodeT>) {
   const e = data.entity;
-  const { findingsByEntity, ops, select, isPhysical } = useWb();
+  const { findingsByEntity, ops, select, isPhysical, manual } = useWb();
+  const mm = manual.byEntity.get(e.id);
   const attrs = [...e.attributes].sort((a, b) => a.ordinal - b.ordinal);
   const pk = attrs.filter((a) => a.isPrimaryKey);
   const rest = attrs.filter((a) => !a.isPrimaryKey);
@@ -72,6 +76,7 @@ export const EntityNode = memo(function EntityNode({ data }: NodeProps<EntityNod
         </span>
         {e.role !== "entity" && <span className="font-mono text-[8.5px] uppercase tracking-wider px-1 rounded-[2px]" style={{ color: `hsl(${role})`, border: `1px solid hsl(${role} / 0.5)` }}>{e.role}</span>}
         <span className="ml-auto flex items-center gap-1">
+          {mm && <ManualMarker mark={mm} entityId={e.id} label={e.name} />}
           {w && <span className="flex items-center gap-0.5 font-mono text-[9px] font-semibold" style={{ color: SEV[w] }} title={fs?.map((f) => f.message).join("\n")}><AlertTriangle className="w-3 h-3" />{fs?.length}</span>}
           <button
             className="opacity-0 group-hover:opacity-100 nodrag text-muted-foreground hover:text-primary"

@@ -30,10 +30,13 @@ import {
   useUpdateDiagram,
   useDeleteDiagram,
   getListArchitectMessagesQueryKey,
+  useListManualChanges,
+  getListManualChangesQueryKey,
 } from "@workspace/api-client-react";
 import type { Finding, Cardinality, Entity } from "@workspace/api-client-react";
 import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveReview } from "@/components/wb/ctx";
 import type { Selection, WbCtx } from "@/components/wb/ctx";
+import { buildManualMarks, EMPTY_MARKS } from "@/components/wb/manual-marks";
 import { EntityNode, RelEdge, autoLayout, NODE_W } from "@/components/wb/er";
 import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
@@ -169,6 +172,8 @@ function Workbench() {
     findingsQ.data?.filter((f) => f.status === "open" && f.entityId && !f.attributeId).forEach((f) => m.set(f.entityId!, [...(m.get(f.entityId!) ?? []), f]));
     return m;
   }, [findingsQ.data]);
+  const manualQ = useListManualChanges(modelId, { query: { enabled: !!modelId && !!d && !isPhysical, queryKey: getListManualChangesQueryKey(modelId) } });
+  const manual = useMemo(() => (isPhysical ? EMPTY_MARKS : buildManualMarks(manualQ.data, diagramId)), [isPhysical, manualQ.data, diagramId]);
   const findingsByAttr = useMemo(() => {
     const m = new Map<number, Finding[]>();
     findingsQ.data?.filter((f) => f.status === "open" && f.attributeId).forEach((f) => m.set(f.attributeId!, [...(m.get(f.attributeId!) ?? []), f]));
@@ -415,7 +420,7 @@ function Workbench() {
   }, [targetQ.data, entities, isPhysical]);
 
   const selectedIds = useMemo(() => nodes.filter((n) => n.selected).map((n) => Number(n.id)), [nodes]);
-  const ctx: WbCtx = { deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
+  const ctx: WbCtx = { deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
   const selectedCount = selectedIds.length;
 
   if (diagramQ.isLoading) {
