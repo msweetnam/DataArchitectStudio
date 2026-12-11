@@ -153,17 +153,24 @@ export async function readDemandWithAi(buf: Buffer, fileName: string, knownField
     maxRetries: 2,
     abortSignal,
   });
-  const text = await result.text;
+  return demandFromAiReply(await result.text, file.kind, file.format, problems, buf.length);
+}
+
+/**
+ * Turn the AI's reply for a demand file into what the app keeps. Separate from the AI call so tests can feed a fixed
+ * reply through the same path.
+ */
+export function demandFromAiReply(text: string, kind: DemandFileKind, format: string | null, problems: Problems, bytesTotal: number): DemandReadResult {
   const parsed = extractJson<{ summary?: string; items?: AiItem[] }>(text);
   if (!parsed) {
     problems.add("whole file", "The AI's reading of this file could not be understood; try adding it again");
-    return empty(file.kind, file.format);
+    return { kind, format, readBy: "ai", summary: "", items: [], problems: problems.list, problemCount: problems.count, bytesTotal };
   }
   const items: RawItem[] = [];
   for (const it of parsed.items ?? []) {
-    const kind = (["measure", "attribute", "filter", "grain", "kpi"] as const).find((k) => k === it.kind);
+    const itemKind = (["measure", "attribute", "filter", "grain", "kpi"] as const).find((k) => k === it.kind);
     const name = String(it.name ?? "").trim();
-    if (!kind || !name) continue;
+    if (!itemKind || !name) continue;
     const fields: FieldRef[] = (it.fields ?? [])
       .filter((f) => f && typeof f.column === "string" && f.column.trim())
       .slice(0, 8)
@@ -174,26 +181,26 @@ export async function readDemandWithAi(buf: Buffer, fileName: string, knownField
       });
     const level = it.level && /^(year|quarter|month|week|day|hour)$/.test(it.level) ? it.level : null;
     items.push({
-      kind,
+      kind: itemKind,
       name: name.slice(0, 200),
-      aggregation: kind === "measure" || kind === "kpi" ? (it.aggregation ?? "calculated") : null,
+      aggregation: itemKind === "measure" || itemKind === "kpi" ? (it.aggregation ?? "calculated") : null,
       calculation: String(it.calculation ?? "").slice(0, 1000),
-      role: kind === "attribute" ? (it.role === "slicer" || it.role === "filter" ? it.role : "group") : kind === "filter" ? "filter" : null,
-      level: kind === "grain" ? (level ?? name.toLowerCase().match(/year|quarter|month|week|day/)?.[0] ?? null) : level,
-      detail: kind === "filter" ? String(it.condition ?? "").slice(0, 500) : "",
+      role: itemKind === "attribute" ? (it.role === "slicer" || it.role === "filter" ? it.role : "group") : itemKind === "filter" ? "filter" : null,
+      level: itemKind === "grain" ? (level ?? name.toLowerCase().match(/year|quarter|month|week|day/)?.[0] ?? null) : level,
+      detail: itemKind === "filter" ? String(it.condition ?? "").slice(0, 500) : "",
       fields,
       place: String(it.place ?? "").slice(0, 200),
       text: String(it.text ?? name).slice(0, 500),
     });
   }
   return {
-    kind: file.kind,
-    format: file.format,
+    kind,
+    format,
     readBy: "ai",
     summary: String(parsed.summary ?? "").slice(0, 1000),
     items,
     problems: problems.list,
     problemCount: problems.count,
-    bytesTotal: buf.length,
+    bytesTotal,
   };
 }

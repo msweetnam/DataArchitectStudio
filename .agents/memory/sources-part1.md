@@ -15,3 +15,5 @@ description: How the user wants the Sources/Demand/Architect spec delivered, and
 - Part 3 (target design) was built and shown 2026-12-10; the spec is complete after it — stop and wait for the user.
 - Design AI tests are nondeterministic: assert structure (facts have grain, merge listed as assumption, reversal splits the sources), never exact table names. The AI may legitimately leave a whole source out (e.g. web orders) if no demand uses it.
 - Design results reference data only by handles (T/F/L/D ids); names from files never reach DDL except as quoted identifiers.
+- Demand read by the AI is tested deterministically by feeding a fixed AI reply (the JSON the reader asks for) through the reply parser, then the normal add path; keep the AI call separate from parsing.
+- A report with a monthly grain but no date field gets a made-up `date` column on its main table, even when that table already has a date field from another file. Realistic fixed replies should name the date field.
