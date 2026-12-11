@@ -6,19 +6,19 @@ import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
 import { and, eq } from "drizzle-orm";
-import { db, findingsTable, designAssumptionsTable } from "@workspace/db";
+import { db, findingsTable, designAssumptionsTable, designProposalsTable } from "@workspace/db";
 import { readSource, chunksOf } from "../src/lib/sources/read";
 import { addSource, getSources, removePreview, removeSource, restoreSource, rereadSource, setLinkStatus } from "../src/lib/sources/store";
 import { loadDesignInputs, type DesignInputs } from "../src/lib/design/data";
 import { acceptUpdate, undoUpdate, applyUpdate } from "../src/lib/design/updates";
 import { listManual, keepMine, useSource, setManualLocked, setManualLockedMany } from "../src/lib/design/manual";
 import { convertLogicalModelToSource } from "../src/lib/design/convert";
-import { applyDesign, proposeForChanges, startDesign, reviseAssumption, type DesignResult } from "../src/lib/design/run";
+import { applyDesign, applyProposal, proposeForChanges, startDesign, reviseAssumption, type DesignResult } from "../src/lib/design/run";
 import { getDesign, setTableLineage, traceAttribute } from "../src/lib/design/store";
 import { syncLineageFindings, logicalDiagramOf } from "../src/lib/design/problems";
 import { createSourcesSample } from "../src/lib/design/sample";
 import { SAMPLE_SOURCES } from "../src/lib/design/sampleFiles";
-import { loadDiagramGraph, updateAttribute, updateEntity, revertChange } from "../src/lib/modelStore";
+import { loadDiagramGraph, updateAttribute, updateEntity, revertChange, deleteAttribute, updateRelationship, createConstraint, updateConstraint } from "../src/lib/modelStore";
 import { generate } from "../src/lib/generators";
 import { isConfigured, loadAiSettings } from "../src/lib/ai";
 import { getDemand } from "../src/lib/demand/store";
@@ -518,6 +518,160 @@ describe("manual changes (the user's own edits win over sources while locked)", 
     assert.equal(col!.definition, "Mine");
     assert.ok(!g.attributes.some((a) => a.entityId === dim2.id && a.name === "segment"));
     assert.equal((await listManual(modelId)).entries.length, 1, "the replay itself is not a new manual change");
+  });
+});
+
+describe("locked manual changes survive every way the architect edits the model", () => {
+  const setup = async (name: string) => {
+    const { modelId } = await sampleWithDesign(name);
+    const d = (await logicalDiagramOf(modelId))!;
+    const g = await loadDiagramGraph(d.id);
+    const dim = g.entities.find((e) => e.name === "dim_customer")!;
+    const seg = g.attributes.find((a) => a.entityId === dim.id && a.name === "segment")!;
+    const graph = () => loadDiagramGraph(d.id);
+    const update = (title: string, operations: Parameters<typeof applyUpdate>[2]["operations"]) =>
+      applyUpdate(modelId, d.id, { title, reason: "test", operations, trigger: { fieldIds: [], itemIds: [] } });
+    const manualFlags = () => db.select().from(findingsTable).where(and(eq(findingsTable.diagramId, d.id), eq(findingsTable.source, "manual"), eq(findingsTable.status, "open")));
+    const openConflicts = async () => (await listManual(modelId)).conflicts.filter((c) => c.status === "open");
+    return { modelId, d, g, dim, seg, graph, update, manualFlags, openConflicts };
+  };
+
+  test("revising an assumption: the user's value stays and a conflict is recorded; the rest of the revision applies", async () => {
+    const { modelId, dim, seg, graph, manualFlags, openConflicts } = await setup("Locked revision");
+    await updateAttribute(seg.id, { definition: "Mine" }, "user");
+    const merge = (await getDesign(modelId)).assumptions.find((a) => a.kind === "merge")!;
+    const r = await reviseAssumption(merge.id, "Use the CRM customers only");
+    await r.apply({
+      reply: "Changed the customer dimension.",
+      operations: [
+        { op: "update_column", table: "dim_customer", column: "segment", set: { definition: "From the revision" } },
+        { op: "add_column", table: "dim_customer", column: { name: "crm_flag", type: "Boolean" } },
+      ],
+    });
+    const g = await graph();
+    assert.equal(g.attributes.find((a) => a.id === seg.id)!.definition, "Mine");
+    assert.ok(g.attributes.some((a) => a.entityId === dim.id && a.name === "crm_flag"), "the rest of the revision applied");
+    const cs = await openConflicts();
+    assert.equal(cs.length, 1);
+    assert.equal(cs[0]!.kind, "property");
+    assert.equal(cs[0]!.mine, "Mine");
+    assert.equal(cs[0]!.theirs, "From the revision");
+    assert.match(cs[0]!.title, /^Assume instead: /);
+    assert.equal((await manualFlags()).length, 1);
+    const [a] = await db.select().from(designAssumptionsTable).where(eq(designAssumptionsTable.id, merge.id));
+    assert.equal(a!.status, "replaced");
+    assert.equal((await getDesign(modelId)).status, "ready");
+  });
+
+  test("applying an old pending proposal: the user's value stays and a conflict is recorded", async () => {
+    const { modelId, d, seg, graph, manualFlags, openConflicts } = await setup("Locked old proposal");
+    await updateAttribute(seg.id, { definition: "Mine" }, "user");
+    const [p] = await db
+      .insert(designProposalsTable)
+      .values({ modelId, diagramId: d.id, title: "Old proposal", reason: "made before updates were automatic", status: "pending", operations: [{ op: "update_column", table: "dim_customer", column: "segment", set: { definition: "From the proposal" } }] })
+      .returning();
+    await applyProposal(p!.id);
+    assert.equal((await graph()).attributes.find((a) => a.id === seg.id)!.definition, "Mine");
+    const cs = await openConflicts();
+    assert.equal(cs.length, 1);
+    assert.equal(cs[0]!.theirs, "From the proposal");
+    assert.equal(cs[0]!.title, "Old proposal");
+    assert.equal((await manualFlags()).length, 1);
+    const [after] = await db.select().from(designProposalsTable).where(eq(designProposalsTable.id, p!.id));
+    assert.equal(after!.status, "applied");
+  });
+
+  test("deleting a table or column the user edited: it stays (with its columns and links) and a conflict is recorded", async () => {
+    const { g: before, dim, seg, graph, update, manualFlags, openConflicts } = await setup("Locked delete");
+    await updateAttribute(seg.id, { definition: "Mine" }, "user");
+    const cols = before.attributes.filter((a) => a.entityId === dim.id).map((a) => a.name).sort();
+    const rels = before.relationships.filter((r) => r.parentEntityId === dim.id).length;
+    assert.ok(rels >= 2);
+
+    assert.equal(await update("Drop the column", [{ op: "drop_column", table: "dim_customer", column: "segment" }]), null);
+    let g = await graph();
+    assert.equal(g.attributes.find((a) => a.entityId === dim.id && a.name === "segment")?.definition, "Mine");
+    let cs = await openConflicts();
+    assert.equal(cs.length, 1);
+    assert.equal(cs[0]!.kind, "removed");
+    assert.equal(cs[0]!.label, "dim_customer.segment");
+
+    assert.equal(await update("Drop the table", [{ op: "drop_table", table: "dim_customer" }]), null);
+    g = await graph();
+    const dim2 = g.entities.find((e) => e.name === "dim_customer");
+    assert.ok(dim2, "the table the user edited stays");
+    assert.deepEqual(g.attributes.filter((a) => a.entityId === dim2!.id).map((a) => a.name).sort(), cols);
+    assert.equal(g.attributes.find((a) => a.entityId === dim2!.id && a.name === "segment")!.definition, "Mine");
+    assert.equal(g.relationships.filter((r) => r.parentEntityId === dim2!.id).length, rels, "its relationships come back too");
+    cs = await openConflicts();
+    assert.equal(cs.length, 2);
+    const t = cs.find((c) => c.label === "dim_customer")!;
+    assert.equal(t.kind, "removed");
+    assert.equal(t.title, "Drop the table");
+    assert.equal((await manualFlags()).length, 2);
+  });
+
+  test("re-adding a column the user deleted: it stays out and a conflict is recorded; use source adds it", async () => {
+    const { dim, seg, graph, update, manualFlags, openConflicts } = await setup("Locked re-add");
+    await deleteAttribute(seg.id, "user");
+    const row = await update("Bring segment back", [{ op: "add_column", table: "dim_customer", column: { name: "segment", type: "String(50)", definition: "From the source" } }]);
+    assert.equal(row, null, "nothing else changed, so no update to review");
+    assert.ok(!(await graph()).attributes.some((a) => a.entityId === dim.id && a.name === "segment"), "stays deleted");
+    const cs = await openConflicts();
+    assert.equal(cs.length, 1);
+    assert.equal(cs[0]!.kind, "added");
+    assert.equal(cs[0]!.label, "dim_customer.segment");
+    assert.equal(cs[0]!.mine, "leave it out");
+    assert.equal((await manualFlags()).length, 1);
+    await useSource(cs[0]!.id);
+    const back = (await graph()).attributes.find((a) => a.entityId === dim.id && a.name === "segment");
+    assert.equal(back?.definition, "From the source");
+    assert.equal((await manualFlags()).length, 0);
+  });
+
+  test("relationship edits: the user's cardinality stays against an update, and the relationship stays against a drop", async () => {
+    const { g: before, dim, graph, update, manualFlags, openConflicts } = await setup("Locked relationship");
+    const fsl = before.entities.find((e) => e.name === "fact_sales_line")!;
+    const rel = before.relationships.find((r) => r.parentEntityId === dim.id && r.childEntityId === fsl.id)!;
+    await updateRelationship(rel.id, { cardinality: "one-or-more" }, "user");
+
+    assert.equal(await update("Change cardinality", [{ op: "update_relationship", parent: "dim_customer", child: "fact_sales_line", set: { cardinality: "zero-or-one" } }]), null);
+    let r = (await graph()).relationships.find((x) => x.id === rel.id);
+    assert.equal(r?.cardinality, "one-or-more");
+    let cs = await openConflicts();
+    assert.equal(cs.length, 1);
+    assert.equal(cs[0]!.kind, "property");
+    assert.equal(cs[0]!.property, "cardinality");
+    assert.equal(cs[0]!.mine, "one-or-more");
+    assert.equal(cs[0]!.theirs, "zero-or-one");
+    assert.equal(cs[0]!.entityId, fsl.id);
+
+    assert.equal(await update("Drop the link", [{ op: "drop_relationship", parent: "dim_customer", child: "fact_sales_line" }]), null);
+    r = (await graph()).relationships.find((x) => x.parentEntityId === dim.id && x.childEntityId === fsl.id);
+    assert.ok(r, "the relationship stays");
+    assert.equal(r!.cardinality, "one-or-more");
+    cs = await openConflicts();
+    assert.equal(cs.length, 2);
+    assert.ok(cs.some((c) => (c.kind as string) === "removed" && c.title === "Drop the link"));
+    assert.equal((await manualFlags()).length, 2);
+  });
+
+  test("constraint edits: a key the user added and renamed stays against a drop, and a conflict is recorded", async () => {
+    const { g, dim, graph, update, manualFlags, openConflicts } = await setup("Locked constraint");
+    const email = g.attributes.find((a) => a.entityId === dim.id && a.name === "email")!;
+    const k = await createConstraint(dim.id, { kind: "ak", name: "ak_email", attributeIds: [email.id] }, "user");
+    await updateConstraint(k!.constraint.id, { name: "ak_customer_email" }, "user");
+
+    assert.equal(await update("Drop the key", [{ op: "drop_constraint", table: "dim_customer", name: "ak_customer_email" }]), null);
+    const c = ((await graph()).constraints ?? []).find((x) => x.entityId === dim.id && x.name === "ak_customer_email");
+    assert.ok(c, "the key stays");
+    assert.deepEqual(c!.attributeIds, [email.id]);
+    const cs = await openConflicts();
+    assert.equal(cs.length, 1);
+    assert.equal(cs[0]!.kind, "removed");
+    assert.equal(cs[0]!.title, "Drop the key");
+    assert.equal(cs[0]!.entityId, dim.id);
+    assert.equal((await manualFlags()).length, 1);
   });
 });
 

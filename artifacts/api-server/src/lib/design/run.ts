@@ -374,14 +374,21 @@ export async function reviseAssumption(assumptionId: number, instead: string | n
     instead = "Serve this demand item in the target after all.";
   }
   await setStatus(a.modelId, "revising", "Working out what the change affects");
-  return { modelId: a.modelId, diagram, run: () => runRevision(a.modelId, diagram, a, instead) };
+  return {
+    modelId: a.modelId,
+    diagram,
+    run: () => runRevision(a.modelId, diagram, a, instead),
+    /** Apply a revision already worked out (the AI's answer, or a fixed one in tests) through the same path. */
+    apply: (parsed: RevisionResult) => applyRevision(a.modelId, diagram, a, instead, parsed),
+  };
 }
+
+export type RevisionResult = { reply?: string; operations?: AiOp[]; assumptions?: DesignAssumption[]; left_out?: DesignResult["left_out"] };
 
 async function runRevision(modelId: number, diagram: DiagramRow, a: typeof designAssumptionsTable.$inferSelect, instead: string | null) {
   const log = logger.child({ modelId, assumptionId: a.id });
   try {
     const inp = await loadDesignInputs(modelId);
-    const res = new Resolver(inp);
     const g = await loadDiagramGraph(diagram.id);
     const shaped = g.entities.filter((e) => a.affects.entityIds.includes(e.id)).map((e) => e.name);
     const prompt = `You designed the target below. The user ${instead ? "wants a different assumption" : "reversed one of your assumptions"}.
@@ -407,32 +414,39 @@ ${REVISE_SPEC}`;
       const n = (s.match(/"op"\s*:/g) ?? []).length;
       return n ? `Prepared ${n} change${n === 1 ? "" : "s"}` : "Working out what the change affects";
     });
-    const parsed = extractJson<{ reply?: string; operations?: AiOp[]; assumptions?: DesignAssumption[]; left_out?: DesignResult["left_out"] }>(text);
+    const parsed = extractJson<RevisionResult>(text);
     if (!parsed) throw new Error("The architect did not return a usable change. Try again.");
     const [row] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
     if (row?.status !== "revising") return;
-    const { changes, errors } = await notManual(() => applyOperations(diagram.id, parsed.operations ?? [], { design: res, actor: "architect" }));
-    const prot = await protectManual(modelId, diagram.id, changes, { title: instead ? `Assume instead: ${a.title}` : `Reversed: ${a.title}`, reason: "Revising an assumption." });
-    await db.update(designAssumptionsTable).set({ status: instead ? "replaced" : "reversed", instead }).where(eq(designAssumptionsTable.id, a.id));
-    const rows = (await assumptionRows(modelId, diagram.id, res, parsed.assumptions ?? [], parsed.left_out)).map((r) => ({ ...r, replacesId: a.id }));
-    if (rows.length) await db.insert(designAssumptionsTable).values(rows);
-    await coverGaps(modelId, diagram.id, inp);
-    await placeNew(diagram.id);
-    const notes = [...new Set([...errors, ...res.errors])];
-    await addMessage(
-      diagram.id,
-      "assistant",
-      `${instead ? "You told me to assume instead" : "You reversed my assumption"}: _${a.title}_\n\n${parsed.reply ?? "I changed the target to match."}${notes.length ? `\n\n_Some changes could not be applied: ${notes.slice(0, 6).join("; ")}_` : ""}${prot.conflictIds.length ? `\n\n_Your locked manual changes won ${prot.conflictIds.length} disagreement(s); see Conflicts under Changes on the design page._` : ""}`,
-      changes.map((c) => c.summary),
-    );
-    await setStatus(modelId, "ready", null);
-    await syncLineageFindings(modelId);
-    await runLint((await db.select().from(diagramsTable).where(eq(diagramsTable.id, diagram.id)))[0]!, null);
+    await applyRevision(modelId, diagram, a, instead, parsed);
   } catch (err) {
     if (err instanceof Cancelled) return;
     log.error({ err }, "revision failed");
     await setStatus(modelId, "ready", `The change failed: ${describeAiError(err)}`, "revising");
   }
+}
+
+/** Write a revision into the model: the architect's operations, then the user's locked changes win where they disagree. */
+async function applyRevision(modelId: number, diagram: DiagramRow, a: typeof designAssumptionsTable.$inferSelect, instead: string | null, parsed: RevisionResult) {
+  const inp = await loadDesignInputs(modelId);
+  const res = new Resolver(inp);
+  const { changes, errors } = await notManual(() => applyOperations(diagram.id, parsed.operations ?? [], { design: res, actor: "architect" }));
+  const prot = await protectManual(modelId, diagram.id, changes, { title: instead ? `Assume instead: ${a.title}` : `Reversed: ${a.title}`, reason: "Revising an assumption." });
+  await db.update(designAssumptionsTable).set({ status: instead ? "replaced" : "reversed", instead }).where(eq(designAssumptionsTable.id, a.id));
+  const rows = (await assumptionRows(modelId, diagram.id, res, parsed.assumptions ?? [], parsed.left_out)).map((r) => ({ ...r, replacesId: a.id }));
+  if (rows.length) await db.insert(designAssumptionsTable).values(rows);
+  await coverGaps(modelId, diagram.id, inp);
+  await placeNew(diagram.id);
+  const notes = [...new Set([...errors, ...res.errors])];
+  await addMessage(
+    diagram.id,
+    "assistant",
+    `${instead ? "You told me to assume instead" : "You reversed my assumption"}: _${a.title}_\n\n${parsed.reply ?? "I changed the target to match."}${notes.length ? `\n\n_Some changes could not be applied: ${notes.slice(0, 6).join("; ")}_` : ""}${prot.conflictIds.length ? `\n\n_Your locked manual changes won ${prot.conflictIds.length} disagreement(s); see Conflicts under Changes on the design page._` : ""}`,
+    changes.map((c) => c.summary),
+  );
+  await setStatus(modelId, "ready", null);
+  await syncLineageFindings(modelId);
+  await runLint((await db.select().from(diagramsTable).where(eq(diagramsTable.id, diagram.id)))[0]!, null);
 }
 
 /** Put tables the architect added later next to the rest instead of on top of them. */
