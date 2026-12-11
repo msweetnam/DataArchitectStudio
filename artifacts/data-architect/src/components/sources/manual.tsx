@@ -43,10 +43,10 @@ export function useManualActions(modelId: number) {
 type Actions = ReturnType<typeof useManualActions>;
 
 /** A conflict: where the sources disagree with one of the user's changes. */
-export function ConflictLine({ c, a, onTable }: { c: ManualConflict; a: Actions; onTable?: (entityId: number) => void }) {
+export function ConflictLine({ c, a, onTable, testPrefix = "" }: { c: ManualConflict; a: Actions; onTable?: (entityId: number) => void; testPrefix?: string }) {
   const open = c.status === "open";
   return (
-    <div className={`flex items-start gap-2 text-[12px] px-2 py-1.5 rounded-sm ${open ? "bg-[hsl(var(--amber))]/10" : "bg-secondary/40"}`} data-testid={`manual-conflict-${c.id}`}>
+    <div className={`flex items-start gap-2 text-[12px] px-2 py-1.5 rounded-sm ${open ? "bg-[hsl(var(--amber))]/10" : "bg-secondary/40"}`} data-testid={`${testPrefix}manual-conflict-${c.id}`}>
       <AlertTriangle className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${open ? "text-[hsl(var(--amber))]" : "text-muted-foreground"}`} />
       <div className="min-w-0 flex-1">
         <div>
@@ -66,11 +66,11 @@ export function ConflictLine({ c, a, onTable }: { c: ManualConflict; a: Actions;
         <div className="text-[11px] text-muted-foreground truncate" title={c.reason}>From: {c.title}</div>
       </div>
       {open && (
-        <Btn variant="primary" className="h-6 text-[11px] shrink-0" disabled={a.busy} onClick={() => a.keep(c.id)} data-testid={`button-keep-mine-${c.id}`}>
+        <Btn variant="primary" className="h-6 text-[11px] shrink-0" disabled={a.busy} onClick={() => a.keep(c.id)} data-testid={`${testPrefix}button-keep-mine-${c.id}`}>
           <Check className="w-3 h-3" /> Keep mine
         </Btn>
       )}
-      <Btn variant="outline" className="h-6 text-[11px] shrink-0" disabled={a.busy} onClick={() => a.useSource(c.id)} data-testid={`button-use-source-${c.id}`}>
+      <Btn variant="outline" className="h-6 text-[11px] shrink-0" disabled={a.busy} onClick={() => a.useSource(c.id)} data-testid={`${testPrefix}button-use-source-${c.id}`}>
         <ArrowRight className="w-3 h-3" /> Use source
       </Btn>
     </div>

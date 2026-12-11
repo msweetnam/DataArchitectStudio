@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { KeysSection, SubmodelMembership } from "./keys";
 import { parseList } from "./domains";
 import { EntitySourcesSection, AttributeSourcesSection } from "@/components/design/lineage";
+import { ManualChangesSection } from "./manual-marks";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -70,6 +71,7 @@ function EntityProps({ e }: { e: Entity }) {
           <datalist id="opt-keys">{["partitionBy", "clusterBy", "distribution", "tablespace", "scdType", "fillfactor", "zorderBy", "storage"].map((o) => <option key={o} value={o} />)}</datalist>
         </div>
       </div>
+      {!isPhysical && <ManualChangesSection entityId={e.id} label={e.name} />}
       {!isPhysical && <EntitySourcesSection modelId={modelId} entityId={e.id} />}
       <KeysSection e={e} />
       <SubmodelMembership e={e} />
@@ -125,6 +127,7 @@ function AttrProps({ e, id }: { e: Entity; id: number }) {
       <Field label="Allowed">{bound ? <div className={ro}>{a.allowedValues.join(", ") || "any"}</div> : <Commit key={`v${a.id}${a.allowedValues.join(",")}`} value={a.allowedValues.join(", ")} mono testId="input-prop-attr-allowed" placeholder="any (comma separated list)" onCommit={(x) => ops.updateAttribute(a.id, { allowedValues: parseList(x) })} />}</Field>
       <Field label="Check">{bound ? <div className={ro}>{a.checkExpression ?? "none"}</div> : <Commit key={`c${a.id}${a.checkExpression}`} value={a.checkExpression ?? ""} mono testId="input-prop-attr-check" placeholder={`${a.name} > 0`} onCommit={(x) => ops.updateAttribute(a.id, { checkExpression: x.trim() || null })} />}</Field>
       <Field label="Definition"><Commit key={`def${a.id}${a.definition}`} value={a.definition} multiline testId="input-prop-attr-definition" onCommit={(x) => ops.updateAttribute(a.id, { definition: x })} /></Field>
+      {!isPhysical && <ManualChangesSection entityId={e.id} attributeId={a.id} label={`${e.name}.${a.name}`} />}
       <AttributeSourcesSection modelId={modelId} attributeId={a.id} isPhysical={isPhysical} />
       {bound && <p className="text-[10.5px] text-muted-foreground leading-snug">Nullability, default, allowed values and check{isPhysical ? "" : ", and data type"} come from domain <span className="font-mono">{dom!.name}</span>. Edit the domain or unbind to change them.</p>}
       {fs.length > 0 && <div className="pt-2 space-y-1">{fs.map((f) => <div key={f.id} className="flex gap-1.5 text-[11.5px]"><AlertTriangle className="w-3 h-3 mt-0.5 text-primary shrink-0" /><span>{f.message}{f.suggestion && <span className="block text-muted-foreground">{f.suggestion}</span>}</span></div>)}</div>}
