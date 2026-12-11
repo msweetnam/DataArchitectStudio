@@ -41,6 +41,7 @@ import {
   listSubmodels,
   listDomains,
   stringOptions,
+  asManual,
 } from "./modelStore";
 import { persistGraph, type GraphTableSpec, type GraphRelSpec } from "./persist";
 import { relinkConstraints } from "./compare";
@@ -1016,7 +1017,8 @@ Only include operations when the user asked for a change (or clearly agreed to y
 
   const text = await complete({ system, prompt, maxOutputTokens: 16000 });
   const parsed = extractJson<ChatResult>(text) ?? { reply: text };
-  const { changes, errors, notes } = await applyOperations(diagramId, parsed.operations ?? [], { design: design?.resolver ?? null });
+  // Edits the user asked for in chat are their own manual changes (recorded on logical diagrams).
+  const { changes, errors, notes } = await asManual(() => applyOperations(diagramId, parsed.operations ?? [], { design: design?.resolver ?? null }));
   if (design) await syncLineageFindings(d.modelId);
   const g2 = await loadDiagramGraph(diagramId);
   await saveDecisions(diagramId, g2, parsed.decisions);

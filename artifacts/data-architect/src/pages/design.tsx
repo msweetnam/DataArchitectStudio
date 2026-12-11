@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ManualConflicts } from "@/components/sources/manual";
 import { Link, useParams, useSearch } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, Sparkles, X, Undo2, MessageSquareText, AlertTriangle, Check, Ban, ExternalLink } from "lucide-react";
@@ -256,6 +257,7 @@ function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run:
           </div>
         )}
       </section>
+      <ManualConflicts modelId={v.modelId} onTable={onTable} />
       <section>
         <h2 className="eyebrow mb-2">Automatic updates</h2>
         <div className="text-[12px] text-muted-foreground mb-2">When sources or demand change after the design was made, the architect updates the model at once and flags the tables it changed. Accept an update to clear its flags, or undo it to put the model back.</div>

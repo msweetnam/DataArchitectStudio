@@ -1099,7 +1099,7 @@ export const ListDiagramFindingsResponseItem = zod.object({
   "entityId": zod.int().nullish(),
   "attributeId": zod.int().nullish(),
   "severity": zod.enum(['info', 'warning', 'critical']),
-  "source": zod.enum(['lint', 'architect', 'lineage']),
+  "source": zod.enum(['lint', 'architect', 'lineage', 'update', 'manual']),
   "ruleId": zod.string().nullish(),
   "message": zod.string(),
   "suggestion": zod.string().nullish(),
@@ -1123,7 +1123,7 @@ export const UpdateFindingResponse = zod.object({
   "entityId": zod.int().nullish(),
   "attributeId": zod.int().nullish(),
   "severity": zod.enum(['info', 'warning', 'critical']),
-  "source": zod.enum(['lint', 'architect', 'lineage']),
+  "source": zod.enum(['lint', 'architect', 'lineage', 'update', 'manual']),
   "ruleId": zod.string().nullish(),
   "message": zod.string(),
   "suggestion": zod.string().nullish(),
@@ -2948,6 +2948,225 @@ export const UndoDesignUpdateParams = zod.object({
 export const UndoDesignUpdateResponse = zod.object({
   "changes": zod.int(),
   "errors": zod.array(zod.string())
+})
+
+
+/**
+ * @summary The model's "Manual changes" source - the user's own edits to the logical model, with conflicts.
+ */
+export const ListManualChangesParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const ListManualChangesResponse = zod.object({
+  "entries": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "action": zod.enum(['create', 'update', 'delete']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "table": zod.string(),
+  "label": zod.string(),
+  "summary": zod.string(),
+  "locked": zod.boolean().describe('Locked: wins over the sources. Unlocked: the sources decide.'),
+  "status": zod.enum(['active', 'replaced']).describe('replaced: a source\'s value took over'),
+  "openConflicts": zod.int(),
+  "createdAt": zod.coerce.date()
+})),
+  "conflicts": zod.array(zod.object({
+  "id": zod.int(),
+  "manualChangeId": zod.int(),
+  "manualSummary": zod.string(),
+  "kind": zod.enum(['property', 'removed', 'added']),
+  "label": zod.string(),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "property": zod.string().nullable(),
+  "mine": zod.string(),
+  "theirs": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.enum(['open', 'kept']).describe('open: waiting for the user; kept: the user kept their value'),
+  "createdAt": zod.coerce.date()
+}))
+})
+
+
+/**
+ * @summary Lock or unlock every manual change of the model, or of one table.
+ */
+export const LockManualChangesParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const LockManualChangesBody = zod.object({
+  "locked": zod.boolean(),
+  "entityId": zod.int().nullish()
+})
+
+export const LockManualChangesResponse = zod.object({
+  "entries": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "action": zod.enum(['create', 'update', 'delete']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "table": zod.string(),
+  "label": zod.string(),
+  "summary": zod.string(),
+  "locked": zod.boolean().describe('Locked: wins over the sources. Unlocked: the sources decide.'),
+  "status": zod.enum(['active', 'replaced']).describe('replaced: a source\'s value took over'),
+  "openConflicts": zod.int(),
+  "createdAt": zod.coerce.date()
+})),
+  "conflicts": zod.array(zod.object({
+  "id": zod.int(),
+  "manualChangeId": zod.int(),
+  "manualSummary": zod.string(),
+  "kind": zod.enum(['property', 'removed', 'added']),
+  "label": zod.string(),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "property": zod.string().nullable(),
+  "mine": zod.string(),
+  "theirs": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.enum(['open', 'kept']).describe('open: waiting for the user; kept: the user kept their value'),
+  "createdAt": zod.coerce.date()
+}))
+})
+
+
+/**
+ * @summary Lock (your value wins over sources) or unlock (sources decide) one manual change.
+ */
+export const LockManualChangeParams = zod.object({
+  "manualChangeId": zod.coerce.number().int()
+})
+
+export const LockManualChangeBody = zod.object({
+  "locked": zod.boolean()
+})
+
+export const LockManualChangeResponse = zod.object({
+  "entries": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "action": zod.enum(['create', 'update', 'delete']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "table": zod.string(),
+  "label": zod.string(),
+  "summary": zod.string(),
+  "locked": zod.boolean().describe('Locked: wins over the sources. Unlocked: the sources decide.'),
+  "status": zod.enum(['active', 'replaced']).describe('replaced: a source\'s value took over'),
+  "openConflicts": zod.int(),
+  "createdAt": zod.coerce.date()
+})),
+  "conflicts": zod.array(zod.object({
+  "id": zod.int(),
+  "manualChangeId": zod.int(),
+  "manualSummary": zod.string(),
+  "kind": zod.enum(['property', 'removed', 'added']),
+  "label": zod.string(),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "property": zod.string().nullable(),
+  "mine": zod.string(),
+  "theirs": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.enum(['open', 'kept']).describe('open: waiting for the user; kept: the user kept their value'),
+  "createdAt": zod.coerce.date()
+}))
+})
+
+
+/**
+ * @summary Keep your value where a source disagrees; the flag clears.
+ */
+export const KeepManualChangeParams = zod.object({
+  "conflictId": zod.coerce.number().int()
+})
+
+export const KeepManualChangeResponse = zod.object({
+  "entries": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "action": zod.enum(['create', 'update', 'delete']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "table": zod.string(),
+  "label": zod.string(),
+  "summary": zod.string(),
+  "locked": zod.boolean().describe('Locked: wins over the sources. Unlocked: the sources decide.'),
+  "status": zod.enum(['active', 'replaced']).describe('replaced: a source\'s value took over'),
+  "openConflicts": zod.int(),
+  "createdAt": zod.coerce.date()
+})),
+  "conflicts": zod.array(zod.object({
+  "id": zod.int(),
+  "manualChangeId": zod.int(),
+  "manualSummary": zod.string(),
+  "kind": zod.enum(['property', 'removed', 'added']),
+  "label": zod.string(),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "property": zod.string().nullable(),
+  "mine": zod.string(),
+  "theirs": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.enum(['open', 'kept']).describe('open: waiting for the user; kept: the user kept their value'),
+  "createdAt": zod.coerce.date()
+}))
+})
+
+
+/**
+ * @summary Let the sources win; the manual change is unlocked and the sources' value applied as an automatic update.
+ */
+export const UseSourceForConflictParams = zod.object({
+  "conflictId": zod.coerce.number().int()
+})
+
+export const UseSourceForConflictResponse = zod.object({
+  "entries": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "action": zod.enum(['create', 'update', 'delete']),
+  "objectType": zod.enum(['entity', 'attribute', 'relationship', 'constraint']),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "table": zod.string(),
+  "label": zod.string(),
+  "summary": zod.string(),
+  "locked": zod.boolean().describe('Locked: wins over the sources. Unlocked: the sources decide.'),
+  "status": zod.enum(['active', 'replaced']).describe('replaced: a source\'s value took over'),
+  "openConflicts": zod.int(),
+  "createdAt": zod.coerce.date()
+})),
+  "conflicts": zod.array(zod.object({
+  "id": zod.int(),
+  "manualChangeId": zod.int(),
+  "manualSummary": zod.string(),
+  "kind": zod.enum(['property', 'removed', 'added']),
+  "label": zod.string(),
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "property": zod.string().nullable(),
+  "mine": zod.string(),
+  "theirs": zod.string(),
+  "title": zod.string(),
+  "reason": zod.string(),
+  "status": zod.enum(['open', 'kept']).describe('open: waiting for the user; kept: the user kept their value'),
+  "createdAt": zod.coerce.date()
+}))
 })
 
 

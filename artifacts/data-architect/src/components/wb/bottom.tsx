@@ -18,6 +18,7 @@ import { useWb, apiError } from "./ctx";
 import { useToast } from "@/hooks/use-toast";
 import type { Entity } from "@workspace/api-client-react";
 import { Transformations } from "./transforms";
+import { useManualActions } from "@/components/sources/manual";
 
 const SEVC: Record<string, string> = { critical: "bg-destructive", warning: "bg-[hsl(var(--amber))]", info: "bg-[hsl(var(--teal))]" };
 const SEV_LABEL: Record<string, string> = {
@@ -27,7 +28,8 @@ const SEV_LABEL: Record<string, string> = {
 };
 
 function Findings({ findings, loading }: { findings: Finding[]; loading: boolean }) {
-  const { diagramId, select, askArchitect, architectBusy } = useWb();
+  const { diagramId, modelId, select, askArchitect, architectBusy } = useWb();
+  const manual = useManualActions(modelId);
   const [resolving, setResolving] = useState<number | null>(null);
   const qc = useQueryClient();
   const upd = useUpdateFinding();
@@ -81,7 +83,12 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
               {f.suggestion && <span className="block text-muted-foreground text-[11.5px]">{f.suggestion}</span>}
             </button>
             <span className="flex gap-1">
-              {f.status === "open" ? (
+              {f.status === "open" && f.source === "manual" && f.ruleId?.startsWith("conflict:") ? (
+                <>
+                  <button title="Keep your change; the flag clears" onClick={() => manual.keep(Number(f.ruleId!.slice(9)))} disabled={manual.busy} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5 disabled:opacity-40" data-testid={`button-keep-mine-finding-${f.id}`}><Check className="w-3 h-3" />Keep mine</button>
+                  <button title="Let the sources decide: their value is applied as an automatic update you can undo" onClick={() => manual.useSource(Number(f.ruleId!.slice(9)))} disabled={manual.busy} className="h-5 px-1 border rounded-[2px] hover:bg-card text-[10.5px] flex items-center gap-0.5 disabled:opacity-40" data-testid={`button-use-source-finding-${f.id}`}><RotateCcw className="w-3 h-3" />Use source</button>
+                </>
+              ) : f.status === "open" ? (
                 <>
                   {resolving === f.id ? (
                     <span className="h-5 px-1 text-[10.5px] flex items-center gap-1 text-primary" data-testid={`status-resolving-${f.id}`}><Loader2 className="w-3 h-3 animate-spin" />Architect fixing</span>

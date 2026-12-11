@@ -10,6 +10,7 @@ import { useAddSources, useDropFiles } from "./hooks";
 import { ACCEPT, bytes, KIND_LABEL } from "./upload";
 import { StructurePill } from "./bits";
 import { FromDemandPill } from "@/components/demand/bits";
+import { ManualChangesCard } from "./manual";
 
 /** Sources on the model page: what has been added, a drop zone to add more, and the sample-values switch. */
 export function SourcesSection({ modelId }: { modelId: number }) {
@@ -73,6 +74,7 @@ export function SourcesSection({ modelId }: { modelId: number }) {
           <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" data-testid="input-source-files" onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
         </div>
       </div>
+      <div className="mt-2"><ManualChangesCard modelId={modelId} compact /></div>
     </section>
   );
 }

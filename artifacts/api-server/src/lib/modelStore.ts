@@ -26,9 +26,25 @@ import {
   type ColumnLineage,
 } from "@workspace/db";
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { outOfSyncCount } from "./compare";
 
 export type Actor = "user" | "architect" | "import" | "system";
+
+// ---------- manual changes ----------
+
+/**
+ * Edits made inside `asManual` count as the user's own changes even when the architect applies them (the user asked
+ * for them in chat). Edits with actor "user" always count. The design layer registers hooks to record them.
+ */
+const manualCtx = new AsyncLocalStorage<boolean>();
+export const asManual = <T>(fn: () => Promise<T>): Promise<T> => manualCtx.run(true, fn);
+export const notManual = <T>(fn: () => Promise<T>): Promise<T> => manualCtx.run(false, fn);
+type ChangeHooks = { manual?: (c: ChangeRow) => Promise<void>; reverted?: (c: ChangeRow) => Promise<void> };
+let changeHooks: ChangeHooks = {};
+export function setChangeHooks(h: ChangeHooks) {
+  changeHooks = h;
+}
 
 // ---------- serialization ----------
 
@@ -271,6 +287,8 @@ export async function logChange(c: {
     })
     .returning();
   await touchDiagram(c.diagramId);
+  const manual = manualCtx.getStore();
+  if (changeHooks.manual && c.action !== "undo" && manual !== false && (c.actor === "user" || manual === true)) await changeHooks.manual(row!);
   return row!;
 }
 
@@ -827,6 +845,7 @@ export async function revertChange(last: ChangeRow): Promise<ChangeRow> {
   }
 
   await db.update(changesTable).set({ undone: true }).where(eq(changesTable.id, last.id));
+  if (changeHooks.reverted) await changeHooks.reverted(last);
   const undoEntry = await logChange({
     diagramId,
     actor: "user",

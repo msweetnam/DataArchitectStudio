@@ -17,7 +17,8 @@ import {
 } from "@workspace/db";
 import { complete, extractJson, isConfigured, loadAiSettings, describeAiError } from "../ai";
 import { applyOperations, addMessage, logicalArchitectSystem, saveDecisions, saveArchitectFindings, type AiOp, type AiDecision, type AiFinding } from "../architect";
-import { loadDiagramGraph, deleteEntity } from "../modelStore";
+import { loadDiagramGraph, deleteEntity, notManual } from "../modelStore";
+import { manualPrompt, protectManual, replayManual } from "./manual";
 import { autoLayout } from "../persist";
 import { runLint } from "../lint";
 import { logger } from "../logger";
@@ -175,6 +176,7 @@ export async function runDesign(modelId: number, opts: { instructions?: string; 
     const inp = await loadDesignInputs(modelId);
     const prompt = `Design the logical target model from ALL of these sources and ALL of this demand together.
 ${opts.instructions ? `\nThe user adds (their own words, follow them where they concern the design):\n${q(opts.instructions, 2000)}\n` : ""}
+${await manualPrompt(modelId)}
 <<<DATA
 ${dataBlock(inp)}
 DATA>>>
@@ -306,7 +308,8 @@ export async function applyDesign(modelId: number, result: DesignResult, opts: {
     await db.delete(designProposalsTable).where(and(eq(designProposalsTable.modelId, modelId), eq(designProposalsTable.status, "pending")));
   }
   const ops: AiOp[] = [...(result.tables ?? []).map(tableOps), ...relOps(result.relationships)];
-  const { changes, errors } = await applyOperations(diagram.id, ops, { design: res, actor: "architect" });
+  const { changes, errors } = await notManual(() => applyOperations(diagram.id, ops, { design: res, actor: "architect" }));
+  if (opts.replace) await replayManual(modelId, diagram.id);
   await layout(diagram.id);
   const rows = await assumptionRows(modelId, diagram.id, res, result.assumptions ?? [], result.left_out);
   if (rows.length) await db.insert(designAssumptionsTable).values(rows);
@@ -387,7 +390,7 @@ Change the target to match, keeping everything else.
 
 CURRENT TARGET (field handles F<id>, items D<id>):
 ${await designForPrompt(diagram.id)}
-
+${await manualPrompt(modelId)}
 <<<DATA
 ${dataBlock(inp)}
 DATA>>>
@@ -401,7 +404,8 @@ ${REVISE_SPEC}`;
     if (!parsed) throw new Error("The architect did not return a usable change. Try again.");
     const [row] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
     if (row?.status !== "revising") return;
-    const { changes, errors } = await applyOperations(diagram.id, parsed.operations ?? [], { design: res, actor: "architect" });
+    const { changes, errors } = await notManual(() => applyOperations(diagram.id, parsed.operations ?? [], { design: res, actor: "architect" }));
+    const prot = await protectManual(modelId, diagram.id, changes, { title: instead ? `Assume instead: ${a.title}` : `Reversed: ${a.title}`, reason: "Revising an assumption." });
     await db.update(designAssumptionsTable).set({ status: instead ? "replaced" : "reversed", instead }).where(eq(designAssumptionsTable.id, a.id));
     const rows = (await assumptionRows(modelId, diagram.id, res, parsed.assumptions ?? [], parsed.left_out)).map((r) => ({ ...r, replacesId: a.id }));
     if (rows.length) await db.insert(designAssumptionsTable).values(rows);
@@ -411,7 +415,7 @@ ${REVISE_SPEC}`;
     await addMessage(
       diagram.id,
       "assistant",
-      `${instead ? "You told me to assume instead" : "You reversed my assumption"}: _${a.title}_\n\n${parsed.reply ?? "I changed the target to match."}${notes.length ? `\n\n_Some changes could not be applied: ${notes.slice(0, 6).join("; ")}_` : ""}`,
+      `${instead ? "You told me to assume instead" : "You reversed my assumption"}: _${a.title}_\n\n${parsed.reply ?? "I changed the target to match."}${notes.length ? `\n\n_Some changes could not be applied: ${notes.slice(0, 6).join("; ")}_` : ""}${prot.conflictIds.length ? `\n\n_Your locked manual changes won ${prot.conflictIds.length} disagreement(s); see Conflicts under Changes on the design page._` : ""}`,
       changes.map((c) => c.summary),
     );
     await setStatus(modelId, "ready", null);
@@ -515,7 +519,7 @@ NEW DEMAND ITEMS: ${items.map((i) => `D${i.id}`).join(", ") || "(none)"}
 
 CURRENT TARGET:
 ${await designForPrompt(diagramId)}
-
+${await manualPrompt(modelId)}
 <<<DATA
 ${dataBlock(inp)}
 DATA>>>
@@ -550,7 +554,8 @@ export async function applyProposal(id: number) {
   if (p.status !== "pending") throw new DesignError(400, "This proposal was already applied or dismissed.");
   const { diagram } = await ensureDesign(p.modelId);
   const res = new Resolver(await loadDesignInputs(p.modelId));
-  const { changes, errors } = await applyOperations(diagram.id, p.operations as AiOp[], { design: res, actor: "architect" });
+  const { changes, errors } = await notManual(() => applyOperations(diagram.id, p.operations as AiOp[], { design: res, actor: "architect" }));
+  await protectManual(p.modelId, diagram.id, changes, { title: p.title, reason: p.reason });
   const result = errors.length ? `Applied ${changes.length} change(s); could not apply: ${errors.join("; ")}` : `Applied ${changes.length} change(s)`;
   await db.update(designProposalsTable).set({ status: "applied", result }).where(eq(designProposalsTable.id, id));
   await addMessage(diagram.id, "event", `You applied the architect's proposal: ${p.title}`, changes.map((c) => c.summary));

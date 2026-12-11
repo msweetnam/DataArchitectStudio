@@ -13,4 +13,6 @@ export const FindingSource = {
   lint: 'lint',
   architect: 'architect',
   lineage: 'lineage',
+  update: 'update',
+  manual: 'manual',
 } as const;

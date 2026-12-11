@@ -10,14 +10,15 @@ import { db, findingsTable, designAssumptionsTable } from "@workspace/db";
 import { readSource, chunksOf } from "../src/lib/sources/read";
 import { addSource, getSources, removePreview, removeSource, restoreSource, rereadSource, setLinkStatus } from "../src/lib/sources/store";
 import { loadDesignInputs, type DesignInputs } from "../src/lib/design/data";
-import { acceptUpdate, undoUpdate } from "../src/lib/design/updates";
+import { acceptUpdate, undoUpdate, applyUpdate } from "../src/lib/design/updates";
+import { listManual, keepMine, useSource, setManualLocked, setManualLockedMany } from "../src/lib/design/manual";
 import { convertLogicalModelToSource } from "../src/lib/design/convert";
 import { applyDesign, proposeForChanges, startDesign, reviseAssumption, type DesignResult } from "../src/lib/design/run";
 import { getDesign, setTableLineage, traceAttribute } from "../src/lib/design/store";
 import { syncLineageFindings, logicalDiagramOf } from "../src/lib/design/problems";
 import { createSourcesSample } from "../src/lib/design/sample";
 import { SAMPLE_SOURCES } from "../src/lib/design/sampleFiles";
-import { loadDiagramGraph, updateAttribute, updateEntity } from "../src/lib/modelStore";
+import { loadDiagramGraph, updateAttribute, updateEntity, revertChange } from "../src/lib/modelStore";
 import { generate } from "../src/lib/generators";
 import { isConfigured, loadAiSettings } from "../src/lib/ai";
 import { getDemand } from "../src/lib/demand/store";
@@ -417,6 +418,106 @@ describe("design (fixed design through the same path the AI takes)", () => {
       await client.query("ROLLBACK").catch(() => {});
       await client.end();
     }
+  });
+});
+
+
+describe("manual changes (the user's own edits win over sources while locked)", () => {
+  const setup = async (name: string) => {
+    const { modelId } = await sampleWithDesign(name);
+    const d = (await logicalDiagramOf(modelId))!;
+    const g = await loadDiagramGraph(d.id);
+    const dim = g.entities.find((e) => e.name === "dim_customer")!;
+    const seg = g.attributes.find((a) => a.entityId === dim.id && a.name === "segment")!;
+    const attr = async () => (await loadDiagramGraph(d.id)).attributes.find((a) => a.id === seg.id);
+    const sourceSays = (definition: string) =>
+      applyUpdate(modelId, d.id, { title: "Sources say", reason: "test", operations: [{ op: "update_column", table: "dim_customer", column: "segment", set: { definition } }], trigger: { fieldIds: [], itemIds: [] } });
+    const manualFlags = () => db.select().from(findingsTable).where(and(eq(findingsTable.diagramId, d.id), eq(findingsTable.source, "manual"), eq(findingsTable.status, "open")));
+    return { modelId, d, dim, seg, attr, sourceSays, manualFlags };
+  };
+
+  test("a user edit is recorded locked; the architect's own design is not; undoing the edit drops it", async () => {
+    const { modelId, seg } = await setup("Manual record");
+    assert.equal((await listManual(modelId)).entries.length, 0, "the design itself is not a manual change");
+    const r = await updateAttribute(seg.id, { definition: "Mine" }, "user");
+    let m = await listManual(modelId);
+    assert.equal(m.entries.length, 1);
+    assert.equal(m.entries[0]!.locked, true);
+    assert.equal(m.entries[0]!.label, "dim_customer.segment");
+    await revertChange(r!.change!);
+    m = await listManual(modelId);
+    assert.equal(m.entries.length, 0);
+  });
+
+  test("a locked change wins over an automatic update; keep mine clears the flag", async () => {
+    const { modelId, seg, attr, sourceSays, manualFlags } = await setup("Manual conflict");
+    await updateAttribute(seg.id, { definition: "Mine" }, "user");
+    const row = await sourceSays("From the source");
+    assert.equal(row, null, "nothing else changed, so no update to review");
+    assert.equal((await attr())!.definition, "Mine");
+    let m = await listManual(modelId);
+    assert.equal(m.conflicts.length, 1);
+    const c = m.conflicts[0]!;
+    assert.equal(c.status, "open");
+    assert.equal(c.mine, "Mine");
+    assert.equal(c.theirs, "From the source");
+    assert.equal((await manualFlags()).length, 1);
+    await keepMine(c.id);
+    m = await listManual(modelId);
+    assert.equal(m.conflicts[0]!.status, "kept");
+    assert.equal((await manualFlags()).length, 0);
+    assert.equal((await attr())!.definition, "Mine");
+  });
+
+  test("use source applies the sources' value; locking again restores mine", async () => {
+    const { modelId, seg, attr, sourceSays } = await setup("Manual use source");
+    await updateAttribute(seg.id, { definition: "Mine" }, "user");
+    await sourceSays("From the source");
+    const c = (await listManual(modelId)).conflicts[0]!;
+    await useSource(c.id);
+    assert.equal((await attr())!.definition, "From the source");
+    let m = await listManual(modelId);
+    assert.equal(m.entries[0]!.locked, false);
+    assert.equal(m.entries[0]!.status, "replaced");
+    assert.equal(m.conflicts.length, 0);
+    const v = await getDesign(modelId);
+    assert.ok(v.proposals.some((p) => p.status === "auto" && /Sources decide/.test(p.title)), "the switch is an automatic update");
+    await setManualLocked(m.entries[0]!.id, true);
+    assert.equal((await attr())!.definition, "Mine");
+    m = await listManual(modelId);
+    assert.equal(m.entries[0]!.locked, true);
+    assert.equal(m.entries[0]!.status, "active");
+  });
+
+  test("an unlocked change lets the sources win (and is marked replaced); unlock all / lock all per table", async () => {
+    const { modelId, dim, seg, attr, sourceSays } = await setup("Manual unlocked");
+    await updateAttribute(seg.id, { definition: "Mine" }, "user");
+    await setManualLockedMany(modelId, false, dim.id);
+    assert.equal((await listManual(modelId)).entries[0]!.locked, false);
+    const row = await sourceSays("From the source");
+    assert.ok(row, "flagged as an automatic update");
+    assert.equal((await attr())!.definition, "From the source");
+    assert.equal((await listManual(modelId)).entries[0]!.status, "replaced");
+    await setManualLockedMany(modelId, true, null);
+    assert.equal((await attr())!.definition, "Mine", "locking again restores mine");
+    assert.equal((await listManual(modelId)).entries[0]!.status, "active");
+  });
+
+  test("locked changes are re-applied after a full redesign", async () => {
+    const { modelId, inp } = await sampleWithDesign("Manual replay");
+    const d = (await logicalDiagramOf(modelId))!;
+    let g = await loadDiagramGraph(d.id);
+    const dim = g.entities.find((e) => e.name === "dim_customer")!;
+    const seg = g.attributes.find((a) => a.entityId === dim.id && a.name === "segment")!;
+    await updateAttribute(seg.id, { name: "customer_segment", definition: "Mine" }, "user");
+    await applyDesign(modelId, fixedDesign(inp), { replace: true });
+    g = await loadDiagramGraph(d.id);
+    const dim2 = g.entities.find((e) => e.name === "dim_customer")!;
+    const col = g.attributes.find((a) => a.entityId === dim2.id && a.name === "customer_segment");
+    assert.ok(col, "rename re-applied");
+    assert.equal(col!.definition, "Mine");
+    assert.ok(!g.attributes.some((a) => a.entityId === dim2.id && a.name === "segment"));
+    assert.equal((await listManual(modelId)).entries.length, 1, "the replay itself is not a new manual change");
   });
 });
 

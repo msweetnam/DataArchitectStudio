@@ -1,4 +1,4 @@
-import { pgTable, serial, text, integer, timestamp, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, timestamp, jsonb, index, boolean } from "drizzle-orm/pg-core";
 import { modelsTable, diagramsTable } from "./models";
 
 /** A business process the design covers, with the fact table that records it and its grain. */
@@ -103,3 +103,91 @@ export const appFlagsTable = pgTable("app_flags", {
 export type DesignRow = typeof designsTable.$inferSelect;
 export type DesignAssumptionRow = typeof designAssumptionsTable.$inferSelect;
 export type DesignProposalRow = typeof designProposalsTable.$inferSelect;
+
+/** Names that locate a manual change's object again after its ids changed (a full redesign rebuilds the tables). */
+export type ManualMeta = {
+  table?: string;
+  newTable?: string;
+  column?: string;
+  newColumn?: string;
+  parent?: string;
+  child?: string;
+  pairs?: [string, string][];
+  constraint?: string;
+  columns?: string[];
+};
+
+/**
+ * A change the user made to the logical model (directly in the diagram, or by asking the architect in chat). These
+ * form the model's "Manual changes" source. A locked change wins over the other sources: when an automatic update
+ * disagrees, the user's value stays and a conflict is recorded. Unlocking lets the sources decide.
+ */
+export const manualChangesTable = pgTable(
+  "manual_changes",
+  {
+    id: serial("id").primaryKey(),
+    modelId: integer("model_id")
+      .notNull()
+      .references(() => modelsTable.id, { onDelete: "cascade" }),
+    diagramId: integer("diagram_id").notNull(),
+    /** The change-log row this came from (undoing that row drops the entry). */
+    changeId: integer("change_id").notNull(),
+    /** create | update | delete */
+    action: text("action").notNull(),
+    /** entity | attribute | relationship | constraint */
+    objectType: text("object_type").notNull(),
+    objectId: integer("object_id"),
+    /** The table the change belongs to (child table for a relationship). */
+    entityId: integer("entity_id"),
+    summary: text("summary").notNull(),
+    /** For an update: the properties the user changed, with the values they set and the ones before. */
+    properties: jsonb("properties").$type<string[]>().notNull().default([]),
+    values: jsonb("values").$type<Record<string, unknown>>().notNull().default({}),
+    previous: jsonb("previous").$type<Record<string, unknown>>().notNull().default({}),
+    /** Row snapshot (after a create, before a delete) to rebuild the object. */
+    snapshot: jsonb("snapshot").$type<Record<string, unknown> | null>(),
+    meta: jsonb("meta").$type<ManualMeta>().notNull().default({}),
+    locked: boolean("locked").notNull().default(true),
+    /** active | replaced (a source's value took over) | undone */
+    status: text("status").notNull().default("active"),
+    replacedByUpdateId: integer("replaced_by_update_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("manual_changes_model_idx").on(t.modelId)],
+);
+
+/**
+ * A source change that disagreed with a locked manual change. The user's value was kept; they can keep it (the flag
+ * clears) or use the source's value (the manual change is unlocked and the source's value applied).
+ */
+export const manualConflictsTable = pgTable(
+  "manual_conflicts",
+  {
+    id: serial("id").primaryKey(),
+    modelId: integer("model_id")
+      .notNull()
+      .references(() => modelsTable.id, { onDelete: "cascade" }),
+    diagramId: integer("diagram_id").notNull(),
+    manualChangeId: integer("manual_change_id").notNull(),
+    /** property: the source wanted another value; removed: the source dropped the object; added: the source brought back what the user deleted. */
+    kind: text("kind").notNull(),
+    objectType: text("object_type").notNull(),
+    objectId: integer("object_id"),
+    entityId: integer("entity_id"),
+    attributeId: integer("attribute_id"),
+    property: text("property"),
+    mine: jsonb("mine").$type<unknown>(),
+    theirs: jsonb("theirs").$type<unknown>(),
+    /** For "added": the rows the source wanted to add, to add them if the user lets the source win. */
+    theirsSnapshot: jsonb("theirs_snapshot").$type<Record<string, unknown> | null>(),
+    title: text("title").notNull().default(""),
+    reason: text("reason").notNull().default(""),
+    /** open | kept | used_source | dropped */
+    status: text("status").notNull().default("open"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("manual_conflicts_model_idx").on(t.modelId)],
+);
+
+export type ManualChangeRow = typeof manualChangesTable.$inferSelect;
+export type ManualConflictRow = typeof manualConflictsTable.$inferSelect;

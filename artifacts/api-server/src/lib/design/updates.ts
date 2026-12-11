@@ -4,9 +4,10 @@
  * clear) or undoes it (exactly its change rows are reverted). Leaving it flagged is fine too.
  */
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
-import { db, attributesTable, changesTable, designProposalsTable, findingsTable, relationshipsTable, type ChangeRow, type DesignProposalRow } from "@workspace/db";
+import { db, attributesTable, changesTable, designProposalsTable, findingsTable, manualChangesTable, manualConflictsTable, relationshipsTable, type ChangeRow, type DesignProposalRow } from "@workspace/db";
 import { applyOperations, addMessage, type AiOp } from "../architect";
-import { getDiagramRow, revertChange } from "../modelStore";
+import { getDiagramRow, notManual, revertChange } from "../modelStore";
+import { protectManual, USE_SOURCE_TITLE, type Protection } from "./manual";
 import { runLint } from "../lint";
 import { loadDesignInputs, Resolver } from "./data";
 import { syncLineageFindings } from "./problems";
@@ -32,16 +33,43 @@ async function touched(changes: ChangeRow[]) {
 /** Apply one update to the logical diagram and flag what it changed. Returns the update row, or null when nothing changed. */
 export async function applyUpdate(modelId: number, diagramId: number, u: UpdateInput): Promise<DesignProposalRow | null> {
   const res = new Resolver(await loadDesignInputs(modelId));
-  const { changes, errors } = await applyOperations(diagramId, u.operations, { design: res, actor: "architect" });
-  if (!changes.length) {
+  const { changes, errors } = await notManual(() => applyOperations(diagramId, u.operations, { design: res, actor: "architect" }));
+  const prot = await protectManual(modelId, diagramId, changes, { title: u.title, reason: u.reason });
+  return recordUpdate(modelId, diagramId, u, changes, errors, prot);
+}
+
+/**
+ * Record change rows the architect wrote as one automatic update: flag what they touched and keep their ids for undo.
+ * With a protection result, what the user's locked changes overruled is neither flagged nor counted.
+ */
+export async function recordUpdate(
+  modelId: number,
+  diagramId: number,
+  u: { title: string; reason: string; operations?: AiOp[]; trigger?: UpdateInput["trigger"] },
+  changes: ChangeRow[],
+  errors: string[],
+  prot?: Protection,
+): Promise<DesignProposalRow | null> {
+  const net = prot ? changes.filter((c) => !prot.reverted.has(c.id) && !prot.protectedKeys.has(`${c.objectType}:${c.objectId}`)) : changes;
+  const all = [...changes, ...(prot?.extra ?? [])];
+  const kept = prot?.conflictIds.length ?? 0;
+  const keptNote = kept ? ` Your locked changes won ${kept} disagreement${kept === 1 ? "" : "s"}; see Conflicts under Changes on the design page.` : "";
+  if (!net.length) {
+    if (kept) {
+      await addMessage(diagramId, "event", `Sources changed (${u.title}), but your locked changes win.${keptNote}`);
+      await syncLineageFindings(modelId);
+      const d = await getDiagramRow(diagramId);
+      if (d) await runLint(d, null);
+      return null;
+    }
     if (!errors.length) return null;
     const [row] = await db
       .insert(designProposalsTable)
-      .values({ modelId, diagramId, title: u.title, reason: u.reason, operations: u.operations, trigger: u.trigger, status: "failed", result: `Could not apply: ${errors.join("; ")}` })
+      .values({ modelId, diagramId, title: u.title, reason: u.reason, operations: u.operations ?? [], trigger: u.trigger ?? { fieldIds: [], itemIds: [] }, status: "failed", result: `Could not apply: ${errors.join("; ")}` })
       .returning();
     return row!;
   }
-  const t = await touched(changes);
+  const t = await touched(net);
   const [row] = await db
     .insert(designProposalsTable)
     .values({
@@ -49,18 +77,19 @@ export async function applyUpdate(modelId: number, diagramId: number, u: UpdateI
       diagramId,
       title: u.title,
       reason: u.reason,
-      operations: u.operations,
-      trigger: u.trigger,
+      operations: u.operations ?? [],
+      trigger: u.trigger ?? { fieldIds: [], itemIds: [] },
       status: "auto",
-      result: errors.length ? `Applied ${changes.length} change(s); could not apply: ${errors.join("; ")}` : `Applied ${changes.length} change(s)`,
-      changeIds: changes.map((c) => c.id),
+      result: (errors.length ? `Applied ${net.length} change(s); could not apply: ${errors.join("; ")}` : `Applied ${net.length} change(s)`) + (kept ? `; your locked changes won ${kept} disagreement(s)` : ""),
+      changeIds: all.map((c) => c.id),
       entityIds: t.entityIds,
       attributeIds: t.attributeIds,
     })
     .returning();
+  if (prot?.replacedEntryIds.length) await db.update(manualChangesTable).set({ replacedByUpdateId: row!.id }).where(inArray(manualChangesTable.id, prot.replacedEntryIds));
   const flags = [
     ...t.attributeIds.map((aid) => ({ entityId: t.attrEntity.get(aid) ?? null, attributeId: aid })),
-    ...t.entityIds.filter((eid) => ![...t.attrEntity.values()].includes(eid) || changes.some((c) => c.objectType === "entity" && c.objectId === eid && c.action === "create")).map((eid) => ({ entityId: eid, attributeId: null })),
+    ...t.entityIds.filter((eid) => ![...t.attrEntity.values()].includes(eid) || net.some((c) => c.objectType === "entity" && c.objectId === eid && c.action === "create")).map((eid) => ({ entityId: eid, attributeId: null })),
   ];
   if (flags.length) {
     await db.insert(findingsTable).values(
@@ -77,7 +106,7 @@ export async function applyUpdate(modelId: number, diagramId: number, u: UpdateI
       })),
     );
   }
-  await addMessage(diagramId, "event", `The architect updated the model from new sources or demand: ${u.title}. Accept or undo it under Changes on the design page.`, changes.map((c) => c.summary));
+  await addMessage(diagramId, "event", `The architect updated the model: ${u.title}. Accept or undo it under Changes on the design page.${keptNote}`, net.map((c) => c.summary));
   await syncLineageFindings(modelId);
   const d = await getDiagramRow(diagramId);
   if (d) await runLint(d, null);
@@ -142,6 +171,13 @@ export async function undoUpdate(id: number): Promise<{ modelId: number; changes
   for (const c of rows.sort((a, b) => b.id - a.id)) await revertChange(c);
   await db.update(designProposalsTable).set({ status: "undone" }).where(eq(designProposalsTable.id, id));
   await clearFlags(p);
+  // Manual changes this update replaced are the user's again; undoing a "sources decide" update locks them again.
+  const back = await db.select().from(manualChangesTable).where(eq(manualChangesTable.replacedByUpdateId, id));
+  if (back.length) {
+    const relock = p.title.startsWith(USE_SOURCE_TITLE);
+    await db.update(manualChangesTable).set({ status: "active", replacedByUpdateId: null, ...(relock ? { locked: true } : {}) }).where(inArray(manualChangesTable.id, back.map((e) => e.id)));
+    if (relock) await db.update(manualConflictsTable).set({ status: "kept" }).where(and(inArray(manualConflictsTable.manualChangeId, back.map((e) => e.id)), eq(manualConflictsTable.status, "used_source")));
+  }
   await addMessage(p.diagramId, "event", `You undid the automatic update: ${p.title}`);
   await syncLineageFindings(p.modelId);
   const d = await getDiagramRow(p.diagramId);

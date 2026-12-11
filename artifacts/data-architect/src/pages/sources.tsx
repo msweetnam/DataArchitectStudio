@@ -14,6 +14,7 @@ import { FieldDialog, TableRenameDialog, LinkPanel, RereadDialog, RemoveDialog }
 import { SourcesDiagram } from "@/components/sources/diagram";
 import { FromDemandPill } from "@/components/demand/bits";
 import { ScriptDialog } from "@/components/demand/script";
+import { ManualChangesCard } from "@/components/sources/manual";
 
 function FileHeader({ f, onReread, onRemove, onScript }: { f: SourceFile; onReread: () => void; onRemove: () => void; onScript: () => void }) {
   const [showProblems, setShowProblems] = useState(false);
@@ -172,6 +173,7 @@ export default function SourcesPage() {
           )}
           {tab === "list" && v.files.length > 0 && (
             <div className="h-full overflow-y-auto scroll-thin p-6 space-y-4">
+              <ManualChangesCard modelId={id} />
               {ordered.map((f) => (
                 <section key={f.id} className={`border bg-card rounded-sm ${f.id === focusFile ? "ring-1 ring-primary/40" : ""}`} data-testid={`section-source-${f.id}`}>
                   <FileHeader f={f} onReread={() => setRereading(f.id)} onRemove={() => setRemoving(f.id)} onScript={() => setScript(f.id)} />

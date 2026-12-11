@@ -10,10 +10,14 @@ import {
   SetTableLineageBody,
   SetColumnLineageBody,
   TraceAttributeResponse,
+  ListManualChangesResponse,
+  LockManualChangesBody,
+  LockManualChangeBody,
 } from "@workspace/api-zod";
 import { db, modelsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { acceptUpdate, undoUpdate } from "../lib/design/updates";
+import { listManual, setManualLocked, setManualLockedMany, keepMine, useSource } from "../lib/design/manual";
 import { DesignError, startDesign, cancelDesign, reviseAssumption, applyProposal, dismissProposal } from "../lib/design/run";
 import { getDesign, setTableLineage, setColumnLineage, traceAttribute } from "../lib/design/store";
 import { logger } from "../lib/logger";
@@ -119,6 +123,60 @@ router.post(
     if (!id) return fail(res, 404, "Update not found");
     const r = await undoUpdate(id);
     res.json(UndoDesignUpdateResponse.parse({ changes: r.changes, errors: r.errors }));
+  }),
+);
+
+const manualView = async (res: Response, modelId: number) => {
+  res.json(ListManualChangesResponse.parse(await listManual(modelId)));
+};
+
+router.get(
+  "/models/:modelId/manual-changes",
+  handle(async (req, res) => {
+    const id = intParam(req, "modelId");
+    if (!(await modelExists(id))) return fail(res, 404, "Model not found");
+    await manualView(res, id!);
+  }),
+);
+
+router.post(
+  "/models/:modelId/manual-changes/lock",
+  handle(async (req, res) => {
+    const id = intParam(req, "modelId");
+    if (!(await modelExists(id))) return fail(res, 404, "Model not found");
+    const input = body(LockManualChangesBody, req, res);
+    if (!input) return;
+    await setManualLockedMany(id!, input.locked, input.entityId ?? null);
+    await manualView(res, id!);
+  }),
+);
+
+router.post(
+  "/manual-changes/:manualChangeId/lock",
+  handle(async (req, res) => {
+    const id = intParam(req, "manualChangeId");
+    if (!id) return fail(res, 404, "Manual change not found");
+    const input = body(LockManualChangeBody, req, res);
+    if (!input) return;
+    await manualView(res, await setManualLocked(id, input.locked));
+  }),
+);
+
+router.post(
+  "/manual-conflicts/:conflictId/keep",
+  handle(async (req, res) => {
+    const id = intParam(req, "conflictId");
+    if (!id) return fail(res, 404, "Conflict not found");
+    await manualView(res, await keepMine(id));
+  }),
+);
+
+router.post(
+  "/manual-conflicts/:conflictId/use-source",
+  handle(async (req, res) => {
+    const id = intParam(req, "conflictId");
+    if (!id) return fail(res, 404, "Conflict not found");
+    await manualView(res, await useSource(id));
   }),
 );
 

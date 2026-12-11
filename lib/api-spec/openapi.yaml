@@ -1668,6 +1668,116 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /models/{modelId}/manual-changes:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listManualChanges
+      tags: [design]
+      summary: The model's "Manual changes" source - the user's own edits to the logical model, with conflicts.
+      responses:
+        "200":
+          description: Manual changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManualChanges" }
+
+  /models/{modelId}/manual-changes/lock:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: lockManualChanges
+      tags: [design]
+      summary: Lock or unlock every manual change of the model, or of one table.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManualBulkLockInput" }
+      responses:
+        "200":
+          description: Manual changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManualChanges" }
+
+  /manual-changes/{manualChangeId}/lock:
+    parameters:
+      - name: manualChangeId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: lockManualChange
+      tags: [design]
+      summary: Lock (your value wins over sources) or unlock (sources decide) one manual change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManualLockInput" }
+      responses:
+        "200":
+          description: Manual changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManualChanges" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /manual-conflicts/{conflictId}/keep:
+    parameters:
+      - name: conflictId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: keepManualChange
+      tags: [design]
+      summary: Keep your value where a source disagrees; the flag clears.
+      responses:
+        "200":
+          description: Manual changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManualChanges" }
+        "400":
+          description: Already settled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /manual-conflicts/{conflictId}/use-source:
+    parameters:
+      - name: conflictId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: useSourceForConflict
+      tags: [design]
+      summary: Let the sources win; the manual change is unlocked and the sources' value applied as an automatic update.
+      responses:
+        "200":
+          description: Manual changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManualChanges" }
+        "400":
+          description: Already settled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /entities/{entityId}/lineage:
     parameters:
       - name: entityId
@@ -1724,6 +1834,63 @@ paths:
 
 components:
   schemas:
+    ManualChange:
+      type: object
+      required: [id, diagramId, action, objectType, entityId, attributeId, table, label, summary, locked, status, openConflicts, createdAt]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        action: { type: string, enum: [create, update, delete] }
+        objectType: { type: string, enum: [entity, attribute, relationship, constraint] }
+        entityId: { type: ["integer", "null"] }
+        attributeId: { type: ["integer", "null"] }
+        table: { type: string }
+        label: { type: string }
+        summary: { type: string }
+        locked: { type: boolean, description: "Locked: wins over the sources. Unlocked: the sources decide." }
+        status: { type: string, enum: [active, replaced], description: "replaced: a source's value took over" }
+        openConflicts: { type: integer }
+        createdAt: { type: string, format: date-time }
+
+    ManualConflict:
+      type: object
+      required: [id, manualChangeId, manualSummary, kind, label, entityId, attributeId, property, mine, theirs, title, reason, status, createdAt]
+      properties:
+        id: { type: integer }
+        manualChangeId: { type: integer }
+        manualSummary: { type: string }
+        kind: { type: string, enum: [property, removed, added] }
+        label: { type: string }
+        entityId: { type: ["integer", "null"] }
+        attributeId: { type: ["integer", "null"] }
+        property: { type: ["string", "null"] }
+        mine: { type: string }
+        theirs: { type: string }
+        title: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [open, kept], description: "open: waiting for the user; kept: the user kept their value" }
+        createdAt: { type: string, format: date-time }
+
+    ManualLockInput:
+      type: object
+      required: [locked]
+      properties:
+        locked: { type: boolean }
+
+    ManualBulkLockInput:
+      type: object
+      required: [locked]
+      properties:
+        locked: { type: boolean }
+        entityId: { type: ["integer", "null"] }
+
+    ManualChanges:
+      type: object
+      required: [entries, conflicts]
+      properties:
+        entries: { type: array, items: { $ref: "#/components/schemas/ManualChange" } }
+        conflicts: { type: array, items: { $ref: "#/components/schemas/ManualConflict" } }
+
     SourceProblem:
       type: object
       required: [place, message]
@@ -3031,7 +3198,7 @@ components:
           enum: [info, warning, critical]
         source:
           type: string
-          enum: [lint, architect, lineage]
+          enum: [lint, architect, lineage, update, manual]
         ruleId: { type: ["string", "null"] }
         message: { type: string }
         suggestion: { type: ["string", "null"] }

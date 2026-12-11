@@ -75,6 +75,9 @@ import type {
   IdResult,
   LayoutInput,
   ListRecentActivityParams,
+  ManualBulkLockInput,
+  ManualChanges,
+  ManualLockInput,
   ModelDetail,
   ModelInput,
   ModelSummary,
@@ -7435,6 +7438,397 @@ export const useUndoDesignUpdate = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getUndoDesignUpdateMutationOptions(options), queryClient);
+    }
+
+export const getListManualChangesUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/manual-changes`
+}
+
+/**
+ * @summary The model's "Manual changes" source - the user's own edits to the logical model, with conflicts.
+ */
+export const listManualChanges = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<ManualChanges> => {
+
+  return customFetch<ManualChanges>(getListManualChangesUrl(modelId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListManualChangesQueryKey = (modelId: number,) => {
+    return [
+    `/api/models/${modelId}/manual-changes`
+    ] as const;
+    }
+
+
+export const getListManualChangesQueryOptions = <TData = Awaited<ReturnType<typeof listManualChanges>>, TError = ErrorType<unknown>>(modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listManualChanges>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListManualChangesQueryKey(modelId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listManualChanges>>> = ({ signal }) => listManualChanges(modelId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: modelId !== null && modelId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listManualChanges>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListManualChangesQueryResult = NonNullable<Awaited<ReturnType<typeof listManualChanges>>>
+export type ListManualChangesQueryError = ErrorType<unknown>
+
+
+/** @summary The model's "Manual changes" source - the user's own edits to the logical model, with conflicts. */
+export function useListManualChanges<TData = Awaited<ReturnType<typeof listManualChanges>>, TError = ErrorType<unknown>>(
+ modelId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listManualChanges>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listManualChanges>>,
+          TError,
+          Awaited<ReturnType<typeof listManualChanges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's "Manual changes" source - the user's own edits to the logical model, with conflicts. */
+export function useListManualChanges<TData = Awaited<ReturnType<typeof listManualChanges>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listManualChanges>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listManualChanges>>,
+          TError,
+          Awaited<ReturnType<typeof listManualChanges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's "Manual changes" source - the user's own edits to the logical model, with conflicts. */
+export function useListManualChanges<TData = Awaited<ReturnType<typeof listManualChanges>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listManualChanges>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's "Manual changes" source - the user's own edits to the logical model, with conflicts. */
+export function useListManualChanges<TData = Awaited<ReturnType<typeof listManualChanges>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listManualChanges>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListManualChangesQueryOptions(modelId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getLockManualChangesUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/manual-changes/lock`
+}
+
+/**
+ * @summary Lock or unlock every manual change of the model, or of one table.
+ */
+export const lockManualChanges = async (modelId: number,
+    manualBulkLockInput: ManualBulkLockInput, options?: Parameters<typeof customFetch>[1]): Promise<ManualChanges> => {
+
+  return customFetch<ManualChanges>(getLockManualChangesUrl(modelId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(manualBulkLockInput)
+  }
+);}
+
+
+
+
+
+export const getLockManualChangesMutationKey = () => ['lockManualChanges'] as const;
+
+export const getLockManualChangesMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof lockManualChanges>>, TError,LockManualChangesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof lockManualChanges>>, TError,LockManualChangesMutationVariables, TContext> => {
+
+const mutationKey = getLockManualChangesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof lockManualChanges>>, LockManualChangesMutationVariables> = (props) => {
+          const {modelId,data} = props ?? {};
+
+          return  lockManualChanges(modelId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LockManualChangesMutationResult = NonNullable<Awaited<ReturnType<typeof lockManualChanges>>>
+    export type LockManualChangesMutationBody = BodyType<ManualBulkLockInput>
+    export type LockManualChangesMutationError = ErrorType<unknown>
+    export type LockManualChangesMutationVariables = {modelId: number;data: BodyType<ManualBulkLockInput>}
+
+    /** @summary Lock or unlock every manual change of the model, or of one table. */
+export const useLockManualChanges = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof lockManualChanges>>, TError,LockManualChangesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof lockManualChanges>>,
+        TError,
+        LockManualChangesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getLockManualChangesMutationOptions(options), queryClient);
+    }
+
+export const getLockManualChangeUrl = (manualChangeId: number,) => {
+
+
+
+
+  return `/api/manual-changes/${manualChangeId}/lock`
+}
+
+/**
+ * @summary Lock (your value wins over sources) or unlock (sources decide) one manual change.
+ */
+export const lockManualChange = async (manualChangeId: number,
+    manualLockInput: ManualLockInput, options?: Parameters<typeof customFetch>[1]): Promise<ManualChanges> => {
+
+  return customFetch<ManualChanges>(getLockManualChangeUrl(manualChangeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(manualLockInput)
+  }
+);}
+
+
+
+
+
+export const getLockManualChangeMutationKey = () => ['lockManualChange'] as const;
+
+export const getLockManualChangeMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof lockManualChange>>, TError,LockManualChangeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof lockManualChange>>, TError,LockManualChangeMutationVariables, TContext> => {
+
+const mutationKey = getLockManualChangeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof lockManualChange>>, LockManualChangeMutationVariables> = (props) => {
+          const {manualChangeId,data} = props ?? {};
+
+          return  lockManualChange(manualChangeId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LockManualChangeMutationResult = NonNullable<Awaited<ReturnType<typeof lockManualChange>>>
+    export type LockManualChangeMutationBody = BodyType<ManualLockInput>
+    export type LockManualChangeMutationError = ErrorType<ErrorResponse>
+    export type LockManualChangeMutationVariables = {manualChangeId: number;data: BodyType<ManualLockInput>}
+
+    /** @summary Lock (your value wins over sources) or unlock (sources decide) one manual change. */
+export const useLockManualChange = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof lockManualChange>>, TError,LockManualChangeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof lockManualChange>>,
+        TError,
+        LockManualChangeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getLockManualChangeMutationOptions(options), queryClient);
+    }
+
+export const getKeepManualChangeUrl = (conflictId: number,) => {
+
+
+
+
+  return `/api/manual-conflicts/${conflictId}/keep`
+}
+
+/**
+ * @summary Keep your value where a source disagrees; the flag clears.
+ */
+export const keepManualChange = async (conflictId: number, options?: Parameters<typeof customFetch>[1]): Promise<ManualChanges> => {
+
+  return customFetch<ManualChanges>(getKeepManualChangeUrl(conflictId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getKeepManualChangeMutationKey = () => ['keepManualChange'] as const;
+
+export const getKeepManualChangeMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof keepManualChange>>, TError,KeepManualChangeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof keepManualChange>>, TError,KeepManualChangeMutationVariables, TContext> => {
+
+const mutationKey = getKeepManualChangeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof keepManualChange>>, KeepManualChangeMutationVariables> = (props) => {
+          const {conflictId} = props ?? {};
+
+          return  keepManualChange(conflictId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type KeepManualChangeMutationResult = NonNullable<Awaited<ReturnType<typeof keepManualChange>>>
+
+    export type KeepManualChangeMutationError = ErrorType<ErrorResponse>
+    export type KeepManualChangeMutationVariables = {conflictId: number}
+
+    /** @summary Keep your value where a source disagrees; the flag clears. */
+export const useKeepManualChange = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof keepManualChange>>, TError,KeepManualChangeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof keepManualChange>>,
+        TError,
+        KeepManualChangeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getKeepManualChangeMutationOptions(options), queryClient);
+    }
+
+export const getUseSourceForConflictUrl = (conflictId: number,) => {
+
+
+
+
+  return `/api/manual-conflicts/${conflictId}/use-source`
+}
+
+/**
+ * @summary Let the sources win; the manual change is unlocked and the sources' value applied as an automatic update.
+ */
+export const useSourceForConflict = async (conflictId: number, options?: Parameters<typeof customFetch>[1]): Promise<ManualChanges> => {
+
+  return customFetch<ManualChanges>(getUseSourceForConflictUrl(conflictId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getUseSourceForConflictMutationKey = () => ['useSourceForConflict'] as const;
+
+export const getUseSourceForConflictMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof useSourceForConflict>>, TError,UseSourceForConflictMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof useSourceForConflict>>, TError,UseSourceForConflictMutationVariables, TContext> => {
+
+const mutationKey = getUseSourceForConflictMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof useSourceForConflict>>, UseSourceForConflictMutationVariables> = (props) => {
+          const {conflictId} = props ?? {};
+
+          return  useSourceForConflict(conflictId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UseSourceForConflictMutationResult = NonNullable<Awaited<ReturnType<typeof useSourceForConflict>>>
+
+    export type UseSourceForConflictMutationError = ErrorType<ErrorResponse>
+    export type UseSourceForConflictMutationVariables = {conflictId: number}
+
+    /** @summary Let the sources win; the manual change is unlocked and the sources' value applied as an automatic update. */
+export const useUseSourceForConflict = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof useSourceForConflict>>, TError,UseSourceForConflictMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof useSourceForConflict>>,
+        TError,
+        UseSourceForConflictMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUseSourceForConflictMutationOptions(options), queryClient);
     }
 
 export const getSetTableLineageUrl = (entityId: number,) => {

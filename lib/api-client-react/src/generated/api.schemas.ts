@@ -5,6 +5,112 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+export type ManualChangeAction = typeof ManualChangeAction[keyof typeof ManualChangeAction];
+
+
+export const ManualChangeAction = {
+  create: 'create',
+  update: 'update',
+  delete: 'delete',
+} as const;
+
+export type ManualChangeObjectType = typeof ManualChangeObjectType[keyof typeof ManualChangeObjectType];
+
+
+export const ManualChangeObjectType = {
+  entity: 'entity',
+  attribute: 'attribute',
+  relationship: 'relationship',
+  constraint: 'constraint',
+} as const;
+
+/**
+ * replaced: a source's value took over
+ */
+export type ManualChangeStatus = typeof ManualChangeStatus[keyof typeof ManualChangeStatus];
+
+
+export const ManualChangeStatus = {
+  active: 'active',
+  replaced: 'replaced',
+} as const;
+
+export interface ManualChange {
+  id: number;
+  diagramId: number;
+  action: ManualChangeAction;
+  objectType: ManualChangeObjectType;
+  /** @nullable */
+  entityId: number | null;
+  /** @nullable */
+  attributeId: number | null;
+  table: string;
+  label: string;
+  summary: string;
+  /** Locked: wins over the sources. Unlocked: the sources decide. */
+  locked: boolean;
+  /** replaced: a source's value took over */
+  status: ManualChangeStatus;
+  openConflicts: number;
+  createdAt: string;
+}
+
+export type ManualConflictKind = typeof ManualConflictKind[keyof typeof ManualConflictKind];
+
+
+export const ManualConflictKind = {
+  property: 'property',
+  removed: 'removed',
+  added: 'added',
+} as const;
+
+/**
+ * open: waiting for the user; kept: the user kept their value
+ */
+export type ManualConflictStatus = typeof ManualConflictStatus[keyof typeof ManualConflictStatus];
+
+
+export const ManualConflictStatus = {
+  open: 'open',
+  kept: 'kept',
+} as const;
+
+export interface ManualConflict {
+  id: number;
+  manualChangeId: number;
+  manualSummary: string;
+  kind: ManualConflictKind;
+  label: string;
+  /** @nullable */
+  entityId: number | null;
+  /** @nullable */
+  attributeId: number | null;
+  /** @nullable */
+  property: string | null;
+  mine: string;
+  theirs: string;
+  title: string;
+  reason: string;
+  /** open: waiting for the user; kept: the user kept their value */
+  status: ManualConflictStatus;
+  createdAt: string;
+}
+
+export interface ManualLockInput {
+  locked: boolean;
+}
+
+export interface ManualBulkLockInput {
+  locked: boolean;
+  /** @nullable */
+  entityId?: number | null;
+}
+
+export interface ManualChanges {
+  entries: ManualChange[];
+  conflicts: ManualConflict[];
+}
+
 export interface SourceProblem {
   place: string;
   message: string;
@@ -1481,6 +1587,8 @@ export const FindingSource = {
   lint: 'lint',
   architect: 'architect',
   lineage: 'lineage',
+  update: 'update',
+  manual: 'manual',
 } as const;
 
 export type FindingStatus = typeof FindingStatus[keyof typeof FindingStatus];
