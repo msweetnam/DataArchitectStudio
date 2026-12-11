@@ -29,6 +29,7 @@ import {
   knownFieldNames,
 } from "../lib/demand/store";
 import { afterSourcesChanged } from "../lib/design/hooks";
+import { clearSwapBlocks } from "../lib/design/swap";
 import { body, fail, intParam } from "./util";
 
 const router: IRouter = Router();
@@ -168,7 +169,10 @@ router.put(
     if (!id) return fail(res, 404, "Source table not found");
     const input = body(SetSourceTakeoverBody, req, res);
     if (!input) return;
-    await setTakeover(id, input.useReal);
+    const modelId = await setTakeover(id, input.useReal);
+    if (input.useReal) await clearSwapBlocks(id);
+    // the logical model's lineage moves to the real file (or back to the table built from demand)
+    await afterSourcesChanged(modelId);
     res.status(204).end();
   }),
 );

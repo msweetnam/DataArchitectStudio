@@ -884,6 +884,41 @@ export type DesignViewProblemsItem = {
   entityName: string;
 };
 
+export type DesignViewProposalsItemSwapFieldsItem = {
+  demandName: string;
+  realName: string;
+  guessedType: string;
+  realType: string;
+};
+
+export type DesignViewProposalsItemSwapRetypedItem = {
+  column: string;
+  from: string;
+  to: string;
+};
+
+/**
+ * Set when the update moved the model from a table built from demand to the real file that took it over (or back)
+ * @nullable
+ */
+export type DesignViewProposalsItemSwap = {
+  /** to_real | to_demand */
+  direction: string;
+  demandTableName: string;
+  realTableName: string;
+  fileName: string;
+  fields: DesignViewProposalsItemSwapFieldsItem[];
+  stillFromDemand: string[];
+  notUsed: string[];
+  retyped: DesignViewProposalsItemSwapRetypedItem[];
+  targets: string[];
+  /**
+     * undone | swapped_back when the takeover ended and the app reversed this swap
+     * @nullable
+     */
+  reversal: string | null;
+} | null;
+
 export type DesignViewProposalsItem = {
   id: number;
   title: string;
@@ -896,6 +931,11 @@ export type DesignViewProposalsItem = {
   result: string | null;
   changeCount: number;
   createdAt: string;
+  /**
+     * Set when the update moved the model from a table built from demand to the real file that took it over (or back)
+     * @nullable
+     */
+  swap?: DesignViewProposalsItemSwap;
 };
 
 export type DesignViewSourceTablesItemFieldsItem = {

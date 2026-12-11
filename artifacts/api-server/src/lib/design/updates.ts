@@ -4,7 +4,7 @@
  * clear) or undoes it (exactly its change rows are reverted). Leaving it flagged is fine too.
  */
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
-import { db, attributesTable, changesTable, designProposalsTable, findingsTable, manualChangesTable, manualConflictsTable, relationshipsTable, type ChangeRow, type DesignProposalRow } from "@workspace/db";
+import { db, attributesTable, changesTable, designProposalsTable, findingsTable, manualChangesTable, manualConflictsTable, relationshipsTable, type ChangeRow, type DesignProposalRow, type SourceSwap } from "@workspace/db";
 import { applyOperations, addMessage, type AiOp } from "../architect";
 import { getDiagramRow, notManual, revertChange } from "../modelStore";
 import { protectManual, USE_SOURCE_TITLE, type Protection } from "./manual";
@@ -13,7 +13,7 @@ import { loadDesignInputs, Resolver } from "./data";
 import { syncLineageFindings } from "./problems";
 import { DesignError } from "./errors";
 
-export type UpdateInput = { title: string; reason: string; operations: AiOp[]; trigger: { fieldIds: number[]; itemIds: number[] } };
+export type UpdateInput = { title: string; reason: string; operations: AiOp[]; trigger: { fieldIds: number[]; itemIds: number[] }; swap?: SourceSwap | null };
 
 const ruleOf = (id: number) => `update:${id}`;
 
@@ -45,7 +45,7 @@ export async function applyUpdate(modelId: number, diagramId: number, u: UpdateI
 export async function recordUpdate(
   modelId: number,
   diagramId: number,
-  u: { title: string; reason: string; operations?: AiOp[]; trigger?: UpdateInput["trigger"] },
+  u: { title: string; reason: string; operations?: AiOp[]; trigger?: UpdateInput["trigger"]; swap?: SourceSwap | null },
   changes: ChangeRow[],
   errors: string[],
   prot?: Protection,
@@ -65,7 +65,7 @@ export async function recordUpdate(
     if (!errors.length) return null;
     const [row] = await db
       .insert(designProposalsTable)
-      .values({ modelId, diagramId, title: u.title, reason: u.reason, operations: u.operations ?? [], trigger: u.trigger ?? { fieldIds: [], itemIds: [] }, status: "failed", result: `Could not apply: ${errors.join("; ")}` })
+      .values({ modelId, diagramId, title: u.title, reason: u.reason, operations: u.operations ?? [], trigger: u.trigger ?? { fieldIds: [], itemIds: [] }, swap: u.swap ?? null, status: "failed", result: `Could not apply: ${errors.join("; ")}` })
       .returning();
     return row!;
   }
@@ -79,6 +79,7 @@ export async function recordUpdate(
       reason: u.reason,
       operations: u.operations ?? [],
       trigger: u.trigger ?? { fieldIds: [], itemIds: [] },
+      swap: u.swap ?? null,
       status: "auto",
       result: (errors.length ? `Applied ${net.length} change(s); could not apply: ${errors.join("; ")}` : `Applied ${net.length} change(s)`) + (kept ? `; your locked changes won ${kept} disagreement(s)` : ""),
       changeIds: all.map((c) => c.id),
@@ -136,7 +137,7 @@ export async function acceptUpdate(id: number) {
  * Revert exactly the change rows of an automatic update, newest first. Refused when a later edit touched the same
  * objects, since reverting would throw that edit away.
  */
-export async function undoUpdate(id: number): Promise<{ modelId: number; changes: number; errors: string[] }> {
+export async function undoUpdate(id: number, opts: { message?: string } = {}): Promise<{ modelId: number; changes: number; errors: string[] }> {
   const p = await loadUpdate(id);
   if (p.status !== "auto" && p.status !== "accepted") throw new DesignError(400, "This update cannot be undone.");
   if (!p.diagramId || !p.changeIds.length) throw new DesignError(400, "This update has no changes to undo.");
@@ -178,7 +179,7 @@ export async function undoUpdate(id: number): Promise<{ modelId: number; changes
     await db.update(manualChangesTable).set({ status: "active", replacedByUpdateId: null, ...(relock ? { locked: true } : {}) }).where(inArray(manualChangesTable.id, back.map((e) => e.id)));
     if (relock) await db.update(manualConflictsTable).set({ status: "kept" }).where(and(inArray(manualConflictsTable.manualChangeId, back.map((e) => e.id)), eq(manualConflictsTable.status, "used_source")));
   }
-  await addMessage(p.diagramId, "event", `You undid the automatic update: ${p.title}`);
+  await addMessage(p.diagramId, "event", opts.message ?? `You undid the automatic update: ${p.title}`);
   await syncLineageFindings(p.modelId);
   const d = await getDiagramRow(p.diagramId);
   if (d) await runLint(d, null);

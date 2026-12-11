@@ -2642,6 +2642,38 @@ components:
               result: { type: ["string", "null"] }
               changeCount: { type: integer }
               createdAt: { type: string }
+              swap:
+                description: Set when the update moved the model from a table built from demand to the real file that took it over (or back)
+                type: ["object", "null"]
+                required: [direction, demandTableName, realTableName, fileName, fields, stillFromDemand, notUsed, retyped, targets, reversal]
+                properties:
+                  direction: { type: string, description: "to_real | to_demand" }
+                  demandTableName: { type: string }
+                  realTableName: { type: string }
+                  fileName: { type: string }
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                      required: [demandName, realName, guessedType, realType]
+                      properties:
+                        demandName: { type: string }
+                        realName: { type: string }
+                        guessedType: { type: string }
+                        realType: { type: string }
+                  stillFromDemand: { type: array, items: { type: string } }
+                  notUsed: { type: array, items: { type: string } }
+                  retyped:
+                    type: array
+                    items:
+                      type: object
+                      required: [column, from, to]
+                      properties:
+                        column: { type: string }
+                        from: { type: string }
+                        to: { type: string }
+                  targets: { type: array, items: { type: string } }
+                  reversal: { type: ["string", "null"], description: "undone | swapped_back when the takeover ended and the app reversed this swap" }
         sourceTables:
           type: array
           items:

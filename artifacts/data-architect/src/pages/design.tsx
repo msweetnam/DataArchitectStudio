@@ -236,6 +236,81 @@ function Assumptions({ v, busy, run, onTable }: { v: DesignView; busy: boolean; 
   );
 }
 
+type Swap = NonNullable<DesignView["proposals"][number]["swap"]>;
+
+/** What moved when a real file took over a table built from demand (or when it went back). */
+function SwapReview({ s, id }: { s: Swap; id: number }) {
+  const [open, setOpen] = useState(false);
+  const toReal = s.direction === "to_real";
+  const renamed = (f: Swap["fields"][number]) => f.demandName !== f.realName;
+  const typeDiff = (f: Swap["fields"][number]) => f.guessedType.replace(/\s+/g, "").toLowerCase() !== f.realType.replace(/\s+/g, "").toLowerCase();
+  return (
+    <div className="mt-1.5 border-l-2 border-[hsl(var(--amber))]/50 pl-2 text-[11.5px]" data-testid={`swap-review-${id}`}>
+      <div>
+        {toReal ? (
+          <>
+            <span className="font-mono">{s.demandTableName}</span> was worked out from demand; <span className="font-mono">{s.realTableName}</span> in <span className="font-medium">{s.fileName}</span> replaces it.
+          </>
+        ) : (
+          <>
+            <span className="font-mono">{s.demandTableName}</span> is built from demand again instead of <span className="font-mono">{s.realTableName}</span> in <span className="font-medium">{s.fileName}</span>.
+          </>
+        )}{" "}
+        {s.fields.length} field{s.fields.length === 1 ? "" : "s"} carried over
+        {s.retyped.length ? `, ${s.retyped.length} column type${s.retyped.length === 1 ? "" : "s"} corrected` : ""}
+        {toReal && s.stillFromDemand.length ? `, ${s.stillFromDemand.length} still from demand` : ""}
+        {toReal && s.notUsed.length ? `, ${s.notUsed.length} new in the real file` : ""}.{" "}
+        <button className="underline hover:text-foreground text-muted-foreground" onClick={() => setOpen(!open)} data-testid={`button-swap-details-${id}`}>
+          {open ? "Hide details" : "Review what changed"}
+        </button>
+      </div>
+      {open && (
+        <div className="mt-1 space-y-1.5" data-testid={`swap-details-${id}`}>
+          <div>
+            <div className="text-muted-foreground">Fields carried over ({toReal ? "guessed → real" : "real → from demand"})</div>
+            <ul className="font-mono text-[10.5px] space-y-0.5 mt-0.5">
+              {s.fields.map((f) => (
+                <li key={f.demandName}>
+                  {toReal ? f.demandName : f.realName}
+                  {renamed(f) && <> → {toReal ? f.realName : f.demandName}</>}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    {typeDiff(f) ? (toReal ? `guessed ${f.guessedType}, file says ${f.realType}` : `${f.realType} → ${f.guessedType}`) : f.realType}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {s.targets.length > 0 && (
+            <div>
+              <div className="text-muted-foreground">Now traced to {toReal ? s.fileName : "demand"}</div>
+              <div className="flex flex-wrap gap-1 mt-0.5">{s.targets.map((t) => <span key={t} className="font-mono text-[10.5px] border px-1 rounded-[2px]">{t}</span>)}</div>
+            </div>
+          )}
+          {s.retyped.length > 0 && (
+            <div>
+              <div className="text-muted-foreground">Column types {toReal ? "taken from the real file" : "put back"}</div>
+              <ul className="font-mono text-[10.5px] mt-0.5">{s.retyped.map((r) => <li key={r.column}>{r.column}: {r.from} → {r.to}</li>)}</ul>
+            </div>
+          )}
+          {toReal && s.stillFromDemand.length > 0 && (
+            <div>
+              <span className="text-muted-foreground">Not in the real file, still from demand: </span>
+              <span className="font-mono text-[10.5px]">{s.stillFromDemand.join(", ")}</span>
+            </div>
+          )}
+          {toReal && s.notUsed.length > 0 && (
+            <div>
+              <span className="text-muted-foreground">In the real file but not used yet (the architect decides whether the model needs them): </span>
+              <span className="font-mono text-[10.5px]">{s.notUsed.join(", ")}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run: (fn: () => Promise<unknown>) => void; onTable: (id: number) => void }) {
   const review = v.proposals.filter((p) => p.status === "auto");
   const pending = v.proposals.filter((p) => p.status === "pending");
@@ -276,6 +351,7 @@ function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run:
                     })}
                   </div>
                 )}
+                {p.swap && <SwapReview s={p.swap} id={p.id} />}
                 {p.result && p.result.includes("could not") && <div className="text-[11px] text-[hsl(var(--amber))] mt-0.5">{p.result}</div>}
               </div>
               <Btn variant="primary" className="h-6 text-[11.5px]" disabled={busy} onClick={() => run(() => acceptDesignUpdate(p.id))} data-testid={`button-accept-update-${p.id}`}><Check className="w-3 h-3" /> Accept</Btn>
@@ -293,8 +369,11 @@ function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run:
             </div>
           ))}
           {done.slice(0, 20).map((p) => (
-            <div key={p.id} className="border rounded-sm px-3 py-1.5 text-[12px] text-muted-foreground flex items-center gap-2">
-              <span className="flex-1">{DONE_LABEL[p.status] ?? p.status}: {p.title}{p.result ? ` · ${p.result}` : ""}</span>
+            <div key={p.id} className="border rounded-sm px-3 py-1.5 text-[12px] text-muted-foreground flex items-start gap-2">
+              <div className="flex-1 min-w-0">
+                <div>{DONE_LABEL[p.status] ?? p.status}: {p.title}{p.result ? ` · ${p.result}` : ""}{p.swap?.reversal ? ` · ${p.swap.reversal === "undone" ? "undone when the takeover ended" : "swapped back when the takeover ended"}` : ""}</div>
+                {p.swap && <SwapReview s={p.swap} id={p.id} />}
+              </div>
               {p.status === "accepted" && <button className="text-[11px] underline hover:text-foreground" disabled={busy} onClick={() => run(() => undoDesignUpdate(p.id))} data-testid={`button-undo-accepted-${p.id}`}>Undo</button>}
             </div>
           ))}

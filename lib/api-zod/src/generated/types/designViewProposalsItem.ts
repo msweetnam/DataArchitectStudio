@@ -5,6 +5,7 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+import type { DesignViewProposalsItemSwap } from './designViewProposalsItemSwap';
 
 export type DesignViewProposalsItem = {
   id: number;
@@ -18,4 +19,9 @@ export type DesignViewProposalsItem = {
   result: string | null;
   changeCount: number;
   createdAt: string;
+  /**
+     * Set when the update moved the model from a table built from demand to the real file that took it over (or back)
+     * @nullable
+     */
+  swap?: DesignViewProposalsItemSwap;
 };

@@ -15,3 +15,5 @@ description: User rules for how the logical model is made and changed — Kimbal
 - Architect write paths are tested deterministically by feeding fixed operations through the real path (applyDesign, applyUpdate, applyProposal, reviseAssumption(...).apply). Keep AI calls separate from the apply step so new paths stay testable without AI.
 - Known gap: protectManual's "re-added" check covers tables and columns only; a relationship or constraint the user deleted can be brought back by the architect.
 - Demand-only models are valid (user, Dec 2026: "i don't actually need a source or ddl, it can just use the files that are in the Demand"). Tables come from the demand-built source path; never require a real source before generating the logical model.
+- Real file taking over a demand-built table: lineage moves as one flagged "swap" update; a swap the user undid must not be redone automatically until they pick the real file again; real fields nobody used go to the architect, not auto-added.
+  **Why:** auto-adding every column of a newly arrived file would bloat dimensions; re-applying an undone swap would fight the user.

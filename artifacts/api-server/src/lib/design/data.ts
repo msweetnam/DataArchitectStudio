@@ -25,8 +25,21 @@ export function q(s: string | null | undefined, max = 120): string {
   return JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
 }
 
-const activeTables = (idx: SourceIndex) => [...idx.tables.values()].filter((t) => t.active).sort((a, b) => a.sourceFileId - b.sourceFileId || a.ordinal - b.ordinal || a.id - b.id);
-const activeFieldsOf = (idx: SourceIndex, tableId: number) => idx.fieldsOf(tableId).filter((f) => f.active);
+/**
+ * Fields the architect designs from. A field built from demand that a real file now holds is left out: the real
+ * field stands for it (and a table built from demand that a real file fully took over is left out too).
+ */
+export const designFieldsOf = (idx: SourceIndex, tableId: number) => {
+  const t = idx.tables.get(tableId);
+  const fs = idx.fieldsOf(tableId).filter((f) => f.active);
+  return t?.fromDemand && t.replacedByTableId ? fs.filter((f) => { const e = idx.effective(f.id); return !(e.ok && e.movedFrom); }) : fs;
+};
+export const designTables = (idx: SourceIndex) =>
+  [...idx.tables.values()]
+    .filter((t) => t.active && (!t.fromDemand || !t.replacedByTableId || designFieldsOf(idx, t.id).length > 0))
+    .sort((a, b) => a.sourceFileId - b.sourceFileId || a.ordinal - b.ordinal || a.id - b.id);
+const activeTables = designTables;
+const activeFieldsOf = designFieldsOf;
 
 import { fieldLabel } from "./problems";
 export { fieldLabel };
@@ -58,7 +71,15 @@ export function dataBlock(inp: DesignInputs): string {
 }
 
 export function linkText(idx: SourceIndex, l: SourceLinkRow): string {
-  const side = (tid: number, ids: number[]) => ids.map((id) => `T${tid}.${idx.fields.get(id)?.name ?? `#${id}`}`).join("+");
+  // a link found in demand between fields a real file now holds reads as a link between the real fields
+  const side = (tid: number, ids: number[]) =>
+    ids
+      .map((id) => {
+        const e = idx.effective(id);
+        if (e.ok && e.movedFrom) return `T${e.table.id}.${e.field.name}`;
+        return `T${tid}.${idx.fields.get(id)?.name ?? `#${id}`}`;
+      })
+      .join("+");
   return `${side(l.childTableId, l.childFieldIds)} -> ${side(l.parentTableId, l.parentFieldIds)}`;
 }
 

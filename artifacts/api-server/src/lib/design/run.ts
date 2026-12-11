@@ -29,6 +29,7 @@ import { DATA_RULE, designForPrompt } from "./context";
 export { DesignError } from "./errors";
 import { DesignError } from "./errors";
 import { applyUpdate } from "./updates";
+import { syncSourceSwaps, swapExtras } from "./swap";
 
 // ---------------- result format ----------------
 
@@ -476,20 +477,32 @@ async function placeNew(diagramId: number) {
 export async function proposeForChanges(modelId: number, opts: { ai?: boolean } = {}) {
   const [design] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
   if (!design?.designedAt || !design.diagramId || BUSY.includes(design.status)) return { updates: 0 };
+  // real files that took over tables built from demand: move the lineage over first (or back when a takeover ended)
+  const swapped = await syncSourceSwaps(modelId, design.diagramId);
+  if (swapped) {
+    const [fresh] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
+    if (fresh) design.knownFieldIds = fresh.knownFieldIds;
+  }
+  const extras = await swapExtras(modelId);
   const inp = await loadDesignInputs(modelId);
   const knownF = new Set(design.knownFieldIds);
   const knownI = new Set(design.knownItemIds);
   const newFields = [...inp.idx.fields.values()].filter((f) => f.active && !knownF.has(f.id));
   const newItems = inp.items.filter((i) => !knownI.has(i.id));
-  if (!newFields.length && !newItems.length) return { updates: 0 };
+  if (!newFields.length && !newItems.length) return { updates: swapped };
   const g = await loadDiagramGraph(design.diagramId);
   const usedFields = new Set(g.attributes.flatMap((a) => a.lineage?.fieldIds ?? []));
-  let count = 0;
+  let count = swapped;
   const rest: typeof newFields = [];
   // a new field in a source table a target table is built from: propose adding it there
   const byTarget = new Map<number, typeof newFields>();
   for (const f of newFields) {
     if (usedFields.has(f.id)) continue;
+    // real fields that came with a file taking over a table built from demand: the architect decides about them
+    if (extras.has(f.id)) {
+      rest.push(f);
+      continue;
+    }
     const owners = g.entities.filter((e) => e.lineage?.sourceTableIds.includes(f.sourceTableId));
     if (!owners.length) {
       rest.push(f);

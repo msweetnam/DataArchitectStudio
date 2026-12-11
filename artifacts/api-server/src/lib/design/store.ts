@@ -16,7 +16,7 @@ import {
   type ColumnLineage,
 } from "@workspace/db";
 import { loadDiagramGraph, stringOptions, updateEntity, updateAttribute } from "../modelStore";
-import { loadDesignInputs, readable, linkText, Resolver, fieldLabel } from "./data";
+import { loadDesignInputs, readable, linkText, Resolver, fieldLabel, designTables, designFieldsOf } from "./data";
 import { computeProblems, joinProblem, joinText, syncLineageFindings, logicalDiagramOf } from "./problems";
 import { DesignError } from "./errors";
 
@@ -117,9 +117,7 @@ export async function getDesign(modelId: number) {
     return { itemId: i.id, kind: i.kind, name: i.name, status: servedBy.length ? "served" : left ? "left_out" : "gap", servedBy, assumptionId: left?.id ?? null, reason: left?.reason ?? null };
   });
 
-  const sourceTables = [...inp.idx.tables.values()]
-    .filter((t) => t.active)
-    .map((t) => ({ tableId: t.id, name: t.name, fileName: t.file.fileName, fields: inp.idx.fieldsOf(t.id).filter((f) => f.active).map((f) => ({ fieldId: f.id, name: f.name })) }));
+  const sourceTables = designTables(inp.idx).map((t) => ({ tableId: t.id, name: t.name, fileName: t.file.fileName, fields: designFieldsOf(inp.idx, t.id).map((f) => ({ fieldId: f.id, name: f.name })) }));
 
   const knownF = new Set(row?.knownFieldIds ?? []);
   const knownI = new Set(row?.knownItemIds ?? []);
@@ -165,6 +163,20 @@ export async function getDesign(modelId: number) {
         changeCount: p.changeIds.length || p.operations.length,
         createdAt: p.createdAt.toISOString(),
         tables: [...tableIds].filter((id) => entName.has(id)).map((id) => entName.get(id)!),
+        swap: p.swap
+          ? {
+              direction: p.swap.direction,
+              demandTableName: p.swap.demandTableName,
+              realTableName: p.swap.realTableName,
+              fileName: p.swap.fileName,
+              fields: p.swap.fields.map((f) => ({ demandName: f.demandName, realName: f.realName, guessedType: f.guessedType, realType: f.realType })),
+              stillFromDemand: p.swap.stillFromDemand,
+              notUsed: p.swap.notUsed.map((f) => f.name),
+              retyped: p.swap.retyped,
+              targets: p.swap.targets,
+              reversal: p.swap.reversal ?? null,
+            }
+          : null,
       };
     }),
     sourceTables,

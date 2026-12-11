@@ -2546,7 +2546,28 @@ export const GetDesignResponse = zod.object({
   "tables": zod.array(zod.string()).describe('Names of the tables the update touched'),
   "result": zod.string().nullable(),
   "changeCount": zod.int(),
-  "createdAt": zod.string()
+  "createdAt": zod.string(),
+  "swap": zod.object({
+  "direction": zod.string().describe('to_real | to_demand'),
+  "demandTableName": zod.string(),
+  "realTableName": zod.string(),
+  "fileName": zod.string(),
+  "fields": zod.array(zod.object({
+  "demandName": zod.string(),
+  "realName": zod.string(),
+  "guessedType": zod.string(),
+  "realType": zod.string()
+})),
+  "stillFromDemand": zod.array(zod.string()),
+  "notUsed": zod.array(zod.string()),
+  "retyped": zod.array(zod.object({
+  "column": zod.string(),
+  "from": zod.string(),
+  "to": zod.string()
+})),
+  "targets": zod.array(zod.string()),
+  "reversal": zod.string().nullable().describe('undone | swapped_back when the takeover ended and the app reversed this swap')
+}).nullish().describe('Set when the update moved the model from a table built from demand to the real file that took it over (or back)')
 })),
   "sourceTables": zod.array(zod.object({
   "tableId": zod.int(),
@@ -2730,7 +2751,28 @@ export const StartDesignResponse = zod.object({
   "tables": zod.array(zod.string()).describe('Names of the tables the update touched'),
   "result": zod.string().nullable(),
   "changeCount": zod.int(),
-  "createdAt": zod.string()
+  "createdAt": zod.string(),
+  "swap": zod.object({
+  "direction": zod.string().describe('to_real | to_demand'),
+  "demandTableName": zod.string(),
+  "realTableName": zod.string(),
+  "fileName": zod.string(),
+  "fields": zod.array(zod.object({
+  "demandName": zod.string(),
+  "realName": zod.string(),
+  "guessedType": zod.string(),
+  "realType": zod.string()
+})),
+  "stillFromDemand": zod.array(zod.string()),
+  "notUsed": zod.array(zod.string()),
+  "retyped": zod.array(zod.object({
+  "column": zod.string(),
+  "from": zod.string(),
+  "to": zod.string()
+})),
+  "targets": zod.array(zod.string()),
+  "reversal": zod.string().nullable().describe('undone | swapped_back when the takeover ended and the app reversed this swap')
+}).nullish().describe('Set when the update moved the model from a table built from demand to the real file that took it over (or back)')
 })),
   "sourceTables": zod.array(zod.object({
   "tableId": zod.int(),
@@ -2905,7 +2947,28 @@ export const CancelDesignResponse = zod.object({
   "tables": zod.array(zod.string()).describe('Names of the tables the update touched'),
   "result": zod.string().nullable(),
   "changeCount": zod.int(),
-  "createdAt": zod.string()
+  "createdAt": zod.string(),
+  "swap": zod.object({
+  "direction": zod.string().describe('to_real | to_demand'),
+  "demandTableName": zod.string(),
+  "realTableName": zod.string(),
+  "fileName": zod.string(),
+  "fields": zod.array(zod.object({
+  "demandName": zod.string(),
+  "realName": zod.string(),
+  "guessedType": zod.string(),
+  "realType": zod.string()
+})),
+  "stillFromDemand": zod.array(zod.string()),
+  "notUsed": zod.array(zod.string()),
+  "retyped": zod.array(zod.object({
+  "column": zod.string(),
+  "from": zod.string(),
+  "to": zod.string()
+})),
+  "targets": zod.array(zod.string()),
+  "reversal": zod.string().nullable().describe('undone | swapped_back when the takeover ended and the app reversed this swap')
+}).nullish().describe('Set when the update moved the model from a table built from demand to the real file that took it over (or back)')
 })),
   "sourceTables": zod.array(zod.object({
   "tableId": zod.int(),

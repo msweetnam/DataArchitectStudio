@@ -62,6 +62,34 @@ export const designAssumptionsTable = pgTable(
 );
 
 /**
+ * A real source file took over a table built from demand, and the logical model's lineage was moved over to it
+ * ("to_real"), or the takeover ended and the lineage went back ("to_demand"). Kept with the update so the user can
+ * review exactly what moved, and so the swap can be reversed by the same field map.
+ */
+export type SourceSwap = {
+  direction: "to_real" | "to_demand";
+  demandTableId: number;
+  realTableId: number;
+  demandTableName: string;
+  realTableName: string;
+  fileName: string;
+  /** Fields carried over: the guessed field and the real one, with both types. */
+  fields: { demandFieldId: number; realFieldId: number; demandName: string; realName: string; guessedType: string; realType: string }[];
+  /** Fields demand uses that the real file does not have: they still come from demand. */
+  stillFromDemand: string[];
+  /** Fields of the real file nothing in the model uses yet (the architect is asked about them). */
+  notUsed: { fieldId: number; name: string }[];
+  /** Target columns whose guessed type was replaced by the real file's type. */
+  retyped: { column: string; from: string; to: string }[];
+  /** Target tables and columns whose lineage moved. */
+  targets: string[];
+  /** Set when the app reversed this swap itself (the takeover ended): "undone" or "swapped_back". A user undo leaves it unset. */
+  reversal?: "undone" | "swapped_back";
+  /** The user asked for the real file again after undoing this swap, so it no longer blocks a new one. */
+  cleared?: boolean;
+};
+
+/**
  * A change to the logical model after sources or demand changed. The architect applies it at once ("auto") and flags
  * the tables and columns it touched; the user accepts it (clears the flags) or undoes it (reverts exactly its change
  * rows). "pending" rows are proposals from before updates were automatic; the user applies or dismisses them.
@@ -89,6 +117,8 @@ export const designProposalsTable = pgTable(
     /** Tables and columns the update touched (flagged in the model until accepted or undone). */
     entityIds: jsonb("entity_ids").$type<number[]>().notNull().default([]),
     attributeIds: jsonb("attribute_ids").$type<number[]>().notNull().default([]),
+    /** Set when the update swapped a table built from demand for the real file that took it over (or back). */
+    swap: jsonb("swap").$type<SourceSwap | null>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("design_proposals_model_idx").on(t.modelId)],
