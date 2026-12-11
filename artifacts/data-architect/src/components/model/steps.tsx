@@ -100,7 +100,7 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
           {designed && hasTables && (
             <Btn variant="outline" className="h-8" disabled={busy || starting} onClick={() => setDialog("redesign")} data-testid="button-redesign-logical">Redesign from scratch</Btn>
           )}
-          <Btn variant="primary" className="h-8" disabled={busy || starting || !hasSources} title={!hasSources ? "Add at least one source first" : undefined} onClick={primary} data-testid="button-generate-logical">
+          <Btn variant="primary" className="h-8" disabled={busy || starting || !hasSources} title={!hasSources ? "Add at least one source or demand file first" : undefined} onClick={primary} data-testid="button-generate-logical">
             {busy || starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : designed ? <RefreshCw className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
             {designed && hasTables ? "Update logical model" : "Generate logical model"}
           </Btn>
@@ -134,7 +134,7 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
           ) : (
             <span className="flex items-center gap-2 text-muted-foreground">
               <Sparkles className="w-3.5 h-3.5 text-primary" />
-              {hasSources ? "No logical model yet. Generate it when the sources (and any demand) are in." : "Add sources in step 1 first."}
+              {hasSources ? "No logical model yet. Generate it when the sources (and any demand) are in." : "Add sources or demand files in step 1 first."}
               {hasTables && logical && <Link href={`/models/${modelId}/diagrams/${logical.id}`} className="ml-auto text-primary hover:underline">{plural(logical.entityCount, "table")} drawn by hand</Link>}
             </span>
           )}

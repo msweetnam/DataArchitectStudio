@@ -140,7 +140,7 @@ export async function readDemandWithAi(buf: Buffer, fileName: string, knownField
   const empty = (kind: DemandFileKind, format: string | null): DemandReadResult => ({ kind, format, readBy: "ai", summary: "", items: [], problems: problems.list, problemCount: problems.count, bytesTotal: buf.length });
   if (!file) return empty("report", null);
   const model = await getLanguageModel();
-  const known = knownFields.length ? `Known source fields (table.column):\n${knownFields.slice(0, 600).join("\n")}` : "No sources have been added yet.";
+  const known = knownFields.length ? `Known source fields (table.column):\n${knownFields.slice(0, 600).join("\n")}` : "No sources have been added yet: the tables will be built from the demand files. For fields, name the table each one would live in as this business's operational database would (singular snake_case, e.g. customer, account, loan, transaction) and use the same table name for the same thing every time.";
   const content = [
     { type: "text" as const, text: `File name: ${fileName}\n${known}\n\nList what this file asks of the data, as the JSON object described.` },
     ...(file.parts as Exclude<ModelMessage["content"], string>),

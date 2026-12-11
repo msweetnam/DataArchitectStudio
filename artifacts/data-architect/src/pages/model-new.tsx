@@ -73,7 +73,7 @@ export default function ModelNew() {
     setError(null);
     if (!name.trim()) return setError("Give the model a name.");
     const srcFiles = [...sources, ...(ddl.trim() ? [new File([ddl], "pasted-ddl.sql", { type: "text/plain" })] : [])];
-    if (!blank && !srcFiles.length) return setError("Add at least one source: a file, or DDL pasted below.");
+    if (!blank && !srcFiles.length && !demand.length) return setError("Add at least one source or demand file, or paste DDL below.");
     try {
       const m = await createModel({ name: name.trim(), description });
       setModelId(m.id);
@@ -132,10 +132,10 @@ export default function ModelNew() {
 
   return (
     <div className="h-full overflow-y-auto scroll-thin">
-      <PageHeader eyebrow="New model" title="Start from your sources" />
+      <PageHeader eyebrow="New model" title="Start from your sources or demand" />
       <div className="max-w-4xl p-6 space-y-5">
         <p className="text-muted-foreground text-[12.5px] max-w-2xl">
-          Add what data you have (files, database DDL, logical models of other systems) and, if you have them, how the data is used (reports, SQL, dashboards). On the model page you then generate the logical model from all of it, and after that a physical model for each platform.
+          Add what data you have (files, database DDL, logical models of other systems), how the data is used (reports, SQL, dashboards), or both. With demand files only, the tables are worked out from what the reports and queries use. On the model page you then generate the logical model from all of it, and after that a physical model for each platform.
         </p>
         <div className="grid sm:grid-cols-2 gap-3">
           <label className="block"><span className="eyebrow">Model name</span><Input data-testid="input-model-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Order management" className="mt-1 h-8" /></label>
@@ -143,12 +143,12 @@ export default function ModelNew() {
         </div>
         <div className="grid md:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <FilePicker title="Sources" hint="CSV, Excel, DDL (.sql), JSON, XML, including the Excel model template" accept={ACCEPT} files={sources} setFiles={setSources} testid="new-sources" icon={Database} />
+            <FilePicker title="Sources · optional with demand" hint="CSV, Excel, DDL (.sql), JSON, XML, including the Excel model template" accept={ACCEPT} files={sources} setFiles={setSources} testid="new-sources" icon={Database} />
             <a href={`${import.meta.env.BASE_URL}api/import/excel-template`} download className="inline-flex items-center gap-1.5 text-[12px] text-primary hover:underline" data-testid="link-excel-template">
               <Download className="w-3.5 h-3.5" /> Download the Excel model template
             </a>
           </div>
-          <FilePicker title="Demand · optional" hint="Analyst SQL, Tableau, Power BI, report PDFs or screenshots, documents" accept={DEMAND_ACCEPT} files={demand} setFiles={setDemand} testid="new-demand" icon={FileSearch} />
+          <FilePicker title="Demand · optional with sources" hint="Analyst SQL, Tableau, Power BI, report PDFs or screenshots, documents" accept={DEMAND_ACCEPT} files={demand} setFiles={setDemand} testid="new-demand" icon={FileSearch} />
         </div>
         <label className="block">
           <span className="eyebrow">Or paste DDL · added as a source</span>
