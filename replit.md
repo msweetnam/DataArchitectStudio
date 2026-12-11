@@ -60,6 +60,7 @@ An ER/Studio-style data modeling tool: add sources (data files, DDL, logical mod
 ## User preferences
 
 - Single user, no login.
+- Versioning (user's request): the version shows in the browser title and the sidebar (`artifacts/data-architect/src/version.ts`). Every change that adds functionality bumps the minor version (fixes bump the patch) and adds an entry to `CHANGELOG.md`, so the user knows exactly which version they are looking at.
 
 ## Gotchas
 

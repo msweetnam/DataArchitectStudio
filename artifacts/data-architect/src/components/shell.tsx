@@ -1,3 +1,4 @@
+import { APP_VERSION } from "@/version";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { LayoutGrid, FilePlus2, Cpu, SlidersHorizontal } from "lucide-react";
@@ -46,7 +47,7 @@ export function Shell({ children }: { children: ReactNode }) {
         })}
         <span title={up ? "API online" : "API unreachable"} data-testid="status-api" className={`mt-auto mb-2 w-1.5 h-1.5 rounded-full ${up ? "bg-[hsl(152_45%_45%)]" : "bg-sidebar-primary pulse-dot"}`} />
         <div className="font-mono text-[9px] tracking-widest text-sidebar-foreground/40 [writing-mode:vertical-rl] rotate-180 pb-2">
-          DATA ARCHITECT STUDIO
+          DATA ARCHITECT STUDIO <span className="text-sidebar-foreground/70" data-testid="text-app-version">v{APP_VERSION}</span>
         </div>
       </nav>
       <main className="flex-1 min-w-0 h-full overflow-hidden">{children}</main>
