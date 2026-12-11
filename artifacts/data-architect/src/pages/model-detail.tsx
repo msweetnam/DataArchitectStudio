@@ -90,7 +90,7 @@ function UpdatePhysicalButton({ d, modelId, onError }: { d: DiagramSummary; mode
 
 function DiagramRow({ d, modelId, onMessage }: { d: DiagramSummary; modelId: number; onMessage?: (msg: string | null) => void }) {
   return (
-    <Link href={`/models/${modelId}/diagrams/${d.id}`} data-testid={`row-diagram-${d.id}`} className="grid grid-cols-[150px_1fr_60px_60px_70px_150px_20px] gap-2 items-center px-3 py-2.5 border-b last:border-0 hover:bg-secondary/60 group">
+    <Link href={`/models/${modelId}/diagrams/${d.id}`} data-testid={`row-diagram-${d.id}`} className="grid grid-cols-[150px_1fr_60px_60px_70px_70px_150px_20px] gap-2 items-center px-3 py-2.5 border-b last:border-0 hover:bg-secondary/60 group">
       <span className={`font-mono text-[10px] uppercase tracking-wider truncate ${d.kind === "logical" ? "text-foreground" : "text-primary"}`}>{d.kind === "logical" ? "Logical" : d.targetName ?? "Physical"}{d.architecture === "medallion" && <span className="text-muted-foreground"> · medallion</span>}</span>
       <span className="font-medium truncate group-hover:text-primary">
         {d.name}
@@ -99,6 +99,13 @@ function DiagramRow({ d, modelId, onMessage }: { d: DiagramSummary; modelId: num
       <span className="font-mono text-right tabular-nums">{d.entityCount}</span>
       <span className="font-mono text-right tabular-nums">{d.relationshipCount}</span>
       <span className={`font-mono text-right tabular-nums ${d.openFindingCount ? "text-primary" : "text-muted-foreground"}`}>{d.openFindingCount}</span>
+      <span
+        className={`font-mono text-right tabular-nums ${d.outOfSyncCount ? "text-[hsl(var(--amber))] font-semibold" : "text-muted-foreground"}`}
+        title={d.outOfSyncCount ? `${d.outOfSyncCount} logical change${d.outOfSyncCount === 1 ? "" : "s"} not yet in this physical model` : undefined}
+        data-testid={`text-out-of-sync-${d.id}`}
+      >
+        {d.kind === "physical" && d.outOfSyncCount != null ? d.outOfSyncCount : "—"}
+      </span>
       <span className="text-right flex items-center justify-end gap-1.5">
         {d.status === "converting" && <CancelConversionButton d={d} modelId={modelId} />}
         {d.kind === "physical" && d.status === "ready" && onMessage && <UpdatePhysicalButton d={d} modelId={modelId} onError={onMessage} />}
@@ -168,7 +175,7 @@ export default function ModelDetail() {
           }
         >
           <div className="border bg-card rounded-sm">
-            <div className="grid grid-cols-[150px_1fr_60px_60px_70px_150px_20px] gap-2 px-3 py-1.5 border-b eyebrow"><span>Platform</span><span>Diagram</span><span className="text-right">Tables</span><span className="text-right">Rels</span><span className="text-right">Findings</span><span className="text-right">Status</span><span /></div>
+            <div className="grid grid-cols-[150px_1fr_60px_60px_70px_70px_150px_20px] gap-2 px-3 py-1.5 border-b eyebrow"><span>Platform</span><span>Diagram</span><span className="text-right">Tables</span><span className="text-right">Rels</span><span className="text-right">Findings</span><span className="text-right">Out of sync</span><span className="text-right">Status</span><span /></div>
             {physical.map((d) => <DiagramRow key={d.id} d={d} modelId={m.id} onMessage={setPhysMsg} />)}
             {physical.length === 0 && (
               <div className="p-6 text-center text-[12.5px] text-muted-foreground">

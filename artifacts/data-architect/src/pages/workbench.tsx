@@ -33,10 +33,11 @@ import {
   useListManualChanges,
   getListManualChangesQueryKey,
 } from "@workspace/api-client-react";
-import type { Finding, Cardinality, Entity } from "@workspace/api-client-react";
+import type { Finding, Cardinality, Entity, DiagramSummary } from "@workspace/api-client-react";
 import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveReview } from "@/components/wb/ctx";
 import type { Selection, WbCtx } from "@/components/wb/ctx";
 import { buildManualMarks, EMPTY_MARKS } from "@/components/wb/manual-marks";
+import { useDrift } from "@/components/wb/drift";
 import { EntityNode, RelEdge, autoLayout, NODE_W } from "@/components/wb/er";
 import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
@@ -53,6 +54,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 
 const nodeTypes = { entity: EntityNode };
+const NO_DIAGRAMS: DiagramSummary[] = [];
 const edgeTypes = { rel: RelEdge };
 
 function ToolBtn({ onClick, title, children, testId, disabled }: { onClick: () => void; title: string; children: React.ReactNode; testId: string; disabled?: boolean }) {
@@ -419,8 +421,14 @@ function Workbench() {
     return Array.from(new Set([...(isPhysical ? fromTarget : logical), ...fromModel])).slice(0, 80);
   }, [targetQ.data, entities, isPhysical]);
 
+  const drift = useDrift(d?.diagram, modelQ.data?.diagrams ?? NO_DIAGRAMS, diagramQ.dataUpdatedAt);
+  const openCompare = useCallback(
+    (physicalDiagramId: number, entityId: number) => nav(`/models/${modelId}/compare/${physicalDiagramId}?${isPhysical ? "pe" : "le"}=${entityId}`),
+    [nav, modelId, isPhysical],
+  );
+
   const selectedIds = useMemo(() => nodes.filter((n) => n.selected).map((n) => Number(n.id)), [nodes]);
-  const ctx: WbCtx = { deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit };
+  const ctx: WbCtx = { deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare };
   const selectedCount = selectedIds.length;
 
   if (diagramQ.isLoading) {

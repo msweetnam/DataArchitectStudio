@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useParams } from "wouter";
+import { Link, useLocation, useParams, useSearch } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   Loader2,
   CheckCircle2,
   Search,
+  X,
 } from "lucide-react";
 import {
   useCompareDiagram,
@@ -95,6 +96,20 @@ export default function ComparePage() {
 
   const data = q.data;
   const items = data?.items ?? [];
+
+  // ?pe=<physical table id> or ?le=<logical table id>: show only differences touching that table
+  const [location, nav] = useLocation();
+  const params = new URLSearchParams(useSearch());
+  const scope = params.get("pe") ? { side: "physical" as const, id: Number(params.get("pe")) } : params.get("le") ? { side: "logical" as const, id: Number(params.get("le")) } : null;
+  const inScope = (i: DiffItem) => !scope || (scope.side === "physical" ? i.physicalEntityId : i.logicalEntityId) === scope.id;
+  const scopeName = useMemo(() => {
+    if (!scope) return null;
+    const ent = items.find((i) => i.kind === "entity" && i[scope.side]?.id === scope.id);
+    if (ent) return groupOf(ent, data!);
+    const any = items.find((i) => inScope(i) && i[scope.side]?.entityName);
+    return any?.[scope.side]?.entityName ?? `table #${scope.id}`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, scope?.side, scope?.id]);
   const isReal = (i: DiffItem) => !i.expected && !i.ignored;
   const counts = useMemo(() => {
     const real = items.filter(isReal);
@@ -111,11 +126,13 @@ export default function ComparePage() {
     const s = search.trim().toLowerCase();
     return items.filter(
       (i) =>
+        inScope(i) &&
         kinds.has(i.kind) &&
         (i.ignored ? showIgnored : showExpected || !i.expected) &&
         (!s || `${sideLabel(i.logical) ?? ""} ${sideLabel(i.physical) ?? ""}`.toLowerCase().includes(s)),
     );
-  }, [items, kinds, showExpected, showIgnored, search]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, kinds, showExpected, showIgnored, search, scope?.side, scope?.id]);
 
   const groups = useMemo(() => {
     if (!data) return [];
@@ -216,7 +233,7 @@ export default function ComparePage() {
     <div className="h-full flex flex-col">
       {/* header */}
       <header className="border-b bg-card/60 px-6 pt-5 pb-4 shrink-0">
-        <Link href={`/models/${modelId}/diagrams/${diagramId}`} className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground mb-2" data-testid="link-back-diagram">
+        <Link href={`/models/${modelId}/diagrams/${scope?.side === "logical" && data ? data.logicalDiagramId : diagramId}`} className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground mb-2" data-testid="link-back-diagram">
           <ArrowLeft className="w-3 h-3" /> Back to diagram
         </Link>
         <div className="flex items-end justify-between gap-6">
@@ -283,7 +300,16 @@ export default function ComparePage() {
         <label className="flex items-center gap-1.5 text-[11.5px] cursor-pointer ml-2">
           <Checkbox checked={showIgnored} onCheckedChange={(c) => setShowIgnored(!!c)} data-testid="toggle-show-ignored" /> Show ignored
         </label>
-        <div className="ml-auto relative">
+        {scope && (
+          <span className="ml-auto inline-flex items-center gap-1 h-6 pl-2 pr-1 text-[11px] border border-[hsl(var(--amber))]/50 rounded-sm bg-[hsl(var(--amber))]/8" data-testid="chip-compare-scope">
+            <span className="text-muted-foreground">Table:</span>
+            <span className="font-mono font-medium">{scopeName}</span>
+            <button onClick={() => nav(location)} title="Show all tables" aria-label="Show all tables" className="h-4 w-4 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary" data-testid="button-clear-scope">
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        )}
+        <div className={`${scope ? "ml-2" : "ml-auto"} relative`}>
           <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter by name" className="h-7 w-52 pl-7 pr-2 text-[12px] border rounded-sm bg-card outline-none focus:border-primary" data-testid="input-compare-search" />
         </div>
@@ -299,7 +325,7 @@ export default function ComparePage() {
         {data && groups.length === 0 && (
           <div className="py-16 text-center" data-testid="text-in-sync">
             <CheckCircle2 className="w-8 h-8 mx-auto text-[hsl(var(--teal))] mb-2" />
-            <div className="font-cond text-[17px] font-semibold">Nothing to resolve</div>
+            <div className="font-cond text-[17px] font-semibold">Nothing to resolve{scope ? ` for ${scopeName}` : ""}</div>
             <p className="text-[12.5px] text-muted-foreground mt-1">
               {counts.expected ? `${counts.expected} by-design differences are hidden. ` : ""}The logical and physical models agree.
             </p>

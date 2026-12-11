@@ -13,7 +13,9 @@ description: How logical↔physical compare decides real drift vs by-design diff
 - Tests run against a separate `<db>_test` database; fixtures write the seeded model straight to the tables (no change-log rows), so only edits made after seeding count as drift.
   **Why:** a seed that goes through modelStore would log `user` changes and make everything look like drift.
   **How to apply:** sync marks have millisecond resolution; wait a few ms before an edit that has to land after a mark.
-
+- Two drift measures exist on purpose: outOfSyncCount (tab badge, model detail) counts only logical-origin real diffs; canvas markers show every real diff (either origin), matching Compare's "to resolve".
+  **Why:** the badge means "logical changes not yet pushed"; canvas markers should also surface physical edits the user may want to pull.
+  **How to apply:** keep wording on badges as "logical changes not yet in this physical model"; don't "fix" the numbers to match.
 ## Medallion diagrams
 Compare/sync looks at one mirror layer: whichever layer has most tables traced to logical entities (gold for Kimball-era diagrams, silver for older ones; silver wins ties). Push prompts show the full model and ask the architect to carry changes through bronze/gold and transformations.
 **Why:** comparing all layers would flag every bronze/gold copy as drift.

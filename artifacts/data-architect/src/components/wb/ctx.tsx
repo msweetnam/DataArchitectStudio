@@ -49,6 +49,8 @@ import type {
   SubmodelUpdate,
 } from "@workspace/api-client-react";
 
+import type { Drift } from "./drift";
+
 export type Selection =
   | { type: "entity"; id: number }
   | { type: "attribute"; id: number; entityId: number }
@@ -93,6 +95,10 @@ export type WbCtx = {
   askArchitect: { current: AskArchitect | null };
   architectBusy: boolean;
   setArchitectBusy: (b: boolean) => void;
+  /** Real logical↔physical differences indexed by table/column on this canvas. */
+  drift: Drift;
+  /** Open Compare for a physical diagram, filtered to one table of the current canvas. */
+  openCompare: (physicalDiagramId: number, entityId: number) => void;
 };
 
 /** Error message from an API client error, falling back to a generic text. */
