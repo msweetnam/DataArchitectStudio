@@ -51,6 +51,39 @@ after(async () => {
 
 const CUT = { text: '{"tables":[{"name":"should_never_exist","columns":[["x","int","P"]]}]}', finishReason: "length" };
 
+/**
+ * Simulates a server restart once exactly two steps of a job have finished, whatever the timing: call `gate()` in the
+ * AI stub before answering. After the first step, one call answers at once; the others wait until two steps are done
+ * and then the server "goes away" (their answers are dropped). Needs a job of three or more steps, one AI call each.
+ */
+function restartAfterTwoSteps() {
+  const s = { jobId: 0, restart: null as Promise<void> | null };
+  let freeTaken = false;
+  const doneCount = async () => (await jobSteps(s.jobId)).filter((x) => x.status === "done").length;
+  const gate = async () => {
+    if (s.restart || !s.jobId) return;
+    const done = await doneCount();
+    if (done === 0) return;
+    if (done === 1 && !freeTaken) {
+      freeTaken = true;
+      return;
+    }
+    while (!s.restart && (await doneCount()) < 2) await new Promise((r) => setTimeout(r, 5));
+    // not awaited: awaiting would wait on this very call
+    s.restart ??= forgetActiveJobs();
+  };
+  /** Wait for the restart; fails if the job ended first. */
+  const restarted = async () => {
+    for (;;) {
+      if (s.restart) return s.restart;
+      const j = await getJob(s.jobId);
+      assert.ok(j && j.status === "running", `the job ended (${j?.status}) before the restart`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  return Object.assign(s, { gate, restarted });
+}
+
 /** Names of physical tables made from each logical table, to check nothing is duplicated. */
 async function physicalBySource(diagramId: number) {
   const ents = await db.select().from(entitiesTable).where(eq(entitiesTable.diagramId, diagramId));
@@ -394,6 +427,64 @@ describe("stopping and restarting a conversion", () => {
     assert.equal(after.items.filter((i) => i.kind === "attribute" && !i.expected && !i.ignored && i.logical?.name.endsWith("_upd")).length, 0);
   });
 
+  test("a server restart part way through planning a push resumes without replanning finished steps; the plan has each change once", { timeout: 300_000 }, async () => {
+    setRequestSizeOverride({ output: 2000 });
+    const target = await ensureTarget();
+    setAiStub((req) => ({ text: conversionReply(req.prompt) }));
+    const d = await physicalRow(seeded.modelId, seeded.logicalId, "Push restart");
+    const j0 = (await startConversion({ physicalDiagramId: d.id, logicalDiagramId: seeded.logicalId, target, instructions: "push restart" }))!;
+    assert.equal((await waitForJob(j0.id)).status, "done");
+    const g = await loadDiagramGraph(seeded.logicalId);
+    for (const e of g.entities.filter((x) => spec.some((s) => s.name === x.name)).slice(20, 50)) {
+      const a = g.attributes.find((x) => x.entityId === e.id && x.name.endsWith("_04"))!;
+      await updateAttribute(a.id, { name: `${a.name}_push` }, "user");
+    }
+    const cmp = await compareDiagrams(d.id);
+    const items = cmp.items.filter((i) => i.kind === "attribute" && i.status === "changed" && i.logical?.name.endsWith("_push"));
+    assert.equal(items.length, 30);
+    const columnOf = new Map(items.map((i) => [i.key, `${i.physical!.entityName}.${i.physical!.name}`]));
+    const asked = new Map<string, number>();
+    const rs = restartAfterTwoSteps();
+    setAiStub(async (req) => {
+      const lines = section(req.prompt, "SELECTED DIFFERENCES TO PUSH IN THIS STEP:", "\n\n").split("\n").filter((l) => l.startsWith("- ["));
+      const cols = lines.map((l) => l.match(/physical (\S+)\.(\S+):/)!).map((m) => ({ table: m[1]!, column: m[2]! }));
+      for (const c of cols) asked.set(`${c.table}.${c.column}`, (asked.get(`${c.table}.${c.column}`) ?? 0) + 1);
+      await rs.gate();
+      await new Promise((r) => setTimeout(r, 5));
+      const ops = cols.map((c) => ({ op: "update_column", table: c.table, column: c.column, set: { name: `${c.column}_push` } }));
+      return { text: JSON.stringify({ reply: `Renaming ${ops.length} columns.`, operations: ops }) };
+    });
+    setRequestSizeOverride({ output: 1200 });
+    const job = await startPushPlan(d.id, items.map((i) => i.key));
+    rs.jobId = job.id;
+    assert.ok((await jobSteps(job.id)).length >= 3, "enough steps to restart part way");
+    await rs.restarted();
+    assert.equal((await getJob(job.id))!.status, "running", "the job stays running across the restart");
+    const all = await jobSteps(job.id);
+    const doneBefore = all.filter((s) => s.status === "done");
+    assert.ok(doneBefore.length >= 2 && doneBefore.length < all.length, `${doneBefore.length} of ${all.length} steps done before the restart`);
+    const doneCols = doneBefore.flatMap((s) => (s.input as { keys: string[] }).keys.map((k) => columnOf.get(k)!));
+    const before = new Map(asked);
+    // the server comes back
+    assert.equal(await resumeRunningJobs(), 1);
+    const done = await waitForJob(job.id);
+    assert.equal(done.status, "done", done.message ?? "");
+    for (const c of doneCols) assert.equal(asked.get(c), before.get(c), `${c} was not planned again`);
+    const after = await jobSteps(job.id);
+    for (const s of doneBefore) assert.equal(after.find((x) => x.id === s.id)!.attempts, s.attempts, `step ${s.ordinal + 1} ran once`);
+    assert.equal(done.coverage!.covered, 30);
+    const plan = done.result as { operations: { op: { table: string; column: string } }[]; keys: string[]; reply: string };
+    assert.equal(new Set(plan.keys).size, plan.keys.length, "each difference is planned once");
+    assert.deepEqual([...plan.keys].sort(), items.map((i) => i.key).sort());
+    const opCols = plan.operations.map((o) => `${o.op.table}.${o.op.column}`);
+    assert.equal(opCols.length, 30);
+    assert.equal(new Set(opCols).size, 30, "no change is in the plan twice");
+    const res = await pushApply(d.id, { keys: plan.keys, operations: plan.operations.map((o) => o.op) as never, decisions: [], findings: [], reply: plan.reply });
+    assert.equal(res.errors.length, 0, res.errors.join("; "));
+    const end = await compareDiagrams(d.id);
+    assert.equal(end.items.filter((i) => i.kind === "attribute" && !i.expected && !i.ignored && i.logical?.name.endsWith("_push")).length, 0);
+  });
+
   test("changing one table redoes only the step that holds it", { timeout: 300_000 }, async () => {
     setRequestSizeOverride({ output: 2000 });
     const target = await ensureTarget();
@@ -497,7 +588,77 @@ describe("the Kimball design in steps", () => {
     assert.equal((await getDesign(modelId)).status, "ready");
     assert.ok(calls >= steps.length);
   });
+
+  test("a server restart part way through a design resumes without redoing finished steps or designing a table twice", { timeout: 300_000 }, async () => {
+    const modelId = await createSourcesSample("restarted design");
+    const { diagram } = await ensureDesign(modelId);
+    setRequestSizeOverride({ input: 6000, output: 1400 });
+    const asked = new Map<number, number>();
+    const rs = restartAfterTwoSteps();
+    setAiStub(async (req) => {
+      const tables = promptSourceTables(req.prompt);
+      for (const t of tables) asked.set(Number(t.id), (asked.get(Number(t.id)) ?? 0) + 1);
+      await rs.gate();
+      await new Promise((r) => setTimeout(r, 5));
+      return { text: designReply(tables) };
+    });
+    // a different instruction so nothing is reused from the earlier design test
+    const job = await startDesignJob(modelId, diagram.id, "restart test");
+    rs.jobId = job.id;
+    assert.ok((await jobSteps(job.id)).length >= 3, "enough steps to restart part way");
+    await rs.restarted();
+    assert.equal((await getJob(job.id))!.status, "running", "the job stays running across the restart");
+    assert.equal((await getDesign(modelId)).status, "designing");
+    const all = await jobSteps(job.id);
+    const doneBefore = all.filter((s) => s.status === "done");
+    assert.ok(doneBefore.length >= 2 && doneBefore.length < all.length, `${doneBefore.length} of ${all.length} steps done before the restart`);
+    const doneIds = doneBefore.flatMap((s) => (s.input as { tableIds: number[] }).tableIds);
+    const before = new Map(asked);
+    // the server comes back
+    assert.equal(await resumeRunningJobs(), 1);
+    const done = await waitForJob(job.id);
+    assert.equal(done.status, "done", done.message ?? "");
+    for (const id of doneIds) assert.equal(asked.get(id), before.get(id), `source table T${id} was not designed again`);
+    const after = await jobSteps(job.id);
+    assert.ok(after.every((s) => s.status === "done"), after.map((s) => s.status).join(","));
+    for (const s of doneBefore) assert.equal(after.find((x) => x.id === s.id)!.attempts, s.attempts, `step ${s.ordinal + 1} ran once`);
+    const cov = done.coverage!;
+    assert.equal(cov.covered, cov.total, JSON.stringify(cov.left));
+    const g = await loadDiagramGraph(diagram.id);
+    const names = g.entities.map((e) => e.name.toLowerCase());
+    assert.equal(new Set(names).size, names.length, `no table designed twice: ${names.join(", ")}`);
+    assert.equal(names.filter((n) => n === "dim_date").length, 1);
+    for (const e of g.entities) {
+      const cols = g.attributes.filter((a) => a.entityId === e.id).map((a) => a.name.toLowerCase());
+      assert.equal(new Set(cols).size, cols.length, `no field added twice to ${e.name}`);
+    }
+    assert.equal((await getDesign(modelId)).status, "ready");
+  });
 });
+
+/** The source tables a design step shows in detail. */
+function promptSourceTables(prompt: string) {
+  const lines = section(prompt, "<<<DATA", "DATA>>>").split("\n");
+  const tables: { id: string; name: string; fields: { id: string; name: string; pk: boolean }[] }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i]!.match(/^T(\d+) "([^"]+)"/);
+    if (!m) continue;
+    const fields = [...(lines[i + 1] ?? "").matchAll(/F(\d+) "([^"]+)" \S+( PK)?/g)].map((f) => ({ id: f[1]!, name: f[2]!, pk: !!f[3] }));
+    tables.push({ id: m[1]!, name: m[2]!.split(".").pop()!, fields });
+  }
+  return tables;
+}
+
+/** A stand-in design: one dimension per source table shown, plus a shared date dimension every step returns. */
+function designReply(tables: ReturnType<typeof promptSourceTables>) {
+  return JSON.stringify({
+    summary: `Step with ${tables.map((t) => t.name).join(", ")}`,
+    tables: [
+      ...tables.map((t) => ({ name: `dim_${t.name.toLowerCase().replace(/\W+/g, "_")}`, role: "dimension", definition: `From ${t.name}`, lineage: { from: [`T${t.id}`] }, columns: t.fields.map((f) => ({ name: f.name.toLowerCase().replace(/\W+/g, "_"), type: "String(50)", pk: f.pk, from: [`F${f.id}`] })) })),
+      { name: "dim_date", role: "dimension", definition: "Calendar", lineage: { from: [`T${tables[0]!.id}`] }, columns: [{ name: "date_key", type: "Integer", pk: true }] },
+    ],
+  });
+}
 
 describe("cross-step consistency check", () => {
   test("raises a finding for a table designed twice, a field mapped two ways, and naming or type drift", async () => {
