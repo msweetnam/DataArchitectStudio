@@ -47,8 +47,13 @@ import { batchBy, splitRun, relatedOrder } from "./jobs/split";
 import { GraphIndex, LOOKUP_SPEC, answerLookup, askWithLookup, decisionDigest, modelSummary, type Graph } from "./jobs/context";
 import { checkConsistency } from "./consistency";
 
-/** How many conversion steps run at once after the first. */
-const CONCURRENCY = Math.max(1, Number(process.env["ARCHITECT_STEP_CONCURRENCY"]) || 4);
+/**
+ * At most how many conversion steps run at once after the first. How many actually run is set by the shared limit,
+ * which adapts to the AI provider's rate limits (see jobs/pace.ts).
+ */
+const CONCURRENCY = Math.max(1, Number(process.env["ARCHITECT_STEP_CONCURRENCY"]) || 16);
+/** The first step runs alone (later steps follow its choices), so it is kept small to start the side-by-side work sooner. */
+const FIRST_STEP_TABLES = 12;
 
 type CompactColumn = [string, string, string?, (string | null)?, (string | null)?];
 type StepTable = {
@@ -104,7 +109,8 @@ export async function startConversion(opts: { physicalDiagramId: number; logical
   const inBudget = Math.max(1500, Math.round(limits.input * 0.3));
   const detail = new Map(ordered.map((e) => [e.id, estimateTokens(describeGraph(ix.sub([e.id])))]));
   const w = (e: EntityRow) => Math.max(outWeight(ix.attrsOf.get(e.id)?.length ?? 0, medallion), Math.round(((detail.get(e.id) ?? 0) * outBudget) / inBudget));
-  const batches = batchBy(ordered, w, outBudget, 40);
+  const [firstBatch = []] = batchBy(ordered, w, Math.round(outBudget / 3), FIRST_STEP_TABLES);
+  const batches = ordered.length ? [firstBatch, ...batchBy(ordered.slice(firstBatch.length), w, outBudget, 40)] : [];
   const digestHash = fingerprint(await decisionDigest(opts.logicalDiagramId, 1_000_000));
   const steps: StepPlan[] = batches.map((b, i) => ({
     label: `Converting ${b.length === 1 ? b[0]!.name : `${b[0]!.name} and ${b.length - 1} related table${b.length === 2 ? "" : "s"}`} (step ${i + 1} of ${batches.length})`,

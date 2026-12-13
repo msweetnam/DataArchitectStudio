@@ -5,7 +5,9 @@
  *   pnpm --filter @workspace/api-server exec tsx test/real-architect-large.ts [tables] [targetId]
  *
  * Seeds a new model in the development database, converts it to physical, asks chat about the last table, makes a
- * one-field change for live review, and plans + applies a push of 50 logical changes. Prints a report at the end.
+ * one-field change for live review, and plans + applies a push of 50 logical changes. Prints a report at the end,
+ * including how far the estimate given before the conversion started was from the real time.
+ * CONVERSION_ONLY=1 stops after the conversion.
  */
 import { pool } from "@workspace/db";
 import { generateLargeModel, seedLargeLogical } from "./large-model";
@@ -50,10 +52,19 @@ const created = reuse ? { id: reuse[2]! } : await call<{ id: number }>("POST", `
 const jobs = await call<Job[]>("GET", `/diagrams/${created.id}/jobs`);
 const conv = jobs.find((j) => j.kind === "conversion")!;
 report.push(`Conversion estimate before start: ${conv.estimate.steps} steps, about ${Math.round(conv.estimate.seconds / 60)} min`);
+const tc = Date.now();
 const convDone = await waitJob(conv.id, "conversion");
+const convSecs = (Date.now() - tc) / 1000;
 report.push(`Conversion ${convDone.status} after ${mins()}: ${convDone.message}`);
+report.push(`Estimate ${Math.round(conv.estimate.seconds / 60)} min vs real ${(convSecs / 60).toFixed(1)} min: ${Math.round(((conv.estimate.seconds - convSecs) / convSecs) * 100)}% off`);
 report.push(`Coverage: ${convDone.coverage?.covered}/${convDone.coverage?.total} ${convDone.coverage?.unit}; counts ${JSON.stringify(convDone.coverage?.counts)}`);
 for (const l of convDone.coverage?.left.slice(0, 20) ?? []) report.push(`  left out: ${l.name} — ${l.reason}`);
+
+if (process.env["CONVERSION_ONLY"]) {
+  console.log("\n==== REPORT ====\n" + report.join("\n"));
+  await pool.end();
+  process.exit(0);
+}
 
 // 2. chat about the last table
 const last = spec[spec.length - 1]!;

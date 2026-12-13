@@ -275,6 +275,7 @@ export function describeAiError(err: unknown): string {
   let msg = e?.message ?? String(err);
   if (e?.statusCode === 401 || e?.statusCode === 403) msg = `Authentication failed (${e.statusCode}). Check the API key in Settings.`;
   else if (e?.statusCode === 404) msg = `Model not found (404). Check the model name in Settings. ${msg}`;
+  else if (e?.statusCode === 429 || e?.statusCode === 529) msg = `The AI provider kept limiting requests (${e.statusCode}) after several waits. Continue the job in a few minutes. ${msg}`;
   return msg.slice(0, 500);
 }
 

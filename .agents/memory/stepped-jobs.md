@@ -11,3 +11,6 @@ All long architect work runs as persisted, resumable jobs split into steps; no i
 - Tests must import the job handlers module (handlers register on import) and use the AI stub + request-size override instead of real AI.
 - Simulate a restart in a stub by NOT awaiting the forget-active-jobs call (awaiting deadlocks), then resume running jobs.
 - Demand AI readings are cached by file bytes across tests: tests needing a fresh read must make the bytes unique.
+- Step concurrency is one process-wide adaptive limit (AI provider rate limits are shared): add-one after clean runs, halve + pause on 429/529/overloaded; a throttled step goes back to pending and is retried, not failed. A handler's `concurrency` is only a per-job cap.
+- Estimates are calibrated from recorded step times of the same job kind; step `weight` is the only size input, so keep weights proportional to real work when adding a job kind.
+- Stubbed test steps are partly CPU-bound (prompt building), so concurrency tests need a stub delay of a few hundred ms to see real overlap.

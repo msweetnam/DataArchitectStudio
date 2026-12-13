@@ -16,6 +16,7 @@ import {
 } from "@workspace/db";
 import { describeAiError } from "../ai";
 import { logger } from "../logger";
+import { aiLimiter, calibrate, expectedConcurrency, FINISH_SECONDS, isThrottled, recordedRate, scheduleSeconds, stepSeconds } from "./pace";
 
 export type JobKind = "conversion" | "push" | "update" | "design" | "revision" | "proposal";
 
@@ -47,7 +48,10 @@ export type JobHandler = {
   finish(job: ArchitectJobRow, steps: ArchitectJobStepRow[], how: { stopped: boolean }): Promise<FinishOutcome>;
   /** Called when the job ends (done, stopped or failed), e.g. to clear a "busy" status on the diagram. */
   ended?(job: ArchitectJobRow, status: "done" | "stopped" | "failed", message: string | null): Promise<void>;
-  /** How many steps may run at once after the first one (the first runs alone so later steps follow its choices). */
+  /**
+   * At most how many of this job's steps may run at once after the first one (the first runs alone so later steps
+   * follow its choices). The shared limit in pace.ts decides how many actually run, by how the provider responds.
+   */
   concurrency?: number;
 };
 
@@ -71,16 +75,15 @@ export function fingerprint(...parts: unknown[]): string {
   return h.digest("hex").slice(0, 40);
 }
 
-/** Output tokens a model streams per second, and fixed seconds per request, for the estimate. */
-const TOKENS_PER_SECOND = 70;
-const SECONDS_PER_REQUEST = 8;
-
-export function estimateFor(steps: { weight: number }[], concurrency = 1): { steps: number; seconds: number } {
+/**
+ * The time a job's steps are expected to take, from recorded step times of this kind of job (see pace.ts), with the
+ * first step alone and the rest side by side up to the current shared limit.
+ */
+export async function estimateSteps(kind: JobKind, steps: { weight: number }[], jobCap = 1, firstAlone = true): Promise<{ steps: number; seconds: number }> {
   if (!steps.length) return { steps: 0, seconds: 0 };
-  const per = steps.map((s) => SECONDS_PER_REQUEST + s.weight / TOKENS_PER_SECOND);
-  const first = per[0]!;
-  const rest = per.slice(1).reduce((a, b) => a + b, 0) / Math.max(1, concurrency);
-  return { steps: steps.length, seconds: Math.round(first + rest + 5) };
+  const rate = await recordedRate(kind);
+  const secs = scheduleSeconds(steps.map((s) => stepSeconds(rate, s.weight)), expectedConcurrency(jobCap), firstAlone);
+  return { steps: steps.length, seconds: Math.round(secs + FINISH_SECONDS) };
 }
 
 /**
@@ -118,7 +121,7 @@ export async function createJob(opts: {
     }
   }
   const fresh = opts.steps.filter((s) => !reuse.has(s.fingerprint));
-  const estimate = estimateFor(fresh, h?.concurrency ?? 1);
+  const estimate = await estimateSteps(opts.kind, fresh, h?.concurrency ?? 1, fresh.length === opts.steps.length);
   const [job] = await db
     .insert(architectJobsTable)
     .values({ kind: opts.kind, modelId: opts.modelId, diagramId: opts.diagramId, input: opts.input ?? {}, state: opts.state ?? {}, estimate, status: "running", message: "Starting" })
@@ -217,6 +220,16 @@ export async function resumeRunningJobs(): Promise<number> {
 
 class ProcessGone extends Error {}
 
+/** A step the AI provider throttled; it is pending again. */
+class StepThrottled extends Error {
+  constructor(readonly cause: unknown) {
+    super("throttled");
+  }
+}
+
+/** How often one step may be throttled before the job fails with the provider's error. */
+const MAX_THROTTLE_RETRIES = 8;
+
 /** Simulate a server restart in tests (or shut down): drop the running jobs without changing their saved state. */
 export async function forgetActiveJobs() {
   const all = [...active.values()];
@@ -268,11 +281,21 @@ async function runJob(id: number, ctl: AbortController): Promise<void> {
         .where(eq(architectJobStepsTable.id, step.id));
       await applyStep(step, result);
     };
-    /** Run a step; a step that fails is marked failed (or back to pending when stopped), then the error goes on. */
+    const throttledTimes = new Map<number, number>();
+    /**
+     * Run a step; a step that fails is marked failed (or back to pending when stopped), then the error goes on. A step
+     * the AI provider throttled goes back to pending, to be tried again after the pause (up to a limit).
+     */
     const runMarked = async (s: ArchitectJobStepRow) => {
       try {
         await runOne(s);
       } catch (err) {
+        const throttled = isThrottled(err) && !ctl.signal.aborted && (throttledTimes.get(s.id) ?? 0) < MAX_THROTTLE_RETRIES;
+        if (throttled) {
+          throttledTimes.set(s.id, (throttledTimes.get(s.id) ?? 0) + 1);
+          await db.update(architectJobStepsTable).set({ status: "pending", startedAt: null }).where(eq(architectJobStepsTable.id, s.id));
+          throw new StepThrottled(err);
+        }
         if (!(err instanceof JobStopped) && !ctl.signal.aborted) {
           await db.update(architectJobStepsTable).set({ status: "failed", error: describeAiError(err), endedAt: new Date() }).where(eq(architectJobStepsTable.id, s.id));
         } else {
@@ -281,10 +304,31 @@ async function runJob(id: number, ctl: AbortController): Promise<void> {
         throw err;
       }
     };
+    /** Run a step in a slot of the shared limit; "throttled" means it is pending again and should be retried. */
+    const runPaced = async (s: ArchitectJobStepRow): Promise<"done" | "throttled"> => {
+      await aiLimiter.acquire(ctl.signal);
+      try {
+        await runMarked(s);
+        aiLimiter.release("ok");
+        return "done";
+      } catch (err) {
+        if (err instanceof StepThrottled) {
+          aiLimiter.release("throttled", err.cause);
+          log.warn({ stepId: s.id, limit: aiLimiter.limit }, "AI provider throttled a step; fewer steps at once");
+          await updateJob(id, { message: `The AI provider asked to slow down: running ${aiLimiter.limit} step${aiLimiter.limit === 1 ? "" : "s"} at once` });
+          return "throttled";
+        }
+        aiLimiter.release(isThrottled(err) ? "throttled" : "other", err);
+        throw err;
+      }
+    };
     const queue = [...pending];
     if (queue.length) {
       // the first step runs alone so later steps follow its naming and type choices
-      if (!(await jobSteps(id)).some((s) => s.status === "done" || s.status === "reused")) await runMarked(queue.shift()!);
+      if (!(await jobSteps(id)).some((s) => s.status === "done" || s.status === "reused")) {
+        const first = queue.shift()!;
+        while ((await runPaced(first)) === "throttled");
+      }
       const workers = Math.max(1, Math.min(h.concurrency ?? 1, queue.length));
       let firstError: unknown = null;
       await Promise.all(
@@ -292,7 +336,7 @@ async function runJob(id: number, ctl: AbortController): Promise<void> {
           while (queue.length && !firstError) {
             const s = queue.shift()!;
             try {
-              await runMarked(s);
+              if ((await runPaced(s)) === "throttled") queue.unshift(s);
             } catch (err) {
               if (!firstError) firstError = err;
               if (!ctl.signal.aborted) ctl.abort(err);
@@ -302,6 +346,7 @@ async function runJob(id: number, ctl: AbortController): Promise<void> {
       );
       await applyChain;
       if (firstError) throw firstError;
+      log.info({ limit: aiLimiter.limit, lowest: aiLimiter.lowest, peak: aiLimiter.peak, throttles: aiLimiter.throttles }, "steps finished");
     }
     if (await stopped()) throw new JobStopped();
     await updateJob(id, { message: "Pulling the steps together and checking consistency" });
@@ -343,14 +388,22 @@ export async function serializeJob(job: ArchitectJobRow) {
   const doneSteps = steps.filter((s) => s.status === "done" || s.status === "reused");
   const left = steps.filter((s) => s.status === "pending" || s.status === "running");
   const current = steps.find((s) => s.status === "running");
-  const timed = doneSteps.filter((s) => s.startedAt && s.endedAt && s.status === "done");
-  const perWeight = timed.length
-    ? timed.reduce((a, s) => a + (s.endedAt!.getTime() - s.startedAt!.getTime()) / 1000, 0) / Math.max(1, timed.reduce((a, s) => a + s.weight, 0))
-    : null;
-  const leftWeight = left.reduce((a, s) => a + s.weight, 0);
   const handler = handlers.get(job.kind);
-  const secondsLeft =
-    job.status !== "running" ? null : perWeight !== null ? Math.round((leftWeight * perWeight) / Math.max(1, Math.min(handler?.concurrency ?? 1, left.length || 1))) : estimateFor(left, handler?.concurrency ?? 1).seconds;
+  let secondsLeft: number | null = null;
+  if (job.status === "running") {
+    // this job's own step times once it has a few, otherwise the recorded times of this kind of job
+    const own = doneSteps
+      .filter((s) => s.status === "done" && s.startedAt && s.endedAt)
+      .map((s) => ({ weight: s.weight, seconds: (s.endedAt!.getTime() - s.startedAt!.getTime()) / 1000 }));
+    const rate = own.length >= 3 ? calibrate(own) : await recordedRate(job.kind);
+    const now = Date.now();
+    const order = [...left].sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || a.ordinal - b.ordinal);
+    const durations = order.map((s) => {
+      const full = stepSeconds(rate, s.weight);
+      return s.status === "running" && s.startedAt ? Math.max(5, full - (now - s.startedAt.getTime()) / 1000) : full;
+    });
+    secondsLeft = Math.round(scheduleSeconds(durations, expectedConcurrency(handler?.concurrency ?? 1), !doneSteps.length) + FINISH_SECONDS);
+  }
   const plan = job.kind === "push" && job.result ? job.result : null;
   return {
     id: job.id,

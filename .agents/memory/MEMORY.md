@@ -4,4 +4,4 @@
 - [Sources & Demand spec](sources-part1.md) — 3 parts done with sign-off; NUL-free keys, re-read original name, AI design tests assert structure only.
 - [Logical model from sources](logical-from-sources.md) — Kimball from sources; flagged auto updates; manual edits locked; sources→logical→physical button flow (user-specified).
 - [App versioning](versioning.md) — bump version + CHANGELOG on every functional change (user rule).
-- [Stepped architect jobs](stepped-jobs.md) — all long AI work is resumable stepped jobs; cut-off replies never applied; how tests stub AI/restarts.
+- [Stepped architect jobs](stepped-jobs.md) — resumable stepped jobs; cut-off replies never applied; shared adaptive concurrency + calibrated estimates; test stubs.

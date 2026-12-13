@@ -3,6 +3,11 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.5.0 — 2026-12-13
+- Big conversions run faster: more steps run side by side (starting at 8 and growing while the AI provider keeps up), and the first step, which runs alone, is smaller.
+- When the AI provider is throttling requests, the architect waits (as long as the provider asks), runs fewer steps at once and tries the throttled step again instead of failing the job.
+- The estimate shown before a job starts, and the time left while it runs, are worked out from how long earlier steps of the same kind of job really took.
+
 ## 1.4.0 — 2026-12-13
 - The architect works on models of any size, with any AI model chosen in Settings. Conversion to physical, pushing logical changes, updating a physical model, and designing the logical model from sources run in steps sized to the AI model's limits.
 - Each finished step is saved. Stop keeps what is done; Continue picks up from the last finished step, also after a server restart. Re-running skips steps whose inputs did not change.
