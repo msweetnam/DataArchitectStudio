@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Handle, Position, useInternalNode } from "@xyflow/react";
 import type { Node, NodeProps, Edge, EdgeProps, InternalNode } from "@xyflow/react";
+import { starLayout } from "./star-layout";
 import dagre from "@dagrejs/dagre";
 import { AlertTriangle, Plus } from "lucide-react";
 import type { Entity, Relationship, Attribute, Finding } from "@workspace/api-client-react";
@@ -163,7 +164,32 @@ export function RelEdge({ id, source, target, data, selected }: EdgeProps<RelEdg
   );
 }
 
+/**
+ * Auto layout. Dimensional models (any fact table among the tables shown) are drawn as stars, each fact in the
+ * middle of its dimensions; other tables go below them. Everything else uses a left-to-right flow (dagre).
+ */
 export function autoLayout(entities: Entity[], rels: Relationship[], sizes: Map<string, { w: number; h: number }>) {
+  const size = (id: number) => sizes.get(String(id)) ?? { w: NODE_W, h: 34 + (entities.find((e) => e.id === id)?.attributes.length ?? 0) * 19 };
+  const stars = starLayout(entities, rels, size);
+  // only when the stars hold most of the tables (an "all layers" medallion view is mostly bronze/silver)
+  if (stars && stars.pos.size >= entities.length / 2) {
+    const out = new Map<number, { x: number; y: number }>();
+    let bottom = 0;
+    for (const [id, p] of stars.pos) {
+      out.set(id, { x: Math.round(p.x + 20), y: Math.round(p.y + 20) });
+      bottom = Math.max(bottom, p.y + 20 + size(id).h);
+    }
+    if (stars.rest.length) {
+      const restIds = new Set(stars.rest);
+      const rest = flowLayout(entities.filter((e) => restIds.has(e.id)), rels.filter((r) => restIds.has(r.parentEntityId) && restIds.has(r.childEntityId)), sizes);
+      for (const [id, p] of rest) out.set(id, { x: p.x, y: Math.round(p.y + bottom + 120) });
+    }
+    return out;
+  }
+  return flowLayout(entities, rels, sizes);
+}
+
+function flowLayout(entities: Entity[], rels: Relationship[], sizes: Map<string, { w: number; h: number }>) {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: "LR", nodesep: 36, ranksep: 90, marginx: 20, marginy: 20 });
   g.setDefaultEdgeLabel(() => ({}));

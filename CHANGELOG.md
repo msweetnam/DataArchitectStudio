@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.7.0 — 2026-12-13
+- Layout (L) draws dimensional models as stars: each fact in the middle of its dimensions, spread around it to stay compact. Dimensions shared by several facts sit between the facts that use them, and facts that share the most dimensions sit next to each other. Bridges and outriggers sit just outside their dimension. Works on Kimball logical models, gold layers and physical star schemas; other diagrams keep the left-to-right layout.
+
 ## 1.6.0 — 2026-12-13
 - When a real file takes over a table worked out from demand, the update's review lets you choose the column types: use the file's types, keep the guessed types, or widen types the file worked out from few rows (under 1,000 values) to a standard size that is never smaller than the guess. Each column shows its guessed type, the file's type (and how many values it came from) and the widened type.
 - The type choice is part of the update: undoing the update puts the guessed types back, and a column whose type you changed since keeps your type.
