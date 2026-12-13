@@ -106,6 +106,8 @@ import type {
   Submodel,
   SubmodelInput,
   SubmodelUpdate,
+  SwapTypeChoice,
+  SwapTypeResult,
   SyncResult,
   TableLineageInput,
   TakeoverUpdate,
@@ -7960,6 +7962,79 @@ export const useAcceptDesignUpdate = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getAcceptDesignUpdateMutationOptions(options), queryClient);
+    }
+
+export const getSetSwapTypesUrl = (proposalId: number,) => {
+
+
+
+
+  return `/api/design-proposals/${proposalId}/swap-types`
+}
+
+/**
+ * @summary Choose the column types of an update that moved the model to a real file (file's, guessed, or widened).
+ */
+export const setSwapTypes = async (proposalId: number,
+    swapTypeChoice: SwapTypeChoice, options?: Parameters<typeof customFetch>[1]): Promise<SwapTypeResult> => {
+
+  return customFetch<SwapTypeResult>(getSetSwapTypesUrl(proposalId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(swapTypeChoice)
+  }
+);}
+
+
+
+
+
+export const getSetSwapTypesMutationKey = () => ['setSwapTypes'] as const;
+
+export const getSetSwapTypesMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSwapTypes>>, TError,SetSwapTypesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setSwapTypes>>, TError,SetSwapTypesMutationVariables, TContext> => {
+
+const mutationKey = getSetSwapTypesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSwapTypes>>, SetSwapTypesMutationVariables> = (props) => {
+          const {proposalId,data} = props ?? {};
+
+          return  setSwapTypes(proposalId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetSwapTypesMutationResult = NonNullable<Awaited<ReturnType<typeof setSwapTypes>>>
+    export type SetSwapTypesMutationBody = BodyType<SwapTypeChoice>
+    export type SetSwapTypesMutationError = ErrorType<ErrorResponse>
+    export type SetSwapTypesMutationVariables = {proposalId: number;data: BodyType<SwapTypeChoice>}
+
+    /** @summary Choose the column types of an update that moved the model to a real file (file's, guessed, or widened). */
+export const useSetSwapTypes = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSwapTypes>>, TError,SetSwapTypesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setSwapTypes>>,
+        TError,
+        SetSwapTypesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetSwapTypesMutationOptions(options), queryClient);
     }
 
 export const getUndoDesignUpdateUrl = (proposalId: number,) => {

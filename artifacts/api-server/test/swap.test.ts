@@ -17,7 +17,7 @@ import { loadDesignInputs, dataBlock } from "../src/lib/design/data";
 import { applyDesign, proposeForChanges } from "../src/lib/design/run";
 import { getDesign } from "../src/lib/design/store";
 import { undoUpdate } from "../src/lib/design/updates";
-import { clearSwapBlocks } from "../src/lib/design/swap";
+import { clearSwapBlocks, setSwapTypes, widenType } from "../src/lib/design/swap";
 import { logicalDiagramOf, lineageProblems } from "../src/lib/design/problems";
 import { loadDiagramGraph, updateAttribute } from "../src/lib/modelStore";
 import { resetDb, closeDb } from "./fixtures";
@@ -230,5 +230,72 @@ describe("a real file that holds only some of the guessed fields", () => {
     // a second pass finds nothing to move
     assert.equal((await proposeForChanges(modelId, { ai: false })).updates, 0);
     assert.equal((await swapRow(modelId, (s) => s.direction === "to_real")).length, 1);
+  });
+});
+
+describe("choosing the column types when a real file takes over", () => {
+  test("widening sizes sample types up to a standard size and never below the guess", () => {
+    assert.equal(widenType("Decimal(4,2)", "Decimal(18,2)"), "Decimal(18,2)");
+    assert.equal(widenType("Decimal(4,2)", "Decimal(20,4)"), "Decimal(20,4)");
+    assert.equal(widenType("Decimal(5,3)", "String(50)"), "Decimal(18,3)");
+    assert.equal(widenType("String(20)", "String(50)"), "String(255)");
+    assert.equal(widenType("String(20)", "Text"), "Text");
+    assert.equal(widenType("Integer", "BigInt"), "BigInt");
+    assert.equal(widenType("Integer", "String(10)"), null);
+    assert.equal(widenType("Date", "Timestamp"), null);
+    assert.equal(widenType("Decimal(20,2)", "Decimal(10,2)"), null, "already wide enough");
+  });
+
+  test("keep the guessed types, widen them, or take the file's; undo puts the guesses back", async () => {
+    const { modelId, diagramId, guessedUnitCost } = await designedFromDemand("Swap types");
+    await source(modelId, "cost_ledger.csv");
+    assert.equal((await proposeForChanges(modelId, { ai: false })).updates, 1);
+    let p = (await getDesign(modelId)).proposals.find((q) => q.swap?.direction === "to_real")!;
+    const r = p.swap!.retyped.find((t) => t.column === "fact_product_cost.unit_cost")!;
+    assert.equal(p.swap!.typeChoice, "real", "the file's types are used by default");
+    assert.equal(r.from, guessedUnitCost);
+    assert.equal(r.to, r.real);
+    assert.equal(r.rows, 4, "the file's type came from 4 values");
+    assert.equal(r.real, "Decimal(4,2)");
+    assert.equal(r.widened, widenType(r.real, guessedUnitCost));
+    assert.ok(r.widened, "a sample-sized decimal can be widened");
+
+    // keep the guess
+    let res = await setSwapTypes(p.id, "guessed");
+    assert.equal(res.changed, p.swap!.retyped.length);
+    assert.equal((await fact(diagramId)).col("unit_cost").dataType, guessedUnitCost);
+    p = (await getDesign(modelId)).proposals.find((q) => q.id === p.id)!;
+    assert.equal(p.swap!.typeChoice, "guessed");
+    assert.equal(p.swap!.retyped.find((t) => t.column === r.column)!.to, guessedUnitCost);
+    let x = await fact(diagramId);
+    assert.ok(x.col("unit_cost").lineage!.fieldIds.length === 1, "lineage stays on the real field");
+
+    // widen
+    res = await setSwapTypes(p.id, "widen");
+    assert.equal((await fact(diagramId)).col("unit_cost").dataType, r.widened);
+    // back to the file's types
+    await setSwapTypes(p.id, "real");
+    assert.equal((await fact(diagramId)).col("unit_cost").dataType, r.real);
+
+    // a type the user changed since is left alone
+    await new Promise((res) => setTimeout(res, 5));
+    x = await fact(diagramId);
+    await updateAttribute(x.col("unit_cost").id, { dataType: "Decimal(12,4)" }, "user");
+    res = await setSwapTypes(p.id, "guessed");
+    assert.deepEqual(res.skipped, ["fact_product_cost.unit_cost"]);
+    assert.equal((await fact(diagramId)).col("unit_cost").dataType, "Decimal(12,4)");
+  });
+
+  test("undoing the update after a type choice puts the guessed types and lineage back", async () => {
+    const { modelId, diagramId, ledgerId, guessedUnitCost } = await designedFromDemand("Swap types undo");
+    await source(modelId, "cost_ledger.csv");
+    assert.equal((await proposeForChanges(modelId, { ai: false })).updates, 1);
+    const p = (await getDesign(modelId)).proposals.find((q) => q.swap?.direction === "to_real")!;
+    await setSwapTypes(p.id, "widen");
+    await undoUpdate(p.id);
+    const x = await fact(diagramId);
+    assert.equal(x.col("unit_cost").dataType, guessedUnitCost);
+    assert.ok(x.e.lineage!.sourceTableIds.includes(ledgerId));
+    await assert.rejects(setSwapTypes(p.id, "real"), /no longer in the model/);
   });
 });

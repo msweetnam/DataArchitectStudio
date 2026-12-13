@@ -8,6 +8,20 @@
 
 export type DesignViewProposalsItemSwapRetypedItem = {
   column: string;
+  /** The guessed type the column had before the swap */
   from: string;
+  /** The type the column has now */
   to: string;
+  /** The real file's type */
+  real: string;
+  /**
+     * A wider type when the file's type came from few rows
+     * @nullable
+     */
+  widened: string | null;
+  /**
+     * How many values the file's type was worked out from
+     * @nullable
+     */
+  rows: number | null;
 };

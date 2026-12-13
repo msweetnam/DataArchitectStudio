@@ -14,6 +14,7 @@ import {
   applyDesignProposal,
   dismissDesignProposal,
   acceptDesignUpdate,
+  setSwapTypes,
   undoDesignUpdate,
   getListDiagramFindingsQueryKey,
   getGetDiagramQueryKey,
@@ -241,9 +242,17 @@ function Assumptions({ v, busy, run, onTable }: { v: DesignView; busy: boolean; 
 type Swap = NonNullable<DesignView["proposals"][number]["swap"]>;
 
 /** What moved when a real file took over a table built from demand (or when it went back). */
-function SwapReview({ s, id }: { s: Swap; id: number }) {
+function SwapReview({ s, id, standing, busy, run }: { s: Swap; id: number; standing: boolean; busy: boolean; run: (fn: () => Promise<unknown>) => void }) {
   const [open, setOpen] = useState(false);
   const toReal = s.direction === "to_real";
+  const canChoose = toReal && standing && !s.reversal && s.retyped.length > 0;
+  const choice = s.typeChoice || "real";
+  const anyWidened = s.retyped.some((r) => r.widened);
+  const choices = [
+    { value: "real", label: "Use the file's types" },
+    { value: "guessed", label: "Keep the guessed types" },
+    ...(anyWidened ? [{ value: "widen", label: "Widen sample-sized types" }] : []),
+  ] as { value: "real" | "guessed" | "widen"; label: string }[];
   const renamed = (f: Swap["fields"][number]) => f.demandName !== f.realName;
   const typeDiff = (f: Swap["fields"][number]) => f.guessedType.replace(/\s+/g, "").toLowerCase() !== f.realType.replace(/\s+/g, "").toLowerCase();
   return (
@@ -259,7 +268,11 @@ function SwapReview({ s, id }: { s: Swap; id: number }) {
           </>
         )}{" "}
         {s.fields.length} field{s.fields.length === 1 ? "" : "s"} carried over
-        {s.retyped.length ? `, ${s.retyped.length} column type${s.retyped.length === 1 ? "" : "s"} corrected` : ""}
+        {s.retyped.length
+          ? toReal
+            ? `, ${s.retyped.length} column type${s.retyped.length === 1 ? "" : "s"} differ${s.retyped.length === 1 ? "s" : ""} from the guess (${choice === "guessed" ? "guesses kept" : choice === "widen" ? "widened" : "file's types used"})`
+            : `, ${s.retyped.length} column type${s.retyped.length === 1 ? "" : "s"} put back`
+          : ""}
         {toReal && s.stillFromDemand.length ? `, ${s.stillFromDemand.length} still from demand` : ""}
         {toReal && s.notUsed.length ? `, ${s.notUsed.length} new in the real file` : ""}.{" "}
         <button className="underline hover:text-foreground text-muted-foreground" onClick={() => setOpen(!open)} data-testid={`button-swap-details-${id}`}>
@@ -289,10 +302,47 @@ function SwapReview({ s, id }: { s: Swap; id: number }) {
               <div className="flex flex-wrap gap-1 mt-0.5">{s.targets.map((t) => <span key={t} className="font-mono text-[10.5px] border px-1 rounded-[2px]">{t}</span>)}</div>
             </div>
           )}
-          {s.retyped.length > 0 && (
+          {s.retyped.length > 0 && !toReal && (
             <div>
-              <div className="text-muted-foreground">Column types {toReal ? "taken from the real file" : "put back"}</div>
+              <div className="text-muted-foreground">Column types put back</div>
               <ul className="font-mono text-[10.5px] mt-0.5">{s.retyped.map((r) => <li key={r.column}>{r.column}: {r.from} → {r.to}</li>)}</ul>
+            </div>
+          )}
+          {s.retyped.length > 0 && toReal && (
+            <div data-testid={`swap-types-${id}`}>
+              <div className="text-muted-foreground">Column types: guessed, in the file{anyWidened ? ", widened" : ""}</div>
+              <ul className="font-mono text-[10.5px] mt-0.5 space-y-0.5">
+                {s.retyped.map((r) => (
+                  <li key={r.column} data-testid={`swap-type-${id}-${r.column}`}>
+                    {r.column}: <span className={r.to === r.from ? "font-semibold" : ""}>{r.from}</span>
+                    {" / "}
+                    <span className={r.to === r.real ? "font-semibold" : ""}>{r.real}</span>
+                    {r.rows !== null && <span className="text-muted-foreground font-sans"> (from {r.rows} value{r.rows === 1 ? "" : "s"})</span>}
+                    {r.widened && <>{" / "}<span className={r.to === r.widened ? "font-semibold" : ""}>{r.widened}</span></>}
+                    <span className="text-muted-foreground font-sans"> · now {r.to}</span>
+                  </li>
+                ))}
+              </ul>
+              {canChoose && (
+                <div className="flex flex-wrap items-center gap-1 mt-1" role="radiogroup" aria-label="Column types">
+                  {choices.map((c) => (
+                    <button
+                      key={c.value}
+                      role="radio"
+                      aria-checked={choice === c.value}
+                      disabled={busy || choice === c.value}
+                      onClick={() => run(() => setSwapTypes(id, { choice: c.value }))}
+                      className={`text-[11px] border rounded-[2px] px-1.5 py-0.5 ${choice === c.value ? "bg-secondary font-medium" : "hover:bg-secondary/60"}`}
+                      data-testid={`button-swap-types-${c.value}-${id}`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {canChoose && anyWidened && (
+                <div className="text-[10.5px] text-muted-foreground mt-0.5">Widening gives types the file worked out from fewer than 1,000 values a standard size, never smaller than the guess.</div>
+              )}
             </div>
           )}
           {toReal && s.stillFromDemand.length > 0 && (
@@ -353,7 +403,7 @@ function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run:
                     })}
                   </div>
                 )}
-                {p.swap && <SwapReview s={p.swap} id={p.id} />}
+                {p.swap && <SwapReview s={p.swap} id={p.id} standing busy={busy} run={run} />}
                 {p.result && p.result.includes("could not") && <div className="text-[11px] text-[hsl(var(--amber))] mt-0.5">{p.result}</div>}
               </div>
               <Btn variant="primary" className="h-6 text-[11.5px]" disabled={busy} onClick={() => run(() => acceptDesignUpdate(p.id))} data-testid={`button-accept-update-${p.id}`}><Check className="w-3 h-3" /> Accept</Btn>
@@ -374,7 +424,7 @@ function Changes({ v, busy, run, onTable }: { v: DesignView; busy: boolean; run:
             <div key={p.id} className="border rounded-sm px-3 py-1.5 text-[12px] text-muted-foreground flex items-start gap-2">
               <div className="flex-1 min-w-0">
                 <div>{DONE_LABEL[p.status] ?? p.status}: {p.title}{p.result ? ` · ${p.result}` : ""}{p.swap?.reversal ? ` · ${p.swap.reversal === "undone" ? "undone when the takeover ended" : "swapped back when the takeover ended"}` : ""}</div>
-                {p.swap && <SwapReview s={p.swap} id={p.id} />}
+                {p.swap && <SwapReview s={p.swap} id={p.id} standing={p.status === "accepted"} busy={busy} run={run} />}
               </div>
               {p.status === "accepted" && <button className="text-[11px] underline hover:text-foreground" disabled={busy} onClick={() => run(() => undoDesignUpdate(p.id))} data-testid={`button-undo-accepted-${p.id}`}>Undo</button>}
             </div>

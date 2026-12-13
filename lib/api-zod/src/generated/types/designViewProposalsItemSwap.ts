@@ -22,6 +22,8 @@ export type DesignViewProposalsItemSwap = {
   stillFromDemand: string[];
   notUsed: string[];
   retyped: DesignViewProposalsItemSwapRetypedItem[];
+  /** real | guessed | widen: which column types the user chose */
+  typeChoice: string;
   targets: string[];
   /**
      * undone | swapped_back when the takeover ended and the app reversed this swap

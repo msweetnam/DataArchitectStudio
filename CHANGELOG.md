@@ -3,6 +3,10 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.6.0 — 2026-12-13
+- When a real file takes over a table worked out from demand, the update's review lets you choose the column types: use the file's types, keep the guessed types, or widen types the file worked out from few rows (under 1,000 values) to a standard size that is never smaller than the guess. Each column shows its guessed type, the file's type (and how many values it came from) and the widened type.
+- The type choice is part of the update: undoing the update puts the guessed types back, and a column whose type you changed since keeps your type.
+
 ## 1.5.0 — 2026-12-13
 - Big conversions run faster: more steps run side by side (starting at 8 and growing while the AI provider keeps up), and the first step, which runs alone, is smaller.
 - When the AI provider is throttling requests, the architect waits (as long as the provider asks), runs fewer steps at once and tries the throttled step again instead of failing the job.

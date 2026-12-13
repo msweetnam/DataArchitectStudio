@@ -7,6 +7,8 @@ import {
   ReviseDesignAssumptionBody,
   ApplyDesignProposalResponse,
   UndoDesignUpdateResponse,
+  SetSwapTypesBody,
+  SetSwapTypesResponse,
   SetTableLineageBody,
   SetColumnLineageBody,
   TraceAttributeResponse,
@@ -19,6 +21,7 @@ import { eq } from "drizzle-orm";
 import { acceptUpdate, undoUpdate } from "../lib/design/updates";
 import { listManual, setManualLocked, setManualLockedMany, keepMine, useSource } from "../lib/design/manual";
 import { DesignError, startDesign, cancelDesign, reviseAssumption, applyProposal, dismissProposal } from "../lib/design/run";
+import { setSwapTypes } from "../lib/design/swap";
 import { getDesign, setTableLineage, setColumnLineage, traceAttribute } from "../lib/design/store";
 import { logger } from "../lib/logger";
 import { body, fail, intParam } from "./util";
@@ -123,6 +126,18 @@ router.post(
     if (!id) return fail(res, 404, "Update not found");
     const r = await undoUpdate(id);
     res.json(UndoDesignUpdateResponse.parse({ changes: r.changes, errors: r.errors }));
+  }),
+);
+
+router.post(
+  "/design-proposals/:proposalId/swap-types",
+  handle(async (req, res) => {
+    const id = intParam(req, "proposalId");
+    if (!id) return fail(res, 404, "Update not found");
+    const input = body(SetSwapTypesBody, req, res);
+    if (!input) return;
+    const r = await setSwapTypes(id, input.choice);
+    res.json(SetSwapTypesResponse.parse({ changed: r.changed, skipped: r.skipped }));
   }),
 );
 

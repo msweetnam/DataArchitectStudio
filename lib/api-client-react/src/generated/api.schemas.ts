@@ -623,6 +623,25 @@ export interface DemandBindingUpdate {
   accept?: boolean;
 }
 
+export type SwapTypeChoiceChoice = typeof SwapTypeChoiceChoice[keyof typeof SwapTypeChoiceChoice];
+
+
+export const SwapTypeChoiceChoice = {
+  real: 'real',
+  guessed: 'guessed',
+  widen: 'widen',
+} as const;
+
+export interface SwapTypeChoice {
+  choice: SwapTypeChoiceChoice;
+}
+
+export interface SwapTypeResult {
+  changed: number;
+  /** Columns whose type was changed since the update, so they keep it */
+  skipped: string[];
+}
+
 export interface TakeoverUpdate {
   useReal: boolean;
 }
@@ -895,8 +914,22 @@ export type DesignViewProposalsItemSwapFieldsItem = {
 
 export type DesignViewProposalsItemSwapRetypedItem = {
   column: string;
+  /** The guessed type the column had before the swap */
   from: string;
+  /** The type the column has now */
   to: string;
+  /** The real file's type */
+  real: string;
+  /**
+     * A wider type when the file's type came from few rows
+     * @nullable
+     */
+  widened: string | null;
+  /**
+     * How many values the file's type was worked out from
+     * @nullable
+     */
+  rows: number | null;
 };
 
 /**
@@ -913,6 +946,8 @@ export type DesignViewProposalsItemSwap = {
   stillFromDemand: string[];
   notUsed: string[];
   retyped: DesignViewProposalsItemSwapRetypedItem[];
+  /** real | guessed | widen: which column types the user chose */
+  typeChoice: string;
   targets: string[];
   /**
      * undone | swapped_back when the takeover ended and the app reversed this swap

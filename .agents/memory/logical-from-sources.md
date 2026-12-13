@@ -17,3 +17,5 @@ description: User rules for how the logical model is made and changed — Kimbal
 - Demand-only models are valid (user, Dec 2026: "i don't actually need a source or ddl, it can just use the files that are in the Demand"). Tables come from the demand-built source path; never require a real source before generating the logical model.
 - Real file taking over a demand-built table: lineage moves as one flagged "swap" update; a swap the user undid must not be redone automatically until they pick the real file again; real fields nobody used go to the architect, not auto-added.
   **Why:** auto-adding every column of a newly arrived file would bloat dimensions; re-applying an undone swap would fight the user.
+- Real-file takeover column types: default is the file's types; the user can keep guesses or widen "sample-sized" types (inferred from <1000 values). Later type changes for an update are appended to that update's change rows so its undo also reverts them.
+  **Why:** undo must put the model back exactly; a separate update would block the swap's undo as a "later edit".

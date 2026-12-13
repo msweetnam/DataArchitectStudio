@@ -1809,6 +1809,38 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /design-proposals/{proposalId}/swap-types:
+    parameters:
+      - name: proposalId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: setSwapTypes
+      tags: [design]
+      summary: Choose the column types of an update that moved the model to a real file (file's, guessed, or widened).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SwapTypeChoice" }
+      responses:
+        "200":
+          description: Column types set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SwapTypeResult" }
+        "400":
+          description: Not a standing update to a real file with column types to choose
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Update not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /design-proposals/{proposalId}/undo:
     parameters:
       - name: proposalId
@@ -2451,6 +2483,22 @@ components:
         sourceFieldId: { type: integer }
         accept: { type: boolean }
 
+    SwapTypeChoice:
+      type: object
+      required: [choice]
+      properties:
+        choice: { type: string, enum: [real, guessed, widen] }
+
+    SwapTypeResult:
+      type: object
+      required: [changed, skipped]
+      properties:
+        changed: { type: integer }
+        skipped:
+          type: array
+          items: { type: string }
+          description: Columns whose type was changed since the update, so they keep it
+
     TakeoverUpdate:
       type: object
       required: [useReal]
@@ -2782,7 +2830,7 @@ components:
               swap:
                 description: Set when the update moved the model from a table built from demand to the real file that took it over (or back)
                 type: ["object", "null"]
-                required: [direction, demandTableName, realTableName, fileName, fields, stillFromDemand, notUsed, retyped, targets, reversal]
+                required: [direction, demandTableName, realTableName, fileName, fields, stillFromDemand, notUsed, retyped, typeChoice, targets, reversal]
                 properties:
                   direction: { type: string, description: "to_real | to_demand" }
                   demandTableName: { type: string }
@@ -2804,11 +2852,15 @@ components:
                     type: array
                     items:
                       type: object
-                      required: [column, from, to]
+                      required: [column, from, to, real, widened, rows]
                       properties:
                         column: { type: string }
-                        from: { type: string }
-                        to: { type: string }
+                        from: { type: string, description: The guessed type the column had before the swap }
+                        to: { type: string, description: The type the column has now }
+                        real: { type: string, description: The real file's type }
+                        widened: { type: ["string", "null"], description: A wider type when the file's type came from few rows }
+                        rows: { type: ["integer", "null"], description: How many values the file's type was worked out from, when few }
+                  typeChoice: { type: string, description: "real | guessed | widen: which column types the user chose" }
                   targets: { type: array, items: { type: string } }
                   reversal: { type: ["string", "null"], description: "undone | swapped_back when the takeover ended and the app reversed this swap" }
         sourceTables:

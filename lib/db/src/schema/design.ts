@@ -79,8 +79,14 @@ export type SourceSwap = {
   stillFromDemand: string[];
   /** Fields of the real file nothing in the model uses yet (the architect is asked about them). */
   notUsed: { fieldId: number; name: string }[];
-  /** Target columns whose guessed type was replaced by the real file's type. */
-  retyped: { column: string; from: string; to: string }[];
+  /**
+   * Target columns whose guessed type differs from the real file's type. `from` is the type before the swap (the
+   * guess), `to` the type the column has now (per typeChoice); `real` is the file's type and `widened` a wider type
+   * when the file's type was worked out from few rows (null when widening changes nothing).
+   */
+  retyped: { column: string; from: string; to: string; real?: string; widened?: string | null; rows?: number | null }[];
+  /** Which column types the user chose for this swap: the file's (default), the guessed ones, or widened sample types. */
+  typeChoice?: "real" | "guessed" | "widen";
   /** Target tables and columns whose lineage moved. */
   targets: string[];
   /** Set when the app reversed this swap itself (the takeover ended): "undone" or "swapped_back". A user undo leaves it unset. */

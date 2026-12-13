@@ -2920,9 +2920,13 @@ export const GetDesignResponse = zod.object({
   "notUsed": zod.array(zod.string()),
   "retyped": zod.array(zod.object({
   "column": zod.string(),
-  "from": zod.string(),
-  "to": zod.string()
+  "from": zod.string().describe('The guessed type the column had before the swap'),
+  "to": zod.string().describe('The type the column has now'),
+  "real": zod.string().describe('The real file\'s type'),
+  "widened": zod.string().nullable().describe('A wider type when the file\'s type came from few rows'),
+  "rows": zod.int().nullable().describe('How many values the file\'s type was worked out from')
 })),
+  "typeChoice": zod.string().describe('real | guessed | widen: which column types the user chose'),
   "targets": zod.array(zod.string()),
   "reversal": zod.string().nullable().describe('undone | swapped_back when the takeover ended and the app reversed this swap')
 }).nullish().describe('Set when the update moved the model from a table built from demand to the real file that took it over (or back)')
@@ -3125,9 +3129,13 @@ export const StartDesignResponse = zod.object({
   "notUsed": zod.array(zod.string()),
   "retyped": zod.array(zod.object({
   "column": zod.string(),
-  "from": zod.string(),
-  "to": zod.string()
+  "from": zod.string().describe('The guessed type the column had before the swap'),
+  "to": zod.string().describe('The type the column has now'),
+  "real": zod.string().describe('The real file\'s type'),
+  "widened": zod.string().nullable().describe('A wider type when the file\'s type came from few rows'),
+  "rows": zod.int().nullable().describe('How many values the file\'s type was worked out from')
 })),
+  "typeChoice": zod.string().describe('real | guessed | widen: which column types the user chose'),
   "targets": zod.array(zod.string()),
   "reversal": zod.string().nullable().describe('undone | swapped_back when the takeover ended and the app reversed this swap')
 }).nullish().describe('Set when the update moved the model from a table built from demand to the real file that took it over (or back)')
@@ -3321,9 +3329,13 @@ export const CancelDesignResponse = zod.object({
   "notUsed": zod.array(zod.string()),
   "retyped": zod.array(zod.object({
   "column": zod.string(),
-  "from": zod.string(),
-  "to": zod.string()
+  "from": zod.string().describe('The guessed type the column had before the swap'),
+  "to": zod.string().describe('The type the column has now'),
+  "real": zod.string().describe('The real file\'s type'),
+  "widened": zod.string().nullable().describe('A wider type when the file\'s type came from few rows'),
+  "rows": zod.int().nullable().describe('How many values the file\'s type was worked out from')
 })),
+  "typeChoice": zod.string().describe('real | guessed | widen: which column types the user chose'),
   "targets": zod.array(zod.string()),
   "reversal": zod.string().nullable().describe('undone | swapped_back when the takeover ended and the app reversed this swap')
 }).nullish().describe('Set when the update moved the model from a table built from demand to the real file that took it over (or back)')
@@ -3384,6 +3396,23 @@ export const AcceptDesignUpdateParams = zod.object({
 })
 
 export const AcceptDesignUpdateResponse = zod.void()
+
+
+/**
+ * @summary Choose the column types of an update that moved the model to a real file (file's, guessed, or widened).
+ */
+export const SetSwapTypesParams = zod.object({
+  "proposalId": zod.coerce.number().int()
+})
+
+export const SetSwapTypesBody = zod.object({
+  "choice": zod.enum(['real', 'guessed', 'widen'])
+})
+
+export const SetSwapTypesResponse = zod.object({
+  "changed": zod.int(),
+  "skipped": zod.array(zod.string()).describe('Columns whose type was changed since the update, so they keep it')
+})
 
 
 /**

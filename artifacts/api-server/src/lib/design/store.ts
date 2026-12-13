@@ -172,7 +172,8 @@ export async function getDesign(modelId: number) {
               fields: p.swap.fields.map((f) => ({ demandName: f.demandName, realName: f.realName, guessedType: f.guessedType, realType: f.realType })),
               stillFromDemand: p.swap.stillFromDemand,
               notUsed: p.swap.notUsed.map((f) => f.name),
-              retyped: p.swap.retyped,
+              retyped: p.swap.retyped.map((r) => ({ column: r.column, from: r.from, to: r.to, real: r.real ?? r.to, widened: r.widened ?? null, rows: r.rows ?? null })),
+              typeChoice: p.swap.typeChoice ?? "real",
               targets: p.swap.targets,
               reversal: p.swap.reversal ?? null,
             }
