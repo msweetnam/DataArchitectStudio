@@ -3,6 +3,16 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.4.0 — 2026-12-13
+- The architect works on models of any size, with any AI model chosen in Settings. Conversion to physical, pushing logical changes, updating a physical model, and designing the logical model from sources run in steps sized to the AI model's limits.
+- Each finished step is saved. Stop keeps what is done; Continue picks up from the last finished step, also after a server restart. Re-running skips steps whose inputs did not change.
+- While a job runs you see the estimate it started with, the current step, steps left and time left; progress survives closing the page.
+- A reply that was cut off is never applied, saved or shown: the work is retried in smaller steps, and you are told if a table still could not be done. Chat says plainly when it could not finish (nothing is changed), and live review shows when it could not review an edit, with Retry.
+- The architect sees a summary of the whole model plus full detail for the part in hand, and can look up any other table, so it does not guess about tables it has not seen. Every recorded decision and active design assumption reaches every job, however many there are.
+- After a job you can see what it covered: table counts, and which tables were left out and why. After a stepped job a consistency check raises findings for the same thing designed twice under two names, a source field mapped two ways, and mixed naming or type choices.
+- Large models stay responsive: the explorer and compare lists render as you scroll, the diagram draws only what is on screen, and compare matching no longer slows down with model size.
+- Unchanged source and demand files are not read again.
+
 ## 1.3.0 — 2026-12-11
 - When a real source file takes over a table that was worked out from demand, the logical model moves over to it: tables and columns now trace to the real fields, guessed column types are replaced by the file's types, and the change shows under Changes as one update to accept or undo, with a review of what moved (fields carried over, fields still from demand, new fields in the file).
 - Keeping the tables apart, or removing the real file, moves the logical model back to the table built from demand.

@@ -32,6 +32,7 @@ import {
   getListArchitectMessagesQueryKey,
   useListManualChanges,
   getListManualChangesQueryKey,
+  getListDiagramJobsQueryKey,
 } from "@workspace/api-client-react";
 import type { Finding, Cardinality, Entity, DiagramSummary } from "@workspace/api-client-react";
 import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveReview } from "@/components/wb/ctx";
@@ -47,6 +48,7 @@ import { DomainDialog } from "@/components/wb/domains";
 import { ArchitectPanel } from "@/components/wb/chat";
 import { BottomPanel } from "@/components/wb/bottom";
 import { GenerateDialog } from "@/components/model/generate-physical";
+import { JobPanel, JobRunning, useJobs, useJobActions } from "@/components/jobs/job-progress";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -98,8 +100,19 @@ function Workbench() {
       qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
       setTimeout(() => rf.fitView({ padding: 0.15 }), 80);
     }
+    // a conversion or update just started: show its estimate and progress without a reload
+    if ((status === "converting" || status === "updating") && status !== prevStatus.current) qc.invalidateQueries({ queryKey: getListDiagramJobsQueryKey(diagramId) });
     prevStatus.current = status;
   }, [status, qc, modelId, diagramId, rf]);
+
+  const { jobs } = useJobs({ diagramId, busy: status === "converting" || status === "updating" });
+  const jobAct = useJobActions({ diagramId });
+  const runningJob = jobs.find((j) => j.status === "running") ?? null;
+  const lastJob = jobs[0] ?? null;
+  useEffect(() => {
+    // a job that ended (or continued) changes the diagram status
+    qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
+  }, [lastJob?.id, lastJob?.status, qc, diagramId]);
 
   const cancelConv = useCancelConversion();
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -171,14 +184,14 @@ function Workbench() {
 
   const findingsByEntity = useMemo(() => {
     const m = new Map<number, Finding[]>();
-    findingsQ.data?.filter((f) => f.status === "open" && f.entityId && !f.attributeId).forEach((f) => m.set(f.entityId!, [...(m.get(f.entityId!) ?? []), f]));
+    findingsQ.data?.filter((f) => f.status === "open" && f.entityId && !f.attributeId).forEach((f) => { const l = m.get(f.entityId!); if (l) l.push(f); else m.set(f.entityId!, [f]); });
     return m;
   }, [findingsQ.data]);
   const manualQ = useListManualChanges(modelId, { query: { enabled: !!modelId && !!d && !isPhysical, queryKey: getListManualChangesQueryKey(modelId) } });
   const manual = useMemo(() => (isPhysical ? EMPTY_MARKS : buildManualMarks(manualQ.data, diagramId)), [isPhysical, manualQ.data, diagramId]);
   const findingsByAttr = useMemo(() => {
     const m = new Map<number, Finding[]>();
-    findingsQ.data?.filter((f) => f.status === "open" && f.attributeId).forEach((f) => m.set(f.attributeId!, [...(m.get(f.attributeId!) ?? []), f]));
+    findingsQ.data?.filter((f) => f.status === "open" && f.attributeId).forEach((f) => { const l = m.get(f.attributeId!); if (l) l.push(f); else m.set(f.attributeId!, [f]); });
     return m;
   }, [findingsQ.data]);
 
@@ -482,6 +495,14 @@ function Workbench() {
                 {review.reviewing ? "Architect is reviewing" : "Review queued"}
               </span>
             )}
+            {review.failure && !review.reviewing && !review.armed && (
+              <span className="flex items-center gap-1.5 text-[11px] text-destructive max-w-[420px]" title={review.failure} data-testid="status-review-failed">
+                <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{review.failure}</span>
+                <button className="underline shrink-0" onClick={review.retry} data-testid="button-review-retry">Retry</button>
+                <button className="shrink-0 text-muted-foreground hover:text-foreground" onClick={review.clearFailure} title="Dismiss"><X className="w-3 h-3" /></button>
+              </span>
+            )}
             {isPhysical && <button onClick={() => setDelDiagram(true)} className="text-muted-foreground hover:text-destructive" title="Delete this physical diagram" data-testid="button-delete-diagram"><Trash2 className="w-3.5 h-3.5" /></button>}
           </div>
         </div>
@@ -524,28 +545,46 @@ function Workbench() {
                 <ResizablePanel defaultSize={70} minSize={25}>
                   <div className="relative h-full" style={{ background: "hsl(42 30% 96%)" }}>
                     {status === "updating" && (
-                      <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-card border rounded-sm px-3 py-1.5 text-[12px] shadow-sm" data-testid="status-updating">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--amber))] pulse-dot" />
-                        {d.diagram.statusMessage ?? "The architect is bringing in changes from the logical model"}
+                      <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 w-[440px]" data-testid="status-updating">
+                        {runningJob?.kind === "update" ? (
+                          <div className="bg-card border rounded-sm px-3 py-2 shadow-sm">
+                            <div className="text-[12px] mb-1">The architect is bringing in changes from the logical model</div>
+                            <JobRunning job={runningJob} onStop={() => jobAct.stop(runningJob.id)} busy={jobAct.busy} />
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 bg-card border rounded-sm px-3 py-1.5 text-[12px] shadow-sm">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[hsl(var(--amber))] pulse-dot" />
+                            {d.diagram.statusMessage ?? "The architect is bringing in changes from the logical model"}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {status !== "converting" && status !== "updating" && lastJob && lastJob.status !== "running" && (lastJob.kind === "conversion" || lastJob.kind === "update") && (lastJob.status !== "done" || (lastJob.coverage?.left.length ?? 0) > 0) && (
+                      <div className="absolute top-2 right-2 z-20 w-[380px] shadow-sm">
+                        <JobPanel where={{ diagramId }} kinds={["conversion", "update"]} />
                       </div>
                     )}
                     {status === "converting" ? (
                       <div className="absolute inset-0 grid place-items-center" data-testid="status-converting">
-                        <div className="w-[380px]">
+                        <div className="w-[420px]">
                           <div className="eyebrow mb-2">{d.diagram.targetName} architect</div>
                           <div className="font-cond text-[22px] font-semibold leading-tight">Designing the physical model</div>
                           <p className="text-muted-foreground text-[12.5px] mt-1">
-                            {d.diagram.architecture === "medallion" ? "Designing bronze, silver and gold layers with their transformations. This usually takes 3 to 6 minutes." : "Mapping types, choosing keys, applying platform practices. This usually takes 1 to 2 minutes."} Keep this page open until it finishes.
+                            {d.diagram.architecture === "medallion" ? "Designing bronze, silver and gold layers with their transformations." : "Mapping types, choosing keys, applying platform practices."} Large models are worked through in steps; each finished step is saved, so you can close this page and come back.
                           </p>
                           <div className="relative h-[2px] bg-border overflow-hidden mt-4"><div className="scanbar absolute inset-y-0 w-1/3 bg-primary" /></div>
-                          <ConversionProgress startedAt={d.diagram.createdAt} message={d.diagram.statusMessage} />
+                          {runningJob?.kind === "conversion" ? (
+                            <div className="mt-3"><JobRunning job={runningJob} /></div>
+                          ) : (
+                            <ConversionProgress startedAt={d.diagram.createdAt} message={d.diagram.statusMessage} />
+                          )}
                           <button
                             className="mt-4 h-7 px-3 rounded-sm border text-[12px] hover:border-destructive hover:text-destructive disabled:opacity-50"
                             onClick={() => setConfirmCancel(true)}
                             disabled={cancelConv.isPending}
                             data-testid="button-cancel-conversion"
                           >
-                            Cancel design
+                            Stop
                           </button>
                         </div>
                         <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
@@ -553,11 +592,11 @@ function Workbench() {
                             <AlertDialogHeader>
                               <AlertDialogTitle>Stop the architect?</AlertDialogTitle>
                             </AlertDialogHeader>
-                            <p className="text-[13px] text-muted-foreground">The AI request is stopped right away and nothing it drafted so far is kept. You can start the design again from this diagram.</p>
+                            <p className="text-[13px] text-muted-foreground">Steps that already finished are kept and put into the physical model; the rest is listed as not converted yet. You can continue later from where it stopped.</p>
                             <AlertDialogFooter>
                               <AlertDialogCancel data-testid="button-cancel-keep">Keep designing</AlertDialogCancel>
                               <AlertDialogAction onClick={(e) => { e.preventDefault(); doCancel(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" data-testid="button-cancel-confirm">
-                                Stop it
+                                Stop and keep what is done
                               </AlertDialogAction>
                             </AlertDialogFooter>
                           </AlertDialogContent>
@@ -599,6 +638,7 @@ function Workbench() {
                         {status === "failed" && <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 bg-destructive text-destructive-foreground text-[11.5px] px-3 py-1 rounded-sm">{d.diagram.statusMessage ?? "Conversion failed"}</div>}
                         <ReactFlow
                           nodes={nodes}
+                          onlyRenderVisibleElements
                           edges={edges}
                           nodeTypes={nodeTypes}
                           edgeTypes={edgeTypes}

@@ -146,6 +146,7 @@ export function useLiveReview(diagramId: number, enabled: boolean) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const running = useRef(false);
   const [armed, setArmed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
@@ -159,6 +160,9 @@ export function useLiveReview(diagramId: number, enabled: boolean) {
     mutateRef.current(
       { diagramId },
       {
+        // a review that could not run is reported (the edits stay unreviewed and are picked up by the next review)
+        onSuccess: (r) => setFailure(r.error ?? null),
+        onError: (e) => setFailure(apiError(e, "The architect could not review your edit.")),
         onSettled: () => {
           running.current = false;
           qc.invalidateQueries({ queryKey: getListArchitectMessagesQueryKey(diagramId) });
@@ -180,7 +184,7 @@ export function useLiveReview(diagramId: number, enabled: boolean) {
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, [diagramId]);
 
-  return { touch, armed, reviewing: review.isPending, error: review.isError };
+  return { touch, armed, reviewing: review.isPending, error: review.isError, failure, retry: fire, clearFailure: () => setFailure(null) };
 }
 
 export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit: () => void, onError: (message: string) => void) {

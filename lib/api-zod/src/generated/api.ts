@@ -1113,7 +1113,7 @@ export const ListDiagramFindingsResponseItem = zod.object({
   "entityId": zod.int().nullish(),
   "attributeId": zod.int().nullish(),
   "severity": zod.enum(['info', 'warning', 'critical']),
-  "source": zod.enum(['lint', 'architect', 'lineage', 'update', 'manual']),
+  "source": zod.enum(['lint', 'architect', 'lineage', 'update', 'manual', 'consistency']),
   "ruleId": zod.string().nullish(),
   "message": zod.string(),
   "suggestion": zod.string().nullish(),
@@ -1137,7 +1137,7 @@ export const UpdateFindingResponse = zod.object({
   "entityId": zod.int().nullish(),
   "attributeId": zod.int().nullish(),
   "severity": zod.enum(['info', 'warning', 'critical']),
-  "source": zod.enum(['lint', 'architect', 'lineage', 'update', 'manual']),
+  "source": zod.enum(['lint', 'architect', 'lineage', 'update', 'manual', 'consistency']),
   "ruleId": zod.string().nullish(),
   "message": zod.string(),
   "suggestion": zod.string().nullish(),
@@ -1200,7 +1200,8 @@ export const SendArchitectMessageResponse = zod.object({
   "summary": zod.string(),
   "reviewed": zod.boolean(),
   "createdAt": zod.coerce.date()
-}))
+})),
+  "error": zod.string().nullish().describe('Why the architect could not finish (nothing partial was applied or shown).')
 })
 
 
@@ -1260,7 +1261,8 @@ export const ReviewDiagramChangesResponse = zod.object({
   "summary": zod.string(),
   "reviewed": zod.boolean(),
   "createdAt": zod.coerce.date()
-}))
+})),
+  "error": zod.string().nullish().describe('Why the architect could not finish (nothing partial was applied or shown).')
 })
 
 
@@ -1469,7 +1471,362 @@ export const PreviewComparePushResponse = zod.object({
   "severity": zod.enum(['info', 'warning', 'critical']),
   "message": zod.string(),
   "suggestion": zod.string().nullish()
-}))
+})),
+  "keys": zod.array(zod.string()).optional().describe('The differences this plan covers (a plan stopped part way covers only some of the selection).')
+})
+
+
+/**
+ * @summary A stepped architect job with its progress, estimate, coverage and (for push plans) result.
+ */
+export const GetArchitectJobParams = zod.object({
+  "jobId": zod.coerce.number().int()
+})
+
+export const GetArchitectJobResponse = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int().nullish(),
+  "diagramId": zod.int().nullish(),
+  "kind": zod.enum(['conversion', 'push', 'update', 'design', 'revision', 'proposal']),
+  "status": zod.enum(['running', 'done', 'failed', 'stopped']),
+  "estimate": zod.object({
+  "steps": zod.int(),
+  "seconds": zod.int()
+}),
+  "stepsTotal": zod.int(),
+  "stepsDone": zod.int(),
+  "stepsFailed": zod.int(),
+  "currentStep": zod.string().nullable(),
+  "secondsLeft": zod.int().nullish(),
+  "message": zod.string().nullable(),
+  "coverage": zod.union([zod.object({
+  "unit": zod.string(),
+  "total": zod.int(),
+  "covered": zod.int(),
+  "left": zod.array(zod.object({
+  "name": zod.string(),
+  "reason": zod.string()
+})),
+  "counts": zod.record(zod.string(), zod.int()).optional()
+}),zod.null()]),
+  "plan": zod.union([zod.object({
+  "reply": zod.string(),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+})),
+  "keys": zod.array(zod.string()).optional().describe('The differences this plan covers (a plan stopped part way covers only some of the selection).')
+}),zod.null()]).optional(),
+  "startedAt": zod.coerce.date(),
+  "endedAt": zod.coerce.date().nullable()
+})
+
+
+/**
+ * @summary Stop a running job. Finished steps are kept; the job can be resumed later.
+ */
+export const StopArchitectJobParams = zod.object({
+  "jobId": zod.coerce.number().int()
+})
+
+export const StopArchitectJobResponse = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int().nullish(),
+  "diagramId": zod.int().nullish(),
+  "kind": zod.enum(['conversion', 'push', 'update', 'design', 'revision', 'proposal']),
+  "status": zod.enum(['running', 'done', 'failed', 'stopped']),
+  "estimate": zod.object({
+  "steps": zod.int(),
+  "seconds": zod.int()
+}),
+  "stepsTotal": zod.int(),
+  "stepsDone": zod.int(),
+  "stepsFailed": zod.int(),
+  "currentStep": zod.string().nullable(),
+  "secondsLeft": zod.int().nullish(),
+  "message": zod.string().nullable(),
+  "coverage": zod.union([zod.object({
+  "unit": zod.string(),
+  "total": zod.int(),
+  "covered": zod.int(),
+  "left": zod.array(zod.object({
+  "name": zod.string(),
+  "reason": zod.string()
+})),
+  "counts": zod.record(zod.string(), zod.int()).optional()
+}),zod.null()]),
+  "plan": zod.union([zod.object({
+  "reply": zod.string(),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+})),
+  "keys": zod.array(zod.string()).optional().describe('The differences this plan covers (a plan stopped part way covers only some of the selection).')
+}),zod.null()]).optional(),
+  "startedAt": zod.coerce.date(),
+  "endedAt": zod.coerce.date().nullable()
+})
+
+
+/**
+ * @summary Continue a stopped or failed job from its last finished step.
+ */
+export const ResumeArchitectJobParams = zod.object({
+  "jobId": zod.coerce.number().int()
+})
+
+export const ResumeArchitectJobResponse = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int().nullish(),
+  "diagramId": zod.int().nullish(),
+  "kind": zod.enum(['conversion', 'push', 'update', 'design', 'revision', 'proposal']),
+  "status": zod.enum(['running', 'done', 'failed', 'stopped']),
+  "estimate": zod.object({
+  "steps": zod.int(),
+  "seconds": zod.int()
+}),
+  "stepsTotal": zod.int(),
+  "stepsDone": zod.int(),
+  "stepsFailed": zod.int(),
+  "currentStep": zod.string().nullable(),
+  "secondsLeft": zod.int().nullish(),
+  "message": zod.string().nullable(),
+  "coverage": zod.union([zod.object({
+  "unit": zod.string(),
+  "total": zod.int(),
+  "covered": zod.int(),
+  "left": zod.array(zod.object({
+  "name": zod.string(),
+  "reason": zod.string()
+})),
+  "counts": zod.record(zod.string(), zod.int()).optional()
+}),zod.null()]),
+  "plan": zod.union([zod.object({
+  "reply": zod.string(),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+})),
+  "keys": zod.array(zod.string()).optional().describe('The differences this plan covers (a plan stopped part way covers only some of the selection).')
+}),zod.null()]).optional(),
+  "startedAt": zod.coerce.date(),
+  "endedAt": zod.coerce.date().nullable()
+})
+
+
+/**
+ * @summary The diagram's most recent architect jobs, newest first.
+ */
+export const ListDiagramJobsParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const ListDiagramJobsResponseItem = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int().nullish(),
+  "diagramId": zod.int().nullish(),
+  "kind": zod.enum(['conversion', 'push', 'update', 'design', 'revision', 'proposal']),
+  "status": zod.enum(['running', 'done', 'failed', 'stopped']),
+  "estimate": zod.object({
+  "steps": zod.int(),
+  "seconds": zod.int()
+}),
+  "stepsTotal": zod.int(),
+  "stepsDone": zod.int(),
+  "stepsFailed": zod.int(),
+  "currentStep": zod.string().nullable(),
+  "secondsLeft": zod.int().nullish(),
+  "message": zod.string().nullable(),
+  "coverage": zod.union([zod.object({
+  "unit": zod.string(),
+  "total": zod.int(),
+  "covered": zod.int(),
+  "left": zod.array(zod.object({
+  "name": zod.string(),
+  "reason": zod.string()
+})),
+  "counts": zod.record(zod.string(), zod.int()).optional()
+}),zod.null()]),
+  "plan": zod.union([zod.object({
+  "reply": zod.string(),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+})),
+  "keys": zod.array(zod.string()).optional().describe('The differences this plan covers (a plan stopped part way covers only some of the selection).')
+}),zod.null()]).optional(),
+  "startedAt": zod.coerce.date(),
+  "endedAt": zod.coerce.date().nullable()
+})
+export const ListDiagramJobsResponse = zod.array(ListDiagramJobsResponseItem)
+
+
+/**
+ * @summary The model's most recent architect jobs, newest first.
+ */
+export const ListModelJobsParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const ListModelJobsResponseItem = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int().nullish(),
+  "diagramId": zod.int().nullish(),
+  "kind": zod.enum(['conversion', 'push', 'update', 'design', 'revision', 'proposal']),
+  "status": zod.enum(['running', 'done', 'failed', 'stopped']),
+  "estimate": zod.object({
+  "steps": zod.int(),
+  "seconds": zod.int()
+}),
+  "stepsTotal": zod.int(),
+  "stepsDone": zod.int(),
+  "stepsFailed": zod.int(),
+  "currentStep": zod.string().nullable(),
+  "secondsLeft": zod.int().nullish(),
+  "message": zod.string().nullable(),
+  "coverage": zod.union([zod.object({
+  "unit": zod.string(),
+  "total": zod.int(),
+  "covered": zod.int(),
+  "left": zod.array(zod.object({
+  "name": zod.string(),
+  "reason": zod.string()
+})),
+  "counts": zod.record(zod.string(), zod.int()).optional()
+}),zod.null()]),
+  "plan": zod.union([zod.object({
+  "reply": zod.string(),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+})),
+  "keys": zod.array(zod.string()).optional().describe('The differences this plan covers (a plan stopped part way covers only some of the selection).')
+}),zod.null()]).optional(),
+  "startedAt": zod.coerce.date(),
+  "endedAt": zod.coerce.date().nullable()
+})
+export const ListModelJobsResponse = zod.array(ListModelJobsResponseItem)
+
+
+/**
+ * @summary Start planning how the selected logical differences land in the physical model, in steps sized to the AI model. Poll the job; its result is the push preview. Nothing is applied.
+ */
+export const StartComparePushPlanParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const StartComparePushPlanBody = zod.object({
+  "keys": zod.array(zod.string())
+})
+
+export const StartComparePushPlanResponse = zod.object({
+  "id": zod.int(),
+  "modelId": zod.int().nullish(),
+  "diagramId": zod.int().nullish(),
+  "kind": zod.enum(['conversion', 'push', 'update', 'design', 'revision', 'proposal']),
+  "status": zod.enum(['running', 'done', 'failed', 'stopped']),
+  "estimate": zod.object({
+  "steps": zod.int(),
+  "seconds": zod.int()
+}),
+  "stepsTotal": zod.int(),
+  "stepsDone": zod.int(),
+  "stepsFailed": zod.int(),
+  "currentStep": zod.string().nullable(),
+  "secondsLeft": zod.int().nullish(),
+  "message": zod.string().nullable(),
+  "coverage": zod.union([zod.object({
+  "unit": zod.string(),
+  "total": zod.int(),
+  "covered": zod.int(),
+  "left": zod.array(zod.object({
+  "name": zod.string(),
+  "reason": zod.string()
+})),
+  "counts": zod.record(zod.string(), zod.int()).optional()
+}),zod.null()]),
+  "plan": zod.union([zod.object({
+  "reply": zod.string(),
+  "operations": zod.array(zod.object({
+  "summary": zod.string(),
+  "op": zod.record(zod.string(), zod.unknown()).describe('Architect operation (same format the chat uses)')
+})),
+  "decisions": zod.array(zod.object({
+  "object": zod.string(),
+  "title": zod.string(),
+  "rationale": zod.string(),
+  "practice": zod.string().nullish()
+})),
+  "findings": zod.array(zod.object({
+  "object": zod.string(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "message": zod.string(),
+  "suggestion": zod.string().nullish()
+})),
+  "keys": zod.array(zod.string()).optional().describe('The differences this plan covers (a plan stopped part way covers only some of the selection).')
+}),zod.null()]).optional(),
+  "startedAt": zod.coerce.date(),
+  "endedAt": zod.coerce.date().nullable()
 })
 
 
@@ -2000,7 +2357,8 @@ export const RereadSourceResponse = zod.object({
   "detail": zod.string()
 })),
   "correctionsKept": zod.array(zod.string()),
-  "correctionsLost": zod.array(zod.string())
+  "correctionsLost": zod.array(zod.string()),
+  "unchanged": zod.boolean().optional().describe('The file has the same bytes as last time, so nothing was read into the model again.')
 })
 
 

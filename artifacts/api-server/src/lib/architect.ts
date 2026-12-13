@@ -18,7 +18,8 @@ import {
   type TargetRow,
   type ChangeRow,
 } from "@workspace/db";
-import { complete, extractJson } from "./ai";
+import { complete, extractJson, estimateTokens, requestLimits, IncompleteReplyError, describeAiError } from "./ai";
+import { GraphIndex, LOOKUP_SPEC, answerLookup, askWithLookup, decisionDigest, modelSummary } from "./jobs/context";
 import { Resolver, type AiTableLineage } from "./design/data";
 import { designChatContext } from "./design/context";
 import { syncLineageFindings } from "./design/problems";
@@ -146,7 +147,7 @@ export function describeGraph(g: Graph, opts: { includeDefinitions?: boolean } =
 
 // ---------------- object resolution ----------------
 
-function findEntity(g: Graph, ref: string | undefined | null): EntityRow | null {
+export function findEntity(g: Graph, ref: string | undefined | null): EntityRow | null {
   if (!ref) return null;
   const r = ref.trim().toLowerCase();
   return (
@@ -303,8 +304,8 @@ export type AiOp =
   | { op: "update_transformation"; name: string; set: AiTransformation }
   | { op: "drop_transformation"; name: string };
 
-const ROLES = ["entity", "fact", "dimension", "bridge", "reference", "staging", "associative"];
-const CARDS = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
+export const ROLES = ["entity", "fact", "dimension", "bridge", "reference", "staging", "associative"];
+export const CARDS = ["zero-or-more", "one-or-more", "zero-or-one", "exactly-one"];
 
 /**
  * Apply architect operations through the normal change log.
@@ -683,7 +684,7 @@ Rules:
 
 // ---------------- conversion ----------------
 
-type ConversionResult = {
+export type ConversionResult = {
   summary?: string;
   approach?: string;
   tables?: {
@@ -709,220 +710,8 @@ type ConversionResult = {
   transformations?: AiTransformation[];
 };
 
-/** Running conversions by physical diagram id, so the user can cancel one. */
-const runningConversions = new Map<number, AbortController>();
-
-class ConversionCancelled extends Error {
-  constructor() {
-    super("cancelled");
-  }
-}
-
-/** Stop a running conversion: abort the AI request and mark the diagram cancelled. Returns false if none was running. */
-export async function cancelConversion(physicalDiagramId: number): Promise<boolean> {
-  const ctl = runningConversions.get(physicalDiagramId);
-  const [row] = await db
-    .update(diagramsTable)
-    .set({ status: "cancelled", statusMessage: "You cancelled the conversion." })
-    .where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting")))
-    .returning();
-  ctl?.abort(new ConversionCancelled());
-  runningConversions.delete(physicalDiagramId);
-  return !!row || !!ctl;
-}
-
-export async function runConversion(opts: {
-  physicalDiagramId: number;
-  logicalDiagramId: number;
-  target: TargetRow;
-  instructions?: string;
-}): Promise<void> {
-  const { physicalDiagramId, logicalDiagramId, target } = opts;
-  const log = logger.child({ physicalDiagramId, target: target.id });
-  const ctl = new AbortController();
-  runningConversions.set(physicalDiagramId, ctl);
-  const checkCancelled = () => {
-    if (ctl.signal.aborted) throw new ConversionCancelled();
-  };
-  try {
-    const d = (await getDiagramRow(physicalDiagramId))!;
-    const logical = await loadDiagramGraph(logicalDiagramId);
-    if (!logical.entities.length) throw new Error("The logical model is empty. Add entities before converting.");
-    const pack = await knowledgePack(target);
-    const system = architectSystem(target, pack, d);
-    const medallion = d.architecture === "medallion";
-    const dimensional = logical.entities.some((e) => ["fact", "dimension", "bridge"].includes(e.role));
-    const kimballAsk = dimensional
-      ? `The logical model was designed by the Kimball logical architect: its facts, dimensions, bridges, grains, conformed dimensions and history (SCD) choices are design decisions. Implement that Kimball model properly on ${target.name}, whatever that takes on this platform: surrogate key generation, SCD2 columns where the logical model asks for history, Unknown members, the date dimension and role-playing date keys, fact keys and measure types, and the platform's indexing, partitioning or distribution for facts and dimensions. Follow your Kimball implementation practices. Keep every fact at its stated grain and every conformed dimension as one shared table; change the shape only where the platform requires it, and record a decision when you do.`
-      : `This logical model has no facts or dimensions (it is normalized). Implement it as designed with physical best practices; do not invent a dimensional design.`;
-    const medallionAsk = `Build a MEDALLION design with three layers, following the medallion practices above: bronze tables for the source feeds, silver tables for the cleansed and conformed business entities, and a gold layer that ${dimensional ? "implements the Kimball logical model (one gold table per logical fact, dimension and bridge)" : "holds consumption-ready tables; for this normalized logical model silver has one table per logical entity"}. Give every table "layer" and use the layer as its schema. Record a transformation for every table.`;
-    const prompt = `Convert this LOGICAL model into a PHYSICAL model for ${target.name}.
-
-${kimballAsk}
-${medallion ? `\n${medallionAsk}\n` : ""}${opts.instructions ? `\nAdditional instructions from the user:\n${opts.instructions}\n` : ""}
-LOGICAL MODEL:
-${describeGraph(logical)}
-
-Return JSON with this shape:
-{
-  "approach": "one sentence: normalized vs dimensional and why",
-  "summary": "Markdown message to the user (5-12 lines): what you built, the key decisions, and anything they should look at",
-  "tables": [{"name":"physical_name",${medallion ? `"layer":"bronze|silver|gold","schema":"bronze|silver|gold",` : `"schema":"schema or null",`}"role":"entity|fact|dimension|bridge|reference|staging|associative","definition":"...","source":"LogicalEntityName or null if new","options":{"partitionBy":"col"},"columns":[{"name":"...","type":"physical type for ${target.name}","nullable":false,"pk":false,"unique":false,"default":null,"definition":"...","source":"LogicalEntity.LogicalAttribute or null if new"}],"keys":[{"name":"physical name","kind":"ak|ie|check","columns":["physical_col"],"expression":"for check only","source":"LogicalEntity.LogicalKeyName or null if new"}]}],
-  "relationships": [{"parent":"physical_parent","child":"physical_child","identifying":false,"cardinality":"zero-or-more","parentOptional":false,"columns":[["parent_col","child_col"]]}],
-  "decisions": [{"object":"table or table.column","title":"short decision","rationale":"why, 1-2 sentences","practice":"practice title or null"}],
-  "findings": [{"object":"table or table.column","severity":"info|warning|critical","message":"open question or risk for the user","suggestion":"..."}]${medallion ? `,
-  "transformations": [{"name":"short name","from":"source|bronze|silver","to":"bronze|silver|gold","target":"layer.table","sources":["layer.table"],"sourceSystem":"upstream system, source -> bronze only","loadPattern":"append|overwrite|merge|scd2|incremental","logic":"Markdown: filters, joins, dedupe, conformance, key generation, data quality","columns":[{"column":"target_col","expression":"Spark SQL expression over the sources"}]}]` : ""}
-}
-Every column must be listed (including foreign key columns). If you set partitionBy on a PostgreSQL table, add the partition column to its primary key and to every unique key (PostgreSQL refuses the table otherwise). Give every key and index a name that is unique across the whole model. Carry logical alternate keys (AK), indexes (IE) and table checks into "keys" using physical column names, adapting them to what ${target.name} supports, and add indexes your practices call for. Column-level allowed values and checks are copied from the source attribute automatically. Record 6-25 decisions covering the important choices (type mappings with precision implications, keys, naming changes, SCD, partitioning, denormalization). Only add findings for genuine open questions.${medallion ? " Bronze tables have no relationships. Relationships stay within one layer (silver entity relationships, gold fact -> dimension). Keep the summary focused on the layer design and the key transformations." : ""}`;
-
-    // Report progress while the architect writes: count the tables it has started so far.
-    let lastCount = -1;
-    const onProgress = (soFar: string) => {
-      const n = (soFar.match(/"role"\s*:/g) ?? []).length;
-      if (n === lastCount) return;
-      lastCount = n;
-      const msg = n ? `Drafted ${n} table${n === 1 ? "" : "s"} so far` : "Planning the design";
-      void db.update(diagramsTable).set({ statusMessage: msg }).where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting"))).catch(() => {});
-    };
-    const text = await complete({ system, prompt, maxOutputTokens: medallion ? 64000 : 32000, onProgress, abortSignal: ctl.signal });
-    checkCancelled();
-    const parsed = extractJson<ConversionResult>(text);
-    if (!parsed?.tables?.length) {
-      log.warn({ preview: text.slice(0, 400) }, "Architect returned no usable tables");
-      throw new Error("The architect did not return a usable model. Try again or pick a different model in Settings.");
-    }
-
-    const logicalByName = new Map(logical.entities.map((e) => [e.name.toLowerCase(), e]));
-    const tables: GraphTableSpec[] = parsed.tables.map((t) => {
-      const src = t.source ? logicalByName.get(t.source.toLowerCase()) : undefined;
-      const options = stringOptions(t.options);
-      const layer = medallion ? (asLayer((t as { layer?: string }).layer) ?? asLayer(options.layer) ?? asLayer(t.schema)) : null;
-      if (layer) options.layer = layer;
-      return {
-        name: t.name,
-        schemaName: t.schema ?? layer ?? null,
-        definition: t.definition ?? "",
-        role: ROLES.includes(t.role ?? "") ? t.role : "entity",
-        options,
-        sourceEntityId: src?.id ?? null,
-        columns: (t.columns ?? []).map((c) => {
-          let sourceAttributeId: number | null = null;
-          if (c.source) {
-            const [en, an] = c.source.split(".");
-            const se = en ? logicalByName.get(en.toLowerCase()) : undefined;
-            const sa = se && an ? logical.attributes.find((a) => a.entityId === se.id && a.name.toLowerCase() === an.toLowerCase()) : undefined;
-            sourceAttributeId = sa?.id ?? null;
-          }
-          const sa = sourceAttributeId ? logical.attributes.find((a) => a.id === sourceAttributeId) : undefined;
-          return {
-            name: c.name,
-            dataType: c.type,
-            nullable: c.nullable ?? !c.pk,
-            isPrimaryKey: !!c.pk,
-            isUnique: !!c.unique,
-            defaultValue: c.default ?? null,
-            definition: c.definition ?? "",
-            sourceAttributeId,
-            checkExpression: sa?.checkExpression ?? null,
-            allowedValues: sa?.allowedValues ?? [],
-            domainId: sa?.domainId ?? null,
-          };
-        }),
-        constraints: (t.keys ?? [])
-          .filter((k) => ["ak", "ie", "check"].includes(k.kind ?? ""))
-          .map((k) => ({
-            name: k.name ?? null,
-            kind: k.kind as "ak" | "ie" | "check",
-            columns: k.columns ?? [],
-            expression: k.expression ?? null,
-            sourceConstraintId: resolveSource(logical, k.source).constraintId,
-          })),
-      };
-    });
-    const qn = (name: string) => {
-      const t = tables.find((x) => x.name.toLowerCase() === name.toLowerCase() || `${x.schemaName}.${x.name}`.toLowerCase() === name.toLowerCase());
-      return t ? (t.schemaName ? `${t.schemaName}.${t.name}` : t.name) : name;
-    };
-    const rels: GraphRelSpec[] = (parsed.relationships ?? []).map((r) => ({
-      name: null,
-      parentTable: qn(r.parent),
-      childTable: qn(r.child),
-      parentColumns: (r.columns ?? []).map((c) => c[0]),
-      childColumns: (r.columns ?? []).map((c) => c[1]),
-      identifying: r.identifying,
-      cardinality: CARDS.includes(r.cardinality ?? "") ? r.cardinality : "zero-or-more",
-      parentOptional: r.parentOptional,
-    }));
-
-    const layout = medallion ? medallionPositions(tables, rels) : null;
-    checkCancelled();
-    const res = await persistGraph(physicalDiagramId, tables, rels, layout?.main);
-    const g = await loadDiagramGraph(physicalDiagramId);
-    let transformCount = 0;
-    if (medallion && layout) {
-      // persistGraph inserts in table order, so entity ids follow the same order as the specs
-      const ordered = [...g.entities].sort((a, b) => a.id - b.id);
-      const byEntity = new Map<number, { x: number; y: number }>();
-      ordered.forEach((e, i) => {
-        const p = layout.perLayer.get(i);
-        if (p) byEntity.set(e.id, p);
-      });
-      await createLayerSubmodels(physicalDiagramId, g.entities, byEntity);
-      const warn: string[] = [];
-      const rows = (parsed.transformations ?? [])
-        .filter((t) => t && typeof t === "object")
-        .map((t) => resolveAiTransformation(t, (ref) => findEntity(g, ref), warn));
-      await insertTransformations(physicalDiagramId, rows);
-      transformCount = rows.length;
-      res.warnings.push(...warn);
-    }
-    await copySubmodels(logicalDiagramId, physicalDiagramId, g.entities);
-    await saveDecisions(physicalDiagramId, g, parsed.decisions);
-    await saveArchitectFindings(physicalDiagramId, g, parsed.findings);
-    const summary =
-      (parsed.summary ?? `I converted the logical model into ${res.entityCount} tables for ${target.name}.`) +
-      (parsed.approach ? `\n\n**Approach:** ${parsed.approach}` : "") +
-      (res.warnings.length ? `\n\n_Notes: ${res.warnings.slice(0, 5).join("; ")}_` : "");
-    await addMessage(physicalDiagramId, "assistant", summary, [
-      `Created ${res.entityCount} tables and ${res.relationshipCount} relationships`,
-      `Recorded ${(parsed.decisions ?? []).length} design decisions`,
-      ...(medallion ? [`Recorded ${transformCount} layer-to-layer transformations`] : []),
-    ]);
-    const [finished] = await db
-      .update(diagramsTable)
-      .set({ status: "ready", statusMessage: null, lastSyncedAt: new Date() })
-      .where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting")))
-      .returning();
-    if (!finished) {
-      // cancelled while the result was being saved: leave the diagram empty, as cancelled
-      await db.delete(entitiesTable).where(eq(entitiesTable.diagramId, physicalDiagramId));
-      await db.delete(submodelsTable).where(eq(submodelsTable.diagramId, physicalDiagramId));
-      await db.delete(transformationsTable).where(eq(transformationsTable.diagramId, physicalDiagramId));
-      return;
-    }
-    // compare only runs on ready diagrams, so link constraints the architect left without a source afterwards
-    await relinkConstraints(physicalDiagramId);
-    await runLint((await getDiagramRow(physicalDiagramId))!, target.family);
-    log.info({ tables: res.entityCount }, "Conversion complete");
-  } catch (err) {
-    if (ctl.signal.aborted) {
-      log.info("Conversion cancelled by the user");
-      return;
-    }
-    const { describeAiError } = await import("./ai");
-    const message = describeAiError(err);
-    log.error({ err }, "Conversion failed");
-    await db
-      .update(diagramsTable)
-      .set({ status: "failed", statusMessage: message })
-      .where(and(eq(diagramsTable.id, physicalDiagramId), eq(diagramsTable.status, "converting")));
-  } finally {
-    if (runningConversions.get(physicalDiagramId) === ctl) runningConversions.delete(physicalDiagramId);
-  }
-}
-
 /** Recreate the logical diagram's submodels on the physical diagram, mapping tables via sourceEntityId. */
-async function copySubmodels(logicalDiagramId: number, physicalDiagramId: number, physicalEntities: EntityRow[]) {
+export async function copySubmodels(logicalDiagramId: number, physicalDiagramId: number, physicalEntities: EntityRow[]) {
   const subs = await listSubmodels(logicalDiagramId);
   const newId = new Map<number, number>();
   // parents before children so each child can point at its copied parent
@@ -945,7 +734,7 @@ async function copySubmodels(logicalDiagramId: number, physicalDiagramId: number
 
 type ChatResult = { reply?: string; operations?: AiOp[]; decisions?: AiDecision[]; findings?: AiFinding[] };
 
-async function contextFor(d: DiagramRow) {
+export async function contextFor(d: DiagramRow) {
   if (!d.targetId) return null;
   const target = await loadTarget(d.targetId);
   if (!target) return null;
@@ -966,17 +755,34 @@ ${task}
 ${pack}`;
 }
 
-async function logicalSystem() {
+export async function logicalSystem() {
   return logicalArchitectSystem(
     `You are the Kimball logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it from the model's sources and demand, and the platform architects implement it physically. Ground recommendations in your practices below (cite them by title in decisions). Use platform-neutral logical types only. Be concise and use Markdown. Respond with a single JSON object only.`,
   );
 }
+
+/** The tables a message is about: the selection, and tables named in the message (longest names first). */
+export function tablesInFocus(g: Graph, content: string, focusEntityIds: number[]): Set<number> {
+  const ids = new Set(focusEntityIds.filter((id) => g.entities.some((e) => e.id === id)));
+  const text = content.toLowerCase();
+  const words = new Set(text.split(/[^a-z0-9_]+/).filter(Boolean));
+  for (const e of g.entities) {
+    const n = e.name.toLowerCase();
+    if (n.length < 3) continue;
+    if (words.has(n) || (/[^a-z0-9_]/.test(n) && text.includes(n)) || (e.schemaName && text.includes(`${e.schemaName}.${n}`.toLowerCase()))) ids.add(e.id);
+  }
+  return ids;
+}
+
+/** A failure the user sees in the conversation instead of a broken reply. */
+export class ChatIncompleteError extends Error {}
 
 export async function chat(diagramId: number, content: string, focusEntityIds: number[]) {
   const d = (await getDiagramRow(diagramId))!;
   const ctx = await contextFor(d);
   const userMsg = await addMessage(diagramId, "user", content);
   const g = await loadDiagramGraph(diagramId);
+  const limits = await requestLimits();
   const history = (
     await db
       .select()
@@ -987,79 +793,176 @@ export async function chat(diagramId: number, content: string, focusEntityIds: n
   )
     .reverse()
     .filter((m) => m.id !== userMsg.id);
-  const decisions = await db
-    .select()
-    .from(decisionsTable)
-    .where(eq(decisionsTable.diagramId, diagramId))
-    .orderBy(desc(decisionsTable.id))
-    .limit(40);
+  // the conversation, newest kept whole, older messages shortened to fit
+  const histBudget = Math.round(limits.input * 0.1);
+  const histLines: string[] = [];
+  let used = 0;
+  for (const m of [...history].reverse()) {
+    let t = `[${m.role}] ${m.content}`;
+    if (used + estimateTokens(t) > histBudget) t = `[${m.role}] ${m.content.slice(0, 300)}${m.content.length > 300 ? "…" : ""}`;
+    if (used + estimateTokens(t) > histBudget) break;
+    used += estimateTokens(t);
+    histLines.unshift(t);
+  }
+  const digest = await decisionDigest(diagramId, Math.round(limits.input * 0.1));
+  const ix = new GraphIndex(g);
+  const focusIds = tablesInFocus(g, content, focusEntityIds);
   const focus = g.entities.filter((e) => focusEntityIds.includes(e.id));
-  const design = await designChatContext(d);
-
   const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem();
-  const prompt = `CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
-${describeGraph(g)}
-${await transformationContext(d, g)}${design ? `
+
+  const build = async (mode: "full" | "focused" | "short") => {
+    const focused = mode !== "full";
+    const design = await designChatContext(d, focused ? focusIds : undefined);
+    const modelText = focused
+      ? `${await modelSummary(diagramId, g, Math.round(limits.input * 0.15), ix)}
+
+TABLES IN FOCUS (full detail: the selection and the tables this message names):
+${focusIds.size ? describeGraph(ix.sub(focusIds)) : "(none: use a lookup for any table you need)"}`
+      : describeGraph(g);
+    const prompt = `CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
+${modelText}
+${focused ? "" : await transformationContext(d, g)}${design ? `
 ${design.prompt}
 ` : ""}
-${decisions.length ? `DECISIONS YOU RECORDED EARLIER:\n${decisions.map((x) => `- ${x.objectName}: ${x.title}`).join("\n")}\n` : ""}
+${digest}
 CONVERSATION SO FAR:
-${history.map((m) => `[${m.role}] ${m.content}`).join("\n\n") || "(none)"}
+${histLines.join("\n\n") || "(none)"}
 ${focus.length === 1 ? `\nThe user currently has table ${focus[0]!.name} selected.` : focus.length > 1 ? `\nThe user selected these tables together; treat them as the focus of this message (e.g. "these" or "them" means this set): ${focus.map((e) => e.name).join(", ")}.` : ""}
 
 USER: ${content}
 
 ${opsSpecFor(d)}
-
+${focused ? `\n${LOOKUP_SPEC}\n` : ""}
 Return JSON:
 {"reply":"Markdown answer to the user","operations":[...],"decisions":[{"object":"table.column","title":"...","rationale":"...","practice":"... or null"}],"findings":[{"object":"...","severity":"info|warning|critical","message":"...","suggestion":"..."}]}
-Only include operations when the user asked for a change (or clearly agreed to your proposal). Add decisions for changes you make.`;
+Only include operations when the user asked for a change (or clearly agreed to your proposal). Add decisions for changes you make.${mode === "short" ? `
+Your previous reply to this was too long and was cut off. Keep the reply short. If the change needs very many operations, do a complete first part (at most 40 operations) and say plainly in the reply what is left so the user can ask for it next.` : ""}`;
+    return { prompt, design };
+  };
 
-  const text = await complete({ system, prompt, maxOutputTokens: 16000 });
-  const parsed = extractJson<ChatResult>(text) ?? { reply: text };
+  const fits = estimateTokens(describeGraph(g)) < limits.input * 0.45;
+  const modes: ("full" | "focused" | "short")[] = fits ? ["full", "focused", "short"] : ["focused", "short"];
+  let parsed: ChatResult | null = null;
+  let design: Awaited<ReturnType<typeof designChatContext>> = null;
+  let lastErr: unknown = null;
+  for (const mode of modes) {
+    const b = await build(mode);
+    try {
+      const r = await askWithLookup<ChatResult>({
+        system,
+        prompt: b.prompt,
+        maxOutputTokens: Math.min(limits.output, 16000),
+        lookup: (req) => answerLookup(ix, describeGraph, req, Math.round(limits.input * 0.2)),
+      });
+      parsed = r.value;
+      design = b.design;
+      break;
+    } catch (err) {
+      if (!(err instanceof IncompleteReplyError)) throw err;
+      lastErr = err;
+      logger.warn({ diagramId, mode, reason: err.reason }, "chat reply incomplete; retrying smaller");
+    }
+  }
+  if (!parsed) {
+    // nothing partial is applied or shown
+    const why = lastErr instanceof IncompleteReplyError && lastErr.reason === "unparseable" ? "its reply could not be read" : "its reply was cut off every time, even in smaller parts";
+    const error = `The architect could not finish this request: ${why}. Nothing was changed. Try asking for a smaller part of the change.`;
+    const assistant = await addMessage(diagramId, "assistant", `_${error}_`);
+    return { messages: [userMsg, assistant], changes: [] as ChangeRow[], error };
+  }
   // Edits the user asked for in chat are their own manual changes (recorded on logical diagrams).
-  const { changes, errors, notes } = await asManual(() => applyOperations(diagramId, parsed.operations ?? [], { design: design?.resolver ?? null }));
+  const { changes, errors, notes } = await asManual(() => applyOperations(diagramId, parsed!.operations ?? [], { design: design?.resolver ?? null }));
   if (design) await syncLineageFindings(d.modelId);
   const g2 = await loadDiagramGraph(diagramId);
   await saveDecisions(diagramId, g2, parsed.decisions);
   await saveArchitectFindings(diagramId, g2, parsed.findings);
   if (changes.length || notes.length) await runLint((await getDiagramRow(diagramId))!, ctx?.target.family ?? null);
   const reply =
-    (parsed.reply ?? "Done.") + (errors.length ? `\n\n_Some changes could not be applied: ${errors.join("; ")}_` : "");
+    (typeof parsed.reply === "string" && parsed.reply.trim() ? parsed.reply : "Done.") + (errors.length ? `\n\n_Some changes could not be applied: ${errors.join("; ")}_` : "");
   const assistant = await addMessage(diagramId, "assistant", reply, [...changes.map((c) => c.summary), ...notes]);
-  return { messages: [userMsg, assistant], changes };
+  return { messages: [userMsg, assistant], changes, error: null as string | null };
 }
 
 // ---------------- live review ----------------
 
 type ReviewResult = { reply?: string | null; findings?: AiFinding[]; resolved?: string[] };
 
-export async function review(diagramId: number) {
+/** The tables a set of changes touched (by id, or by the object name). */
+function changedTables(g: Graph, rows: ChangeRow[]): Set<number> {
+  const ix = new GraphIndex(g);
+  const ids = new Set<number>();
+  const attrEntity = new Map(g.attributes.map((a) => [a.id, a.entityId]));
+  for (const c of rows) {
+    if (c.objectType === "entity" && c.objectId && ix.byId.has(c.objectId)) ids.add(c.objectId);
+    else if (c.objectType === "attribute" && c.objectId && attrEntity.has(c.objectId)) ids.add(attrEntity.get(c.objectId)!);
+    else if (c.objectType === "relationship") {
+      const r = g.relationships.find((x) => x.id === c.objectId);
+      if (r) (ids.add(r.parentEntityId), ids.add(r.childEntityId));
+    }
+    const name = c.objectName.split(/[.→ ]/)[0] ?? "";
+    const e = name ? ix.find(name) : null;
+    if (e) ids.add(e.id);
+    for (const k of ["entityId", "parentEntityId", "childEntityId"]) {
+      for (const side of [c.before, c.after] as Record<string, unknown>[]) {
+        const v = side?.[k];
+        if (typeof v === "number" && ix.byId.has(v)) ids.add(v);
+      }
+    }
+  }
+  return ids;
+}
+
+export async function review(diagramId: number): Promise<{ messages: Awaited<ReturnType<typeof addMessage>>[]; changes: ChangeRow[]; error?: string | null }> {
   const d = (await getDiagramRow(diagramId))!;
   const pending = await unreviewedUserChanges(diagramId);
   if (!pending.length) return { messages: [], changes: [] as ChangeRow[] };
-  await markChangesReviewed(pending.map((c) => c.id));
   const ctx = await contextFor(d);
   const g = await loadDiagramGraph(diagramId);
-  const summaries = pending.filter((c) => !c.undone).map((c) => c.summary);
-  if (!summaries.length) return { messages: [], changes: [] as ChangeRow[] };
-
+  const live = pending.filter((c) => !c.undone);
+  const summaries = live.map((c) => c.summary);
+  if (!summaries.length) {
+    await markChangesReviewed(pending.map((c) => c.id));
+    return { messages: [], changes: [] as ChangeRow[] };
+  }
+  const limits = await requestLimits();
+  const ix = new GraphIndex(g);
+  const touched = changedTables(g, live);
   const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem();
-  const prompt = `The user just edited the model directly in the diagram. Their edits:
+  const fits = estimateTokens(describeGraph(g)) < limits.input * 0.45;
+  const build = async (focused: boolean) => `The user just edited the model directly in the diagram. Their edits:
 ${summaries.map((s) => `- ${s}`).join("\n")}
 
 CURRENT MODEL (${d.kind}${d.architecture === "medallion" ? ", medallion" : ""}):
-${describeGraph(g)}
-${await transformationContext(d, g)}
+${focused ? `${await modelSummary(diagramId, g, Math.round(limits.input * 0.15), ix)}
+
+TABLES THE EDITS TOUCHED (full detail, with the tables they relate to):
+${touched.size ? describeGraph(ix.sub(touched)) : "(the edited tables no longer exist)"}` : describeGraph(g)}
+${focused ? "" : await transformationContext(d, g)}
+${await decisionDigest(diagramId, Math.round(limits.input * 0.08))}
 Review ONLY these edits against the best practices. If an edit is fine, stay silent about it.${d.architecture === "medallion" ? `
 This is a medallion model: for every edit, also check what it means for the transformations and the other layers ("Changes ripple through the layers"). If an edit needs follow-up elsewhere (e.g. a new bronze column that silver and gold do not carry yet, a renamed column that a mapping still uses), say exactly what should change in each layer and add one finding per follow-up on the object that needs it, with the change as the suggestion, so the user can resolve it.` : ""} If an edit is questionable (wrong type for the data, lost precision, naming convention break, missing key/index, nullability that contradicts the relationship, Kimball violation), push back briefly: say what concerns you, why, and propose the alternative as a question. Do NOT change the model yourself.
-
+${focused ? `\n${LOOKUP_SPEC}\n` : ""}
 Return JSON:
 {"reply": "short Markdown message to the user, or null if every edit is fine", "findings":[{"object":"table.column","severity":"info|warning|critical","message":"...","suggestion":"..."}]}`;
 
-  const text = await complete({ system, prompt, maxOutputTokens: 4000 });
-  const parsed = extractJson<ReviewResult>(text);
-  if (!parsed) return { messages: [], changes: [] as ChangeRow[] };
+  let parsed: ReviewResult | null = null;
+  let lastErr: unknown = null;
+  for (const focused of fits ? [false, true] : [true]) {
+    try {
+      parsed = (await askWithLookup<ReviewResult>({ system, prompt: await build(focused), maxOutputTokens: Math.min(limits.output, 8000), lookup: (req) => answerLookup(ix, describeGraph, req, Math.round(limits.input * 0.2)) })).value;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (!(err instanceof IncompleteReplyError)) break;
+    }
+  }
+  if (!parsed) {
+    // the edits stay unreviewed so the next review picks them up; the user is told
+    const error = `The architect could not review your last edit${summaries.length === 1 ? "" : "s"}: ${describeAiError(lastErr)}`;
+    logger.warn({ err: lastErr, diagramId }, "live review failed");
+    return { messages: [], changes: [] as ChangeRow[], error };
+  }
+  await markChangesReviewed(pending.map((c) => c.id));
   await saveArchitectFindings(diagramId, g, parsed.findings);
   const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "";
   if (!reply || /^(null|none|ok)$/i.test(reply)) return { messages: [], changes: [] as ChangeRow[] };

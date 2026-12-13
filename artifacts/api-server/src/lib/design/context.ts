@@ -12,10 +12,10 @@ export const LINEAGE_OPS = `This logical model was designed from source files an
 Every new column must say where it comes from. Use only handles from the data block.`;
 
 /** The current target with its lineage in handle form. */
-export async function designForPrompt(diagramId: number) {
+export async function designForPrompt(diagramId: number, onlyIds?: Set<number>) {
   const g = await loadDiagramGraph(diagramId);
   const out: string[] = [];
-  for (const e of g.entities) {
+  for (const e of onlyIds ? g.entities.filter((x) => onlyIds.has(x.id)) : g.entities) {
     const o = stringOptions(e.options);
     out.push(`TABLE ${e.name} [${e.role}${o.grain ? `; grain=${o.grain}` : ""}${o.history ? `; history=${o.history}` : ""}] ${lineageForPrompt(e.lineage)}`);
     for (const a of g.attributes.filter((x) => x.entityId === e.id).sort((x, y) => x.ordinal - y.ordinal)) {
@@ -23,23 +23,33 @@ export async function designForPrompt(diagramId: number) {
     }
   }
   const names = new Map(g.entities.map((e) => [e.id, e.name]));
-  for (const r of g.relationships) out.push(`REL ${names.get(r.parentEntityId)} -> ${names.get(r.childEntityId)}`);
+  for (const r of onlyIds ? g.relationships.filter((x) => onlyIds.has(x.childEntityId) || onlyIds.has(x.parentEntityId)) : g.relationships) out.push(`REL ${names.get(r.parentEntityId)} -> ${names.get(r.childEntityId)}`);
   return out.join("\n") || "(empty)";
 }
 
 /** For chat on a logical diagram that holds a design: extra prompt context and the handle resolver. */
-export async function designChatContext(d: DiagramRow): Promise<{ prompt: string; resolver: Resolver } | null> {
+export async function designChatContext(d: DiagramRow, focus?: Set<number>): Promise<{ prompt: string; resolver: Resolver } | null> {
   if (d.kind !== "logical") return null;
   const [row] = await db.select().from(designsTable).where(and(eq(designsTable.diagramId, d.id), isNotNull(designsTable.designedAt)));
   if (!row) return null;
   const inp = await loadDesignInputs(d.modelId);
+  let only: { tables: Set<number>; items: Set<number> } | undefined;
+  if (focus) {
+    const g = await loadDiagramGraph(d.id);
+    const ents = g.entities.filter((e) => focus.has(e.id));
+    const attrs = g.attributes.filter((a) => focus.has(a.entityId));
+    only = {
+      tables: new Set(ents.flatMap((e) => e.lineage?.sourceTableIds ?? [])),
+      items: new Set([...ents.flatMap((e) => e.lineage?.demandItemIds ?? []), ...attrs.flatMap((a) => a.lineage?.demandItemIds ?? [])]),
+    };
+  }
   const prompt = `${DATA_RULE}
 
-TARGET WITH SOURCES (field handles F<id>, demand items D<id>):
-${await designForPrompt(d.id)}
+TARGET WITH SOURCES (field handles F<id>, demand items D<id>)${focus ? " — only the tables in focus; the rest of the model is in the summary" : ""}:
+${await designForPrompt(d.id, focus)}
 
 <<<DATA
-${dataBlock(inp)}
+${dataBlock(inp, only)}
 DATA>>>
 
 ${LINEAGE_OPS}`;

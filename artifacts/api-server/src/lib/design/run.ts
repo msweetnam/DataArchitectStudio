@@ -19,7 +19,7 @@ import { complete, extractJson, isConfigured, loadAiSettings, describeAiError } 
 import { applyOperations, addMessage, logicalArchitectSystem, saveDecisions, saveArchitectFindings, type AiOp, type AiDecision, type AiFinding } from "../architect";
 import { loadDiagramGraph, deleteEntity, notManual } from "../modelStore";
 import { manualPrompt, protectManual, replayManual } from "./manual";
-import { autoLayout } from "../persist";
+import { autoLayout, setPositions } from "../persist";
 import { runLint } from "../lint";
 import { logger } from "../logger";
 import { loadDesignInputs, dataBlock, Resolver, fieldHandleList, q, type AiTableLineage, type AiColumnLineage, type DesignInputs } from "./data";
@@ -60,14 +60,14 @@ const ROLES = ["fact", "dimension", "bridge", "reference", "entity", "associativ
 
 
 /** The Kimball logical architect (persona and practices editable in Settings) with the design task. */
-function system() {
+export function system() {
   return logicalArchitectSystem(`You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what reports and analyses use). Apply Kimball dimensional modeling as your practices below describe: business processes, facts with an explicitly stated grain, measures, conformed dimensions shared across facts, surrogate keys, and a stated history approach (SCD type 1 or 2) per dimension. Keep reference data normalized where no analysis needs it. Use platform-neutral logical types: Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID.
 Where sources overlap (the same thing held in two files) or demand can be read more than one way (the same measure calculated two ways), make the call you think right and carry on without asking. Record every such call as an assumption.
 ${DATA_RULE}
 Respond with a single JSON object only.`);
 }
 
-const RESULT_SPEC = `Return JSON:
+export const RESULT_SPEC = `Return JSON:
 {
   "summary": "Markdown for the user, 5-12 lines: the processes, facts and grains, conformed dimensions, the main assumptions",
   "processes": [{"name":"business process","grain":"one row per ...","fact":"fact table name","description":"..."}],
@@ -92,11 +92,7 @@ Rules:
 
 // ---------------- running state ----------------
 
-const running = new Map<number, AbortController>();
-
-class Cancelled extends Error {}
-
-async function ensureDesign(modelId: number) {
+export async function ensureDesign(modelId: number) {
   const d = await logicalDiagramOf(modelId);
   const diagram = d ?? (await db.insert(diagramsTable).values({ modelId, kind: "logical", name: "Logical Model" }).returning())[0]!;
   const [row] = await db.insert(designsTable).values({ modelId, diagramId: diagram.id }).onConflictDoNothing().returning();
@@ -105,13 +101,13 @@ async function ensureDesign(modelId: number) {
   return { design: { ...design, diagramId: diagram.id }, diagram };
 }
 
-async function setStatus(modelId: number, status: string, statusMessage: string | null, onlyIf?: string) {
+export async function setStatus(modelId: number, status: string, statusMessage: string | null, onlyIf?: string) {
   const where = onlyIf ? and(eq(designsTable.modelId, modelId), eq(designsTable.status, onlyIf)) : eq(designsTable.modelId, modelId);
   const rows = await db.update(designsTable).set({ status, statusMessage }).where(where).returning({ id: designsTable.id });
   return rows.length > 0;
 }
 
-const BUSY = ["designing", "revising", "proposing"];
+export const BUSY = ["designing", "revising", "proposing"];
 
 /** Start a design in the background. A logical diagram that already has tables is only replaced when the user says so. */
 export async function startDesign(modelId: number, opts: { instructions?: string; replace?: boolean; update?: boolean } = {}) {
@@ -130,81 +126,17 @@ export async function startDesign(modelId: number, opts: { instructions?: string
   }
   if (g.entities.length && !opts.replace) throw new DesignError(409, `The logical model already has ${g.entities.length} tables. Confirm that the design should replace them.`);
   await setStatus(modelId, "designing", "Reading the sources and demand");
-  void runDesign(modelId, opts).catch((err) => logger.error({ err, modelId }, "design run crashed"));
+  const { startDesignJob } = await import("./jobs");
+  return startDesignJob(modelId, diagram.id, opts.instructions ?? "");
 }
 
+/** Stop the architect: finished steps are kept and pulled together. */
 export async function cancelDesign(modelId: number): Promise<boolean> {
-  const ctl = running.get(modelId);
   const [row] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
   if (!row || !BUSY.includes(row.status)) return false;
-  const back = row.designedAt ? "ready" : "cancelled";
-  await setStatus(modelId, back, "You cancelled the architect.");
-  ctl?.abort(new Cancelled());
-  running.delete(modelId);
+  const { stopDesignJobs } = await import("./jobs");
+  if (!(await stopDesignJobs(modelId))) await setStatus(modelId, row.designedAt ? "ready" : "cancelled", "You cancelled the architect.");
   return true;
-}
-
-/** Ask the AI with progress reporting and cancel support. */
-async function ask(modelId: number, busy: string, prompt: string, maxOutputTokens: number, progress: (soFar: string) => string | null) {
-  const ctl = new AbortController();
-  running.set(modelId, ctl);
-  let last = "";
-  try {
-    const text = await complete({
-      system: await system(),
-      prompt,
-      maxOutputTokens,
-      abortSignal: ctl.signal,
-      onProgress: (soFar) => {
-        const msg = progress(soFar);
-        if (msg && msg !== last) {
-          last = msg;
-          void setStatus(modelId, busy, msg, busy).catch(() => {});
-        }
-      },
-    });
-    if (ctl.signal.aborted) throw new Cancelled();
-    return text;
-  } catch (err) {
-    if (ctl.signal.aborted) throw new Cancelled();
-    throw err;
-  } finally {
-    if (running.get(modelId) === ctl) running.delete(modelId);
-  }
-}
-
-const countTables = (soFar: string) => {
-  const n = (soFar.match(/"lineage"\s*:/g) ?? []).length;
-  return n ? `Drafted ${n} table${n === 1 ? "" : "s"} so far` : "Planning the business processes";
-};
-
-export async function runDesign(modelId: number, opts: { instructions?: string; replace?: boolean } = {}) {
-  const log = logger.child({ modelId });
-  try {
-    const inp = await loadDesignInputs(modelId);
-    const prompt = `Design the logical target model from ALL of these sources and ALL of this demand together.
-${opts.instructions ? `\nThe user adds (their own words, follow them where they concern the design):\n${q(opts.instructions, 2000)}\n` : ""}
-${await manualPrompt(modelId)}
-<<<DATA
-${dataBlock(inp)}
-DATA>>>
-
-${RESULT_SPEC}`;
-    const text = await ask(modelId, "designing", prompt, 64000, countTables);
-    const parsed = extractJson<DesignResult>(text);
-    if (!parsed?.tables?.length) {
-      log.warn({ preview: text.slice(0, 300) }, "design returned no tables");
-      throw new Error("The architect did not return a usable design. Try again.");
-    }
-    const [row] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
-    if (row?.status !== "designing") return; // cancelled meanwhile
-    await applyDesign(modelId, parsed, { replace: true });
-    log.info({ tables: parsed.tables.length }, "design complete");
-  } catch (err) {
-    if (err instanceof Cancelled) return;
-    log.error({ err }, "design failed");
-    await setStatus(modelId, "failed", describeAiError(err), "designing");
-  }
 }
 
 // ---------------- applying a design ----------------
@@ -298,7 +230,7 @@ async function layout(diagramId: number) {
   const byId = new Map(g.entities.map((e) => [e.id, e.name]));
   const rels = g.relationships.map((r) => ({ name: null, parentTable: byId.get(r.parentEntityId)!, childTable: byId.get(r.childEntityId)!, parentColumns: [], childColumns: [] }));
   const pos = autoLayout(specs, rels);
-  for (const [i, e] of g.entities.entries()) await db.update(entitiesTable).set(pos[i]!).where(eq(entitiesTable.id, e.id));
+  await setPositions(g.entities.map((e, i) => ({ id: e.id, ...pos[i]! })));
 }
 
 /**
@@ -347,7 +279,7 @@ export async function applyDesign(modelId: number, result: DesignResult, opts: {
 
 // ---------------- the design as the architect sees it later ----------------
 
-const REVISE_SPEC = `Return JSON:
+export const REVISE_SPEC = `Return JSON:
 {"reply":"Markdown for the user: what you changed and why",
  "operations":[...operations...],
  "assumptions":[{"kind":"merge|interpretation|other","title":"...","reason":"...","tables":["..."],"items":["D4"],"sources":["T1"]}],
@@ -378,7 +310,10 @@ export async function reviseAssumption(assumptionId: number, instead: string | n
   return {
     modelId: a.modelId,
     diagram,
-    run: () => runRevision(a.modelId, diagram, a, instead),
+    run: async () => {
+      const { startRevisionJob } = await import("./jobs");
+      await startRevisionJob(a.modelId, diagram.id, a.id, instead);
+    },
     /** Apply a revision already worked out (the AI's answer, or a fixed one in tests) through the same path. */
     apply: (parsed: RevisionResult) => applyRevision(a.modelId, diagram, a, instead, parsed),
   };
@@ -386,49 +321,8 @@ export async function reviseAssumption(assumptionId: number, instead: string | n
 
 export type RevisionResult = { reply?: string; operations?: AiOp[]; assumptions?: DesignAssumption[]; left_out?: DesignResult["left_out"] };
 
-async function runRevision(modelId: number, diagram: DiagramRow, a: typeof designAssumptionsTable.$inferSelect, instead: string | null) {
-  const log = logger.child({ modelId, assumptionId: a.id });
-  try {
-    const inp = await loadDesignInputs(modelId);
-    const g = await loadDiagramGraph(diagram.id);
-    const shaped = g.entities.filter((e) => a.affects.entityIds.includes(e.id)).map((e) => e.name);
-    const prompt = `You designed the target below. The user ${instead ? "wants a different assumption" : "reversed one of your assumptions"}.
-
-ASSUMPTION (${a.kind}): ${q(a.title, 400)}
-Why you made it: ${q(a.reason, 600)}
-Tables it shaped: ${shaped.join(", ") || "(none recorded)"}
-Demand items it concerns: ${a.affects.demandItemIds.map((x) => `D${x}`).join(", ") || "-"}
-Sources it concerns: ${a.affects.sourceTableIds.map((x) => `T${x}`).join(", ") || "-"}
-${instead ? `The user says to assume instead (their words):\n${q(instead, 2000)}` : "Do the opposite of this assumption: for a merge, keep the sources apart as separate target tables; for an interpretation, take the other reading; for a left-out item, serve it."}
-
-Change the target to match, keeping everything else.
-
-CURRENT TARGET (field handles F<id>, items D<id>):
-${await designForPrompt(diagram.id)}
-${await manualPrompt(modelId)}
-<<<DATA
-${dataBlock(inp)}
-DATA>>>
-
-${REVISE_SPEC}`;
-    const text = await ask(modelId, "revising", prompt, 32000, (s) => {
-      const n = (s.match(/"op"\s*:/g) ?? []).length;
-      return n ? `Prepared ${n} change${n === 1 ? "" : "s"}` : "Working out what the change affects";
-    });
-    const parsed = extractJson<RevisionResult>(text);
-    if (!parsed) throw new Error("The architect did not return a usable change. Try again.");
-    const [row] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
-    if (row?.status !== "revising") return;
-    await applyRevision(modelId, diagram, a, instead, parsed);
-  } catch (err) {
-    if (err instanceof Cancelled) return;
-    log.error({ err }, "revision failed");
-    await setStatus(modelId, "ready", `The change failed: ${describeAiError(err)}`, "revising");
-  }
-}
-
 /** Write a revision into the model: the architect's operations, then the user's locked changes win where they disagree. */
-async function applyRevision(modelId: number, diagram: DiagramRow, a: typeof designAssumptionsTable.$inferSelect, instead: string | null, parsed: RevisionResult) {
+export async function applyRevision(modelId: number, diagram: DiagramRow, a: typeof designAssumptionsTable.$inferSelect, instead: string | null, parsed: RevisionResult) {
   const inp = await loadDesignInputs(modelId);
   const res = new Resolver(inp);
   const { changes, errors } = await notManual(() => applyOperations(diagram.id, parsed.operations ?? [], { design: res, actor: "architect" }));
@@ -537,49 +431,13 @@ export async function proposeForChanges(modelId: number, opts: { ai?: boolean } 
     .where(eq(designsTable.modelId, modelId));
   if (opts.ai && (rest.length || newItems.length) && isConfigured(await loadAiSettings())) {
     await setStatus(modelId, "proposing", "Updating the model for what changed in the sources and demand");
-    void runProposal(modelId, design.diagramId, rest.map((f) => f.id), newItems.map((i) => i.id)).catch((err) => logger.error({ err, modelId }, "proposal crashed"));
+    const { startProposalJob } = await import("./jobs");
+    await startProposalJob(modelId, design.diagramId, rest.map((f) => f.id), newItems.map((i) => i.id)).catch(async (err) => {
+      logger.error({ err, modelId }, "proposal could not start");
+      await setStatus(modelId, "ready", `Could not update the model: ${describeAiError(err)}`, "proposing");
+    });
   }
   return { updates: count, pendingAi: rest.length + newItems.length };
-}
-
-export async function runProposal(modelId: number, diagramId: number, fieldIds: number[], itemIds: number[]) {
-  try {
-    const inp = await loadDesignInputs(modelId);
-    const items = inp.items.filter((i) => itemIds.includes(i.id));
-    const prompt = `Sources or demand changed after you designed the target below. Update the target for what is new. Each update you return is applied at once and flagged for the user, who accepts or undoes it, so make each one a coherent change with a clear title (e.g. one new dimension attribute, one new measure, one new dimension). Never rename or remove anything the user edited; only add or adjust what the new data needs. If nothing needs to change, return no proposals.
-
-NEW SOURCE FIELDS: ${fieldHandleList(inp.idx, fieldIds) || "(none)"}
-NEW DEMAND ITEMS: ${items.map((i) => `D${i.id}`).join(", ") || "(none)"}
-
-CURRENT TARGET:
-${await designForPrompt(diagramId)}
-${await manualPrompt(modelId)}
-<<<DATA
-${dataBlock(inp)}
-DATA>>>
-
-Return JSON: {"proposals":[{"title":"short","reason":"why","operations":[...]}]}
-${REVISE_SPEC.split("\n").slice(5).join("\n")}`;
-    const text = await ask(modelId, "proposing", prompt, 16000, () => "Working out the updates");
-    const parsed = extractJson<{ proposals?: { title?: string; reason?: string; operations?: AiOp[] }[] }>(text);
-    const list = (parsed?.proposals ?? []).filter((p) => p.title && p.operations?.length);
-    for (const p of list) {
-      if (running.get(modelId)?.signal.aborted) break;
-      await applyUpdate(modelId, diagramId, { title: p.title!, reason: p.reason ?? "", operations: p.operations!, trigger: { fieldIds, itemIds } });
-    }
-    const [d] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
-    if (d) {
-      await db
-        .update(designsTable)
-        .set({ knownFieldIds: [...new Set([...d.knownFieldIds, ...fieldIds])], knownItemIds: [...new Set([...d.knownItemIds, ...itemIds])] })
-        .where(eq(designsTable.modelId, modelId));
-    }
-    await setStatus(modelId, "ready", null, "proposing");
-  } catch (err) {
-    if (err instanceof Cancelled) return;
-    logger.error({ err, modelId }, "proposal failed");
-    await setStatus(modelId, "ready", `Could not update the model: ${describeAiError(err)}`, "proposing");
-  }
 }
 
 export async function applyProposal(id: number) {

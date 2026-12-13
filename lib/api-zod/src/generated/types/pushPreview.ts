@@ -14,4 +14,6 @@ export interface PushPreview {
   operations: PushOperation[];
   decisions: ArchitectDecisionDraft[];
   findings: ArchitectFindingDraft[];
+  /** The differences this plan covers (a plan stopped part way covers only some of the selection). */
+  keys?: string[];
 }

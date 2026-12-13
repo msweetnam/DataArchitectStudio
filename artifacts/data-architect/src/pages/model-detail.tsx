@@ -94,7 +94,7 @@ function DiagramRow({ d, modelId, onMessage }: { d: DiagramSummary; modelId: num
       <span className={`font-mono text-[10px] uppercase tracking-wider truncate ${d.kind === "logical" ? "text-foreground" : "text-primary"}`}>{d.kind === "logical" ? "Logical" : d.targetName ?? "Physical"}{d.architecture === "medallion" && <span className="text-muted-foreground"> · medallion</span>}</span>
       <span className="font-medium truncate group-hover:text-primary">
         {d.name}
-        {d.statusMessage && d.status !== "converting" && <span className={`block text-[11px] font-normal truncate ${d.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{d.statusMessage}</span>}
+        {d.statusMessage && <span className={`block text-[11px] font-normal truncate ${d.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{d.statusMessage}</span>}
       </span>
       <span className="font-mono text-right tabular-nums">{d.entityCount}</span>
       <span className="font-mono text-right tabular-nums">{d.relationshipCount}</span>

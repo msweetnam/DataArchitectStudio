@@ -17,6 +17,7 @@ import {
   undoDesignUpdate,
   getListDiagramFindingsQueryKey,
   getGetDiagramQueryKey,
+  getListModelJobsQueryKey,
 } from "@workspace/api-client-react";
 import type { DesignView, DesignAssumption, DesignTable } from "@workspace/api-client-react";
 import { PageHeader, Btn } from "@/components/shell";
@@ -25,6 +26,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiError } from "@/components/wb/ctx";
 import { TableLineage, FieldChips } from "@/components/design/lineage";
 import { Markdown } from "@/lib/text";
+import { JobPanel } from "@/components/jobs/job-progress";
 
 type Tab = "overview" | "tables" | "demand" | "assumptions" | "changes";
 const BUSY = ["designing", "revising", "proposing"];
@@ -404,6 +406,7 @@ export default function DesignPage() {
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: getGetDesignQueryKey(id) });
+    qc.invalidateQueries({ queryKey: getListModelJobsQueryKey(id) });
     if (v?.diagramId) {
       qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(v.diagramId) });
       qc.invalidateQueries({ queryKey: getListDiagramFindingsQueryKey(v.diagramId) });
@@ -450,9 +453,12 @@ export default function DesignPage() {
           <span className={v.status === "failed" || error ? "text-destructive" : ""}>
             {error ?? (busy ? `${v.status === "designing" ? "The architect is designing the target" : v.status === "revising" ? "The architect is changing the target" : "The architect is looking at what changed"}: ${v.statusMessage ?? "working"}` : v.statusMessage)}
           </span>
-          {busy && v.status !== "proposing" && <Btn variant="outline" className="h-6 ml-auto" onClick={() => run(() => cancelDesign(id))} data-testid="button-cancel-design"><X className="w-3 h-3" /> Cancel</Btn>}
+          {busy && <Btn variant="outline" className="h-6 ml-auto" onClick={() => run(() => cancelDesign(id))} data-testid="button-cancel-design"><X className="w-3 h-3" /> Stop and keep what is done</Btn>}
         </div>
       )}
+      <div className="px-6 empty:hidden [&>*]:mt-2">
+        <JobPanel where={{ modelId: id, busy }} kinds={["design", "revision", "proposal"]} hideDone onEnded={() => qc.invalidateQueries({ queryKey: getGetDesignQueryKey(id) })} />
+      </div>
 
       {!designed ? (
         <div className="flex-1 overflow-y-auto p-6">

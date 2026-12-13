@@ -44,7 +44,8 @@ import { buildExcelTemplate } from "../lib/importers/excel";
 import { runLint } from "../lib/lint";
 import { isConfigured, loadAiSettings } from "../lib/ai";
 import { formatsForFamily, supportsMedallion, isLogicalFamily } from "../lib/targetPacks";
-import { loadTarget, runConversion } from "../lib/architect";
+import { loadTarget } from "../lib/architect";
+import { startConversion } from "../lib/conversion";
 import { body, fail, intParam } from "./util";
 import { setKeepSamples } from "../lib/sources/store";
 
@@ -217,7 +218,7 @@ router.post("/models/:modelId/physical", async (req, res): Promise<void> => {
       architecture,
     })
     .returning();
-  void runConversion({
+  await startConversion({
     physicalDiagramId: d!.id,
     logicalDiagramId: logical.id,
     target,

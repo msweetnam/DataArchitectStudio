@@ -29,6 +29,7 @@ import type {
   AiSettings,
   AiSettingsInput,
   AiTestResult,
+  ArchitectJob,
   ArchitectMessage,
   ArchitectMessageInput,
   ArchitectReply,
@@ -4184,6 +4185,526 @@ export const usePreviewComparePush = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getPreviewComparePushMutationOptions(options), queryClient);
+    }
+
+export const getGetArchitectJobUrl = (jobId: number,) => {
+
+
+
+
+  return `/api/jobs/${jobId}`
+}
+
+/**
+ * @summary A stepped architect job with its progress, estimate, coverage and (for push plans) result.
+ */
+export const getArchitectJob = async (jobId: number, options?: Parameters<typeof customFetch>[1]): Promise<ArchitectJob> => {
+
+  return customFetch<ArchitectJob>(getGetArchitectJobUrl(jobId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetArchitectJobQueryKey = (jobId: number,) => {
+    return [
+    `/api/jobs/${jobId}`
+    ] as const;
+    }
+
+
+export const getGetArchitectJobQueryOptions = <TData = Awaited<ReturnType<typeof getArchitectJob>>, TError = ErrorType<ErrorResponse>>(jobId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getArchitectJob>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetArchitectJobQueryKey(jobId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getArchitectJob>>> = ({ signal }) => getArchitectJob(jobId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: jobId !== null && jobId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getArchitectJob>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetArchitectJobQueryResult = NonNullable<Awaited<ReturnType<typeof getArchitectJob>>>
+export type GetArchitectJobQueryError = ErrorType<ErrorResponse>
+
+
+/** @summary A stepped architect job with its progress, estimate, coverage and (for push plans) result. */
+export function useGetArchitectJob<TData = Awaited<ReturnType<typeof getArchitectJob>>, TError = ErrorType<ErrorResponse>>(
+ jobId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getArchitectJob>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getArchitectJob>>,
+          TError,
+          Awaited<ReturnType<typeof getArchitectJob>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary A stepped architect job with its progress, estimate, coverage and (for push plans) result. */
+export function useGetArchitectJob<TData = Awaited<ReturnType<typeof getArchitectJob>>, TError = ErrorType<ErrorResponse>>(
+ jobId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getArchitectJob>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getArchitectJob>>,
+          TError,
+          Awaited<ReturnType<typeof getArchitectJob>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary A stepped architect job with its progress, estimate, coverage and (for push plans) result. */
+export function useGetArchitectJob<TData = Awaited<ReturnType<typeof getArchitectJob>>, TError = ErrorType<ErrorResponse>>(
+ jobId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getArchitectJob>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary A stepped architect job with its progress, estimate, coverage and (for push plans) result. */
+export function useGetArchitectJob<TData = Awaited<ReturnType<typeof getArchitectJob>>, TError = ErrorType<ErrorResponse>>(
+ jobId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getArchitectJob>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetArchitectJobQueryOptions(jobId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStopArchitectJobUrl = (jobId: number,) => {
+
+
+
+
+  return `/api/jobs/${jobId}/stop`
+}
+
+/**
+ * @summary Stop a running job. Finished steps are kept; the job can be resumed later.
+ */
+export const stopArchitectJob = async (jobId: number, options?: Parameters<typeof customFetch>[1]): Promise<ArchitectJob> => {
+
+  return customFetch<ArchitectJob>(getStopArchitectJobUrl(jobId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getStopArchitectJobMutationKey = () => ['stopArchitectJob'] as const;
+
+export const getStopArchitectJobMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopArchitectJob>>, TError,StopArchitectJobMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof stopArchitectJob>>, TError,StopArchitectJobMutationVariables, TContext> => {
+
+const mutationKey = getStopArchitectJobMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stopArchitectJob>>, StopArchitectJobMutationVariables> = (props) => {
+          const {jobId} = props ?? {};
+
+          return  stopArchitectJob(jobId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StopArchitectJobMutationResult = NonNullable<Awaited<ReturnType<typeof stopArchitectJob>>>
+
+    export type StopArchitectJobMutationError = ErrorType<ErrorResponse>
+    export type StopArchitectJobMutationVariables = {jobId: number}
+
+    /** @summary Stop a running job. Finished steps are kept; the job can be resumed later. */
+export const useStopArchitectJob = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopArchitectJob>>, TError,StopArchitectJobMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof stopArchitectJob>>,
+        TError,
+        StopArchitectJobMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStopArchitectJobMutationOptions(options), queryClient);
+    }
+
+export const getResumeArchitectJobUrl = (jobId: number,) => {
+
+
+
+
+  return `/api/jobs/${jobId}/resume`
+}
+
+/**
+ * @summary Continue a stopped or failed job from its last finished step.
+ */
+export const resumeArchitectJob = async (jobId: number, options?: Parameters<typeof customFetch>[1]): Promise<ArchitectJob> => {
+
+  return customFetch<ArchitectJob>(getResumeArchitectJobUrl(jobId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getResumeArchitectJobMutationKey = () => ['resumeArchitectJob'] as const;
+
+export const getResumeArchitectJobMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeArchitectJob>>, TError,ResumeArchitectJobMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof resumeArchitectJob>>, TError,ResumeArchitectJobMutationVariables, TContext> => {
+
+const mutationKey = getResumeArchitectJobMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resumeArchitectJob>>, ResumeArchitectJobMutationVariables> = (props) => {
+          const {jobId} = props ?? {};
+
+          return  resumeArchitectJob(jobId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResumeArchitectJobMutationResult = NonNullable<Awaited<ReturnType<typeof resumeArchitectJob>>>
+
+    export type ResumeArchitectJobMutationError = ErrorType<ErrorResponse>
+    export type ResumeArchitectJobMutationVariables = {jobId: number}
+
+    /** @summary Continue a stopped or failed job from its last finished step. */
+export const useResumeArchitectJob = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeArchitectJob>>, TError,ResumeArchitectJobMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resumeArchitectJob>>,
+        TError,
+        ResumeArchitectJobMutationVariables,
+        TContext
+      > => {
+      return useMutation(getResumeArchitectJobMutationOptions(options), queryClient);
+    }
+
+export const getListDiagramJobsUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/jobs`
+}
+
+/**
+ * @summary The diagram's most recent architect jobs, newest first.
+ */
+export const listDiagramJobs = async (diagramId: number, options?: Parameters<typeof customFetch>[1]): Promise<ArchitectJob[]> => {
+
+  return customFetch<ArchitectJob[]>(getListDiagramJobsUrl(diagramId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListDiagramJobsQueryKey = (diagramId: number,) => {
+    return [
+    `/api/diagrams/${diagramId}/jobs`
+    ] as const;
+    }
+
+
+export const getListDiagramJobsQueryOptions = <TData = Awaited<ReturnType<typeof listDiagramJobs>>, TError = ErrorType<unknown>>(diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListDiagramJobsQueryKey(diagramId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDiagramJobs>>> = ({ signal }) => listDiagramJobs(diagramId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: diagramId !== null && diagramId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listDiagramJobs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListDiagramJobsQueryResult = NonNullable<Awaited<ReturnType<typeof listDiagramJobs>>>
+export type ListDiagramJobsQueryError = ErrorType<unknown>
+
+
+/** @summary The diagram's most recent architect jobs, newest first. */
+export function useListDiagramJobs<TData = Awaited<ReturnType<typeof listDiagramJobs>>, TError = ErrorType<unknown>>(
+ diagramId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramJobs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDiagramJobs>>,
+          TError,
+          Awaited<ReturnType<typeof listDiagramJobs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The diagram's most recent architect jobs, newest first. */
+export function useListDiagramJobs<TData = Awaited<ReturnType<typeof listDiagramJobs>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramJobs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDiagramJobs>>,
+          TError,
+          Awaited<ReturnType<typeof listDiagramJobs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The diagram's most recent architect jobs, newest first. */
+export function useListDiagramJobs<TData = Awaited<ReturnType<typeof listDiagramJobs>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The diagram's most recent architect jobs, newest first. */
+export function useListDiagramJobs<TData = Awaited<ReturnType<typeof listDiagramJobs>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListDiagramJobsQueryOptions(diagramId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListModelJobsUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/jobs`
+}
+
+/**
+ * @summary The model's most recent architect jobs, newest first.
+ */
+export const listModelJobs = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<ArchitectJob[]> => {
+
+  return customFetch<ArchitectJob[]>(getListModelJobsUrl(modelId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListModelJobsQueryKey = (modelId: number,) => {
+    return [
+    `/api/models/${modelId}/jobs`
+    ] as const;
+    }
+
+
+export const getListModelJobsQueryOptions = <TData = Awaited<ReturnType<typeof listModelJobs>>, TError = ErrorType<unknown>>(modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListModelJobsQueryKey(modelId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listModelJobs>>> = ({ signal }) => listModelJobs(modelId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: modelId !== null && modelId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listModelJobs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListModelJobsQueryResult = NonNullable<Awaited<ReturnType<typeof listModelJobs>>>
+export type ListModelJobsQueryError = ErrorType<unknown>
+
+
+/** @summary The model's most recent architect jobs, newest first. */
+export function useListModelJobs<TData = Awaited<ReturnType<typeof listModelJobs>>, TError = ErrorType<unknown>>(
+ modelId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelJobs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listModelJobs>>,
+          TError,
+          Awaited<ReturnType<typeof listModelJobs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's most recent architect jobs, newest first. */
+export function useListModelJobs<TData = Awaited<ReturnType<typeof listModelJobs>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelJobs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listModelJobs>>,
+          TError,
+          Awaited<ReturnType<typeof listModelJobs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's most recent architect jobs, newest first. */
+export function useListModelJobs<TData = Awaited<ReturnType<typeof listModelJobs>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The model's most recent architect jobs, newest first. */
+export function useListModelJobs<TData = Awaited<ReturnType<typeof listModelJobs>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListModelJobsQueryOptions(modelId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStartComparePushPlanUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/compare/push-plan`
+}
+
+/**
+ * @summary Start planning how the selected logical differences land in the physical model, in steps sized to the AI model. Poll the job; its result is the push preview. Nothing is applied.
+ */
+export const startComparePushPlan = async (diagramId: number,
+    compareKeysInput: CompareKeysInput, options?: Parameters<typeof customFetch>[1]): Promise<ArchitectJob> => {
+
+  return customFetch<ArchitectJob>(getStartComparePushPlanUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(compareKeysInput)
+  }
+);}
+
+
+
+
+
+export const getStartComparePushPlanMutationKey = () => ['startComparePushPlan'] as const;
+
+export const getStartComparePushPlanMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startComparePushPlan>>, TError,StartComparePushPlanMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startComparePushPlan>>, TError,StartComparePushPlanMutationVariables, TContext> => {
+
+const mutationKey = getStartComparePushPlanMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startComparePushPlan>>, StartComparePushPlanMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  startComparePushPlan(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartComparePushPlanMutationResult = NonNullable<Awaited<ReturnType<typeof startComparePushPlan>>>
+    export type StartComparePushPlanMutationBody = BodyType<CompareKeysInput>
+    export type StartComparePushPlanMutationError = ErrorType<ErrorResponse>
+    export type StartComparePushPlanMutationVariables = {diagramId: number;data: BodyType<CompareKeysInput>}
+
+    /** @summary Start planning how the selected logical differences land in the physical model, in steps sized to the AI model. Poll the job; its result is the push preview. Nothing is applied. */
+export const useStartComparePushPlan = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startComparePushPlan>>, TError,StartComparePushPlanMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof startComparePushPlan>>,
+        TError,
+        StartComparePushPlanMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStartComparePushPlanMutationOptions(options), queryClient);
     }
 
 export const getApplyComparePushUrl = (diagramId: number,) => {

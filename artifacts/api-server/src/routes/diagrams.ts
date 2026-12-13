@@ -102,7 +102,9 @@ import {
 import { runLint } from "../lib/lint";
 import { generate } from "../lib/generators";
 import { formatsForFamily } from "../lib/targetPacks";
-import { chat, review, cancelConversion } from "../lib/architect";
+import { chat, review } from "../lib/architect";
+import { cancelConversion } from "../lib/conversion";
+import { runningJob, stopJob } from "../lib/jobs/engine";
 import { AiNotConfiguredError, describeAiError } from "../lib/ai";
 import { body, fail, intParam, strParam } from "./util";
 
@@ -532,7 +534,7 @@ router.post("/diagrams/:diagramId/messages", async (req, res): Promise<void> => 
   try {
     const r = await chat(id, input.content, input.focusEntityIds?.length ? input.focusEntityIds : input.focusEntityId ? [input.focusEntityId] : []);
     res.json(
-      SendArchitectMessageResponse.parse({ messages: r.messages, appliedChanges: r.changes.map((c) => serializeChange(c)) }),
+      SendArchitectMessageResponse.parse({ messages: r.messages, appliedChanges: r.changes.map((c) => serializeChange(c)), error: r.error ?? null }),
     );
   } catch (err) {
     req.log.error({ err }, "Architect chat failed");
@@ -545,6 +547,9 @@ router.post("/diagrams/:diagramId/cancel", async (req, res): Promise<void> => {
   const d = id ? await getDiagramRow(id) : null;
   if (!d) return fail(res, 404, "Diagram not found");
   await cancelConversion(d.id);
+  // "Stop" on a physical model also stops an update from the logical model (what is planned so far is applied)
+  const upd = await runningJob("update", { diagramId: d.id });
+  if (upd) await stopJob(upd.id, { wait: false });
   res.json(CancelConversionResponse.parse(await summarizeDiagram((await getDiagramRow(d.id))!)));
 });
 
@@ -553,11 +558,11 @@ router.post("/diagrams/:diagramId/review", async (req, res): Promise<void> => {
   if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
   try {
     const r = await review(id);
-    res.json(ReviewDiagramChangesResponse.parse({ messages: r.messages, appliedChanges: [] }));
+    res.json(ReviewDiagramChangesResponse.parse({ messages: r.messages, appliedChanges: [], error: r.error ?? null }));
   } catch (err) {
-    // Live review is best-effort; never surface as an error to the editor.
+    // the user is told the review failed (their edits are kept and reviewed next time)
     req.log.warn({ err }, "Architect review failed");
-    res.json(ReviewDiagramChangesResponse.parse({ messages: [], appliedChanges: [] }));
+    res.json(ReviewDiagramChangesResponse.parse({ messages: [], appliedChanges: [], error: `The architect could not review your edit: ${describeAiError(err)}` }));
   }
 });
 

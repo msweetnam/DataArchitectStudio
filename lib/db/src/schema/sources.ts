@@ -50,6 +50,8 @@ export const sourceFilesTable = pgTable(
     demandFileId: integer("demand_file_id"),
     /** How many times the file was re-read from a newer version. */
     version: integer("version").notNull().default(1),
+    /** Hash of the file's bytes when it was last read; the same bytes are not read again. */
+    contentHash: text("content_hash"),
     /** Soft delete, so removing a source can be undone. */
     removedAt: timestamp("removed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

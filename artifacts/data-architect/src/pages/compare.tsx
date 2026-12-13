@@ -63,10 +63,28 @@ function sideLabel(s: DiffItem["logical"]) {
   return s.entityName ? `${s.entityName}.${s.name}` : s.name || s.detail;
 }
 
+/** Entity items by their logical / physical id, built once per comparison (large models have many thousands of items). */
+type EntityIndex = { L: Map<number, DiffItem>; P: Map<number, DiffItem> };
+const entityIndexCache = new WeakMap<CompareResult, EntityIndex>();
+function entityIndex(c: CompareResult): EntityIndex {
+  let ix = entityIndexCache.get(c);
+  if (!ix) {
+    ix = { L: new Map(), P: new Map() };
+    for (const x of c.items) {
+      if (x.kind !== "entity") continue;
+      if (x.logical && !ix.L.has(x.logical.id)) ix.L.set(x.logical.id, x);
+      if (x.physical && !ix.P.has(x.physical.id)) ix.P.set(x.physical.id, x);
+    }
+    entityIndexCache.set(c, ix);
+  }
+  return ix;
+}
+
 function groupOf(i: DiffItem, c: CompareResult): string {
   if (i.kind === "relationship") return "Relationships";
   if (i.kind === "entity") return sideLabel(i.logical) && sideLabel(i.physical) ? `${i.logical!.name} ↔ ${i.physical!.name}` : (i.logical?.name ?? i.physical!.name);
-  const ent = c.items.find((x) => x.kind === "entity" && ((i.logicalEntityId && x.logical?.id === i.logicalEntityId) || (i.physicalEntityId && x.physical?.id === i.physicalEntityId)));
+  const ix = entityIndex(c);
+  const ent = (i.logicalEntityId ? ix.L.get(i.logicalEntityId) : undefined) ?? (i.physicalEntityId ? ix.P.get(i.physicalEntityId) : undefined);
   if (ent) return groupOf(ent, c);
   const l = i.logical?.entityName;
   const p = i.physical?.entityName;
@@ -144,6 +162,23 @@ export default function ComparePage() {
     }
     return [...map.entries()].sort((a, b) => (a[0] === "Relationships" ? 1 : b[0] === "Relationships" ? -1 : a[0].localeCompare(b[0])));
   }, [visible, data]);
+
+  // unmatched objects by kind, side and table, so each row finds its pairing candidates without scanning every item
+  const unmatched = useMemo(() => {
+    const m = new Map<string, DiffItem[]>();
+    for (const x of items) {
+      if (x.status !== "only_logical" && x.status !== "only_physical") continue;
+      const keys = [`${x.kind}:${x.status}:*`, `${x.kind}:${x.status}:L${x.logicalEntityId ?? ""}`, `${x.kind}:${x.status}:P${x.physicalEntityId ?? ""}`];
+      for (const k of keys) {
+        const l = m.get(k);
+        if (l) l.push(x);
+        else m.set(k, [x]);
+      }
+    }
+    return m;
+  }, [items]);
+  // the list grows as the user scrolls, so thousands of differences do not render at once
+  const [shownGroups, setShownGroups] = useState(80);
 
   const sel = items.filter((i) => selected.has(i.key));
   const selKeys = sel.map((i) => i.key);
@@ -316,7 +351,14 @@ export default function ComparePage() {
       </div>
 
       {/* list */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div
+        className="flex-1 min-h-0 overflow-y-auto"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (el.scrollTop + el.clientHeight > el.scrollHeight - 600 && shownGroups < groups.length) setShownGroups((n) => n + 80);
+        }}
+        data-testid="compare-scroll"
+      >
         {q.isLoading && (
           <div className="p-6 space-y-2">
             {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}
@@ -343,12 +385,12 @@ export default function ComparePage() {
               </tr>
             </thead>
             <tbody>
-              {groups.map(([g, list]) => (
+              {groups.slice(0, shownGroups).map(([g, list]) => (
                 <GroupRows
                   key={g}
                   name={g}
                   list={list}
-                  all={items}
+                  all={unmatched}
                   selected={selected}
                   toggle={(k, on) => setSelected((s) => { const n = new Set(s); if (on) n.add(k); else n.delete(k); return n; })}
                   onIgnore={doIgnore}
@@ -358,6 +400,11 @@ export default function ComparePage() {
               ))}
             </tbody>
           </table>
+        )}
+        {data && groups.length > shownGroups && (
+          <button className="w-full py-2 text-[11.5px] text-muted-foreground hover:text-primary" onClick={() => setShownGroups((n) => n + 400)} data-testid="button-compare-more">
+            {groups.length - shownGroups} more tables with differences… (scroll or click)
+          </button>
         )}
       </div>
 
@@ -431,7 +478,7 @@ function GroupRows({
 }: {
   name: string;
   list: DiffItem[];
-  all: DiffItem[];
+  all: Map<string, DiffItem[]>;
   selected: Set<string>;
   toggle: (key: string, on: boolean) => void;
   onIgnore: (keys: string[], ignored: boolean) => void;
@@ -461,7 +508,7 @@ function ItemRow({
   busy,
 }: {
   item: DiffItem;
-  all: DiffItem[];
+  all: Map<string, DiffItem[]>;
   checked: boolean;
   toggle: (key: string, on: boolean) => void;
   onIgnore: (keys: string[], ignored: boolean) => void;
@@ -472,14 +519,9 @@ function ItemRow({
   const pairable = i.kind !== "relationship";
   const kind = i.kind as "entity" | "attribute" | "constraint";
   // candidates to pair with: unmatched objects of the same kind on the other side (same table for columns/keys)
+  const other = i.status === "only_logical" ? "only_physical" : "only_logical";
   const candidates = pairable && i.status !== "changed"
-    ? all.filter(
-        (x) =>
-          x.kind === i.kind &&
-          x.status === (i.status === "only_logical" ? "only_physical" : "only_logical") &&
-          (i.kind === "entity" ||
-            (i.status === "only_logical" ? x.physicalEntityId === i.physicalEntityId : x.logicalEntityId === i.logicalEntityId)),
-      )
+    ? (all.get(i.kind === "entity" ? `${i.kind}:${other}:*` : i.status === "only_logical" ? `${i.kind}:${other}:P${i.physicalEntityId ?? ""}` : `${i.kind}:${other}:L${i.logicalEntityId ?? ""}`) ?? [])
     : [];
   const dim = i.expected || i.ignored;
   const note = i.ignored ? "Ignored" : i.expected ? (i.expectedReason ?? "By design") : ORIGIN[i.origin];

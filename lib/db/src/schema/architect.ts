@@ -6,6 +6,7 @@ import {
   boolean,
   timestamp,
   jsonb,
+  index,
 } from "drizzle-orm/pg-core";
 import { diagramsTable } from "./models";
 
@@ -23,7 +24,7 @@ export const findingsTable = pgTable("diagram_findings", {
   suggestion: text("suggestion"),
   status: text("status").notNull().default("open"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [index("diagram_findings_diagramId_idx").on(t.diagramId)]);
 
 export const architectMessagesTable = pgTable("architect_messages", {
   id: serial("id").primaryKey(),
@@ -34,7 +35,7 @@ export const architectMessagesTable = pgTable("architect_messages", {
   content: text("content").notNull(),
   actions: jsonb("actions").$type<string[]>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [index("architect_messages_diagramId_idx").on(t.diagramId)]);
 
 export const decisionsTable = pgTable("architect_decisions", {
   id: serial("id").primaryKey(),
@@ -48,7 +49,7 @@ export const decisionsTable = pgTable("architect_decisions", {
   rationale: text("rationale").notNull(),
   practiceRef: text("practice_ref"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [index("architect_decisions_diagramId_idx").on(t.diagramId)]);
 
 export type TypeMappingRow = { logicalType: string; physicalType: string; notes?: string };
 

@@ -294,8 +294,27 @@ export async function loadCompareContext(physicalDiagramId: number): Promise<Com
 
 type Match = { L: number; P: number; by: MatchedBy };
 
+/** "Never pair these two" choices, as a set per state (looked up once per candidate pair, so it must be cheap). */
+const unpairedCache = new WeakMap<SyncState, Set<string>>();
 function isUnpaired(state: SyncState, kind: SyncPair["kind"], l: number, p: number) {
-  return (state.pairs ?? []).some((x) => x.unpaired && x.kind === kind && x.logicalId === l && x.physicalId === p);
+  let set = unpairedCache.get(state);
+  if (!set) {
+    set = new Set((state.pairs ?? []).filter((x) => x.unpaired).map((x) => `${x.kind}:${x.logicalId}:${x.physicalId}`));
+    unpairedCache.set(state, set);
+  }
+  return set.size > 0 && set.has(`${kind}:${l}:${p}`);
+}
+
+/** Group rows by a key (keeps the original order inside each group). */
+function groupBy<T>(rows: T[], key: (t: T) => number): Map<number, T[]> {
+  const m = new Map<number, T[]>();
+  for (const r of rows) {
+    const k = key(r);
+    const l = m.get(k);
+    if (l) l.push(r);
+    else m.set(k, [r]);
+  }
+  return m;
 }
 
 function matchList<LT extends { id: number }, PT extends { id: number }>(opts: {
@@ -326,13 +345,13 @@ function matchList<LT extends { id: number }, PT extends { id: number }>(opts: {
   }
   const lById = new Map(opts.Ls.map((l) => [l.id, l]));
   // lineage: prefer the physical object whose name also matches when several share one source
-  const byLineage = [...opts.Ps].sort((a, b) => {
-    const la = opts.lineage(a);
-    const lb = opts.lineage(b);
-    const sa = la && lById.get(la) && opts.normL(lById.get(la)!) === opts.normP(a) ? 0 : 1;
-    const sb = lb && lById.get(lb) && opts.normL(lById.get(lb)!) === opts.normP(b) ? 0 : 1;
-    return sa - sb || a.id - b.id;
-  });
+  const nameHit = new Map(
+    opts.Ps.map((p) => {
+      const l = opts.lineage(p);
+      return [p.id, l && lById.get(l) && opts.normL(lById.get(l)!) === opts.normP(p) ? 0 : 1] as const;
+    }),
+  );
+  const byLineage = [...opts.Ps].sort((a, b) => nameHit.get(a.id)! - nameHit.get(b.id)! || a.id - b.id);
   for (const p of byLineage) {
     const l = opts.lineage(p);
     if (usedP.has(p.id) || !l || !lIds.has(l) || usedL.has(l) || isUnpaired(state, kind, l, p.id)) continue;
@@ -345,10 +364,18 @@ function matchList<LT extends { id: number }, PT extends { id: number }>(opts: {
       if (l) take(l.id, p.id, "columns");
     }
   }
+  // by name: an index of the logical names (in order), so large models match in linear time
+  const byName = new Map<string, LT[]>();
+  for (const l of opts.Ls) {
+    if (usedL.has(l.id)) continue;
+    const n = opts.normL(l);
+    const list = byName.get(n);
+    if (list) list.push(l);
+    else byName.set(n, [l]);
+  }
   for (const p of opts.Ps) {
     if (usedP.has(p.id)) continue;
-    const n = opts.normP(p);
-    const l = opts.Ls.find((x) => !usedL.has(x.id) && opts.normL(x) === n && !isUnpaired(state, kind, x.id, p.id));
+    const l = byName.get(opts.normP(p))?.find((x) => !usedL.has(x.id) && !isUnpaired(state, kind, x.id, p.id));
     if (l) take(l.id, p.id, "name");
   }
   return {
@@ -394,12 +421,14 @@ export function matchGraphs(ctx: CompareContext): Matching {
   const attributes: Match[] = [];
   const restAttributesL: AttributeRow[] = [];
   const restAttributesP: AttributeRow[] = [];
+  const lAttrs = groupBy(L.attributes, (a) => a.entityId);
+  const pAttrs = groupBy(P.attributes, (a) => a.entityId);
   for (const m of em.matches) {
     const r = matchList({
       kind: "attribute",
       state,
-      Ls: L.attributes.filter((a) => a.entityId === m.L).sort((a, b) => a.ordinal - b.ordinal),
-      Ps: P.attributes.filter((a) => a.entityId === m.P).sort((a, b) => a.ordinal - b.ordinal),
+      Ls: [...(lAttrs.get(m.L) ?? [])].sort((a, b) => a.ordinal - b.ordinal),
+      Ps: [...(pAttrs.get(m.P) ?? [])].sort((a, b) => a.ordinal - b.ordinal),
       lineage: (p) => p.sourceAttributeId,
       normL: (l) => normAttr(l.name),
       normP: (p) => normAttr(p.name),
@@ -414,12 +443,14 @@ export function matchGraphs(ctx: CompareContext): Matching {
   const constraints: Match[] = [];
   const restConstraintsL: ConstraintRow[] = [];
   const restConstraintsP: ConstraintRow[] = [];
+  const lCons = groupBy(L.constraints, (c) => c.entityId);
+  const pCons = groupBy(P.constraints, (c) => c.entityId);
   for (const m of em.matches) {
     const r = matchList({
       kind: "constraint",
       state,
-      Ls: L.constraints.filter((c) => c.entityId === m.L),
-      Ps: P.constraints.filter((c) => c.entityId === m.P),
+      Ls: lCons.get(m.L) ?? [],
+      Ps: pCons.get(m.P) ?? [],
       lineage: (p) => p.sourceConstraintId,
       normL: (l) => `${l.kind}:${normAttr(l.name)}`,
       normP: (p) => `${p.kind}:${normAttr(p.name)}`,
@@ -439,10 +470,17 @@ export function matchGraphs(ctx: CompareContext): Matching {
   const relationships: Match[] = [];
   const usedP = new Set<number>();
   const restRelationshipsL: RelationshipRow[] = [];
+  const pRels = new Map<string, RelationshipRow[]>();
+  for (const r of P.relationships) {
+    const k = `${r.parentEntityId}>${r.childEntityId}`;
+    const l = pRels.get(k);
+    if (l) l.push(r);
+    else pRels.set(k, [r]);
+  }
   for (const lr of L.relationships) {
     const pp = entityPofL.get(lr.parentEntityId);
     const pc = entityPofL.get(lr.childEntityId);
-    const pr = pp && pc ? P.relationships.find((r) => !usedP.has(r.id) && r.parentEntityId === pp && r.childEntityId === pc) : undefined;
+    const pr = pp && pc ? pRels.get(`${pp}>${pc}`)?.find((r) => !usedP.has(r.id)) : undefined;
     if (pr) {
       usedP.add(pr.id);
       relationships.push({ L: lr.id, P: pr.id, by: "endpoints" });
@@ -554,6 +592,10 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
   const pRel = new Map(P.relationships.map((r) => [r.id, r]));
   const ignored = new Set(ctx.state.ignored ?? []);
   const fabric = ctx.family === "fabric";
+  const lCount = new Map<number, number>();
+  for (const a of L.attributes) lCount.set(a.entityId, (lCount.get(a.entityId) ?? 0) + 1);
+  const pCount = new Map<number, number>();
+  for (const a of P.attributes) pCount.set(a.entityId, (pCount.get(a.entityId) ?? 0) + 1);
   const items: DiffItem[] = [];
 
   const push = (it: Omit<DiffItem, "key" | "ignored" | "origin" | "expected" | "expectedReason"> & {
@@ -609,8 +651,8 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
         matchedBy: m.by,
         logicalEntityId: l.id,
         physicalEntityId: p.id,
-        logical: { id: l.id, name: l.name, entityName: null, detail: `${L.attributes.filter((a) => a.entityId === l.id).length} attributes` },
-        physical: { id: p.id, name: p.name, entityName: null, detail: `${P.attributes.filter((a) => a.entityId === p.id).length} columns` },
+        logical: { id: l.id, name: l.name, entityName: null, detail: `${lCount.get(l.id) ?? 0} attributes` },
+        physical: { id: p.id, name: p.name, entityName: null, detail: `${pCount.get(p.id) ?? 0} columns` },
         props,
       });
   }
@@ -630,7 +672,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
       matchedBy: null,
       logicalEntityId: l.id,
       physicalEntityId: null,
-      logical: { id: l.id, name: l.name, entityName: null, detail: `${L.attributes.filter((a) => a.entityId === l.id).length} attributes` },
+      logical: { id: l.id, name: l.name, entityName: null, detail: `${lCount.get(l.id) ?? 0} attributes` },
       physical: null,
       props: [],
       origin: created ? "logical" : physDeleted ? "physical" : "none",
@@ -651,7 +693,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
       logicalEntityId: null,
       physicalEntityId: p.id,
       logical: null,
-      physical: { id: p.id, name: p.name, entityName: null, detail: `${p.role} · ${P.attributes.filter((a) => a.entityId === p.id).length} columns` },
+      physical: { id: p.id, name: p.name, entityName: null, detail: `${p.role} · ${pCount.get(p.id) ?? 0} columns` },
       props: [],
       origin: dangling ? "logical" : changed ? "physical" : "none",
       expected,

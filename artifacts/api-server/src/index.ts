@@ -2,6 +2,8 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { seed } from "./lib/seed";
 import { backfillConstraintLineage } from "./lib/compare";
+import { resumeRunningJobs } from "./lib/jobs/engine";
+import "./lib/jobs/handlers";
 
 const rawPort = process.env["PORT"];
 
@@ -23,6 +25,11 @@ seed()
     backfillConstraintLineage()
       .then((n) => n && logger.info({ linked: n }, "Backfilled constraint lineage"))
       .catch((err) => logger.error({ err }, "Constraint lineage backfill failed")),
+  )
+  .then(() =>
+    resumeRunningJobs()
+      .then((n) => n && logger.info({ jobs: n }, "Resumed architect jobs left running by the last server"))
+      .catch((err) => logger.error({ err }, "Resuming architect jobs failed")),
   )
   .finally(() => {
 app.listen(port, (err) => {

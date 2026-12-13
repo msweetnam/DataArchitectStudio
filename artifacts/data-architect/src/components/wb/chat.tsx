@@ -55,6 +55,8 @@ export function ArchitectPanel({ targetName, entities, reviewing, onApplied }: {
         await new Promise((res) => setTimeout(res, 4000));
         return once();
       });
+      // a request the architect could not finish applied nothing; the conversation shows why
+      if (r.error) return [];
       return r.messages.filter((m) => m.role === "assistant").flatMap((m) => m.actions);
     } finally {
       setPendingText(null);

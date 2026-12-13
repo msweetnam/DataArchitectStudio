@@ -935,6 +935,142 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /jobs/{jobId}:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getArchitectJob
+      tags: [jobs]
+      summary: A stepped architect job with its progress, estimate, coverage and (for push plans) result.
+      responses:
+        "200":
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchitectJob" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /jobs/{jobId}/stop:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: stopArchitectJob
+      tags: [jobs]
+      summary: Stop a running job. Finished steps are kept; the job can be resumed later.
+      responses:
+        "200":
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchitectJob" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /jobs/{jobId}/resume:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: resumeArchitectJob
+      tags: [jobs]
+      summary: Continue a stopped or failed job from its last finished step.
+      responses:
+        "200":
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchitectJob" }
+        "400":
+          description: Cannot resume
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /diagrams/{diagramId}/jobs:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listDiagramJobs
+      tags: [jobs]
+      summary: The diagram's most recent architect jobs, newest first.
+      responses:
+        "200":
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ArchitectJob" }
+
+  /models/{modelId}/jobs:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listModelJobs
+      tags: [jobs]
+      summary: The model's most recent architect jobs, newest first.
+      responses:
+        "200":
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ArchitectJob" }
+
+  /diagrams/{diagramId}/compare/push-plan:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: startComparePushPlan
+      tags: [compare]
+      summary: Start planning how the selected logical differences land in the physical model, in steps sized to the AI model. Poll the job; its result is the push preview. Nothing is applied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompareKeysInput" }
+      responses:
+        "202":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchitectJob" }
+        "400":
+          description: Compare is not available for this diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /diagrams/{diagramId}/compare/push-apply:
     parameters:
       - name: diagramId
@@ -2079,6 +2215,7 @@ components:
         changes: { type: array, items: { $ref: "#/components/schemas/SourceRereadChange" } }
         correctionsKept: { type: array, items: { type: string } }
         correctionsLost: { type: array, items: { type: string } }
+        unchanged: { type: boolean, description: "The file has the same bytes as last time, so nothing was read into the model again." }
 
     SourceRemovePreview:
       type: object
@@ -3278,7 +3415,7 @@ components:
           enum: [info, warning, critical]
         source:
           type: string
-          enum: [lint, architect, lineage, update, manual]
+          enum: [lint, architect, lineage, update, manual, consistency]
         ruleId: { type: ["string", "null"] }
         message: { type: string }
         suggestion: { type: ["string", "null"] }
@@ -3333,6 +3470,7 @@ components:
         appliedChanges:
           type: array
           items: { $ref: "#/components/schemas/ChangeEntry" }
+        error: { type: ["string", "null"], description: "Why the architect could not finish (nothing partial was applied or shown)." }
 
     Decision:
       type: object
@@ -3479,6 +3617,63 @@ components:
           additionalProperties: true
           description: Architect operation (same format the chat uses)
 
+    JobCoverageGap:
+      type: object
+      required: [name, reason]
+      properties:
+        name: { type: string }
+        reason: { type: string }
+
+    JobCoverage:
+      type: object
+      required: [unit, total, covered, left]
+      properties:
+        unit: { type: string }
+        total: { type: integer }
+        covered: { type: integer }
+        left:
+          type: array
+          items: { $ref: "#/components/schemas/JobCoverageGap" }
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+
+    ArchitectJob:
+      type: object
+      required: [id, kind, status, estimate, stepsTotal, stepsDone, stepsFailed, currentStep, message, coverage, startedAt, endedAt]
+      properties:
+        id: { type: integer }
+        modelId: { type: ["integer", "null"] }
+        diagramId: { type: ["integer", "null"] }
+        kind:
+          type: string
+          enum: [conversion, push, update, design, revision, proposal]
+        status:
+          type: string
+          enum: [running, done, failed, stopped]
+        estimate:
+          type: object
+          required: [steps, seconds]
+          properties:
+            steps: { type: integer }
+            seconds: { type: integer }
+        stepsTotal: { type: integer }
+        stepsDone: { type: integer }
+        stepsFailed: { type: integer }
+        currentStep: { type: ["string", "null"] }
+        secondsLeft: { type: ["integer", "null"] }
+        message: { type: ["string", "null"] }
+        coverage:
+          oneOf:
+            - { $ref: "#/components/schemas/JobCoverage" }
+            - { type: "null" }
+        plan:
+          oneOf:
+            - { $ref: "#/components/schemas/PushPreview" }
+            - { type: "null" }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: ["string", "null"], format: date-time }
+
     PushPreview:
       type: object
       required: [reply, operations, decisions, findings]
@@ -3493,6 +3688,10 @@ components:
         findings:
           type: array
           items: { $ref: "#/components/schemas/ArchitectFindingDraft" }
+        keys:
+          type: array
+          description: The differences this plan covers (a plan stopped part way covers only some of the selection).
+          items: { type: string }
 
     PushApplyInput:
       type: object

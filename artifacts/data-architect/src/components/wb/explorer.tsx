@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Plus, Trash2, Table2, GitBranch, Search, Layers, Shapes, Copy, FolderMinus, FolderInput } from "lucide-react";
 import type { Entity, Relationship } from "@workspace/api-client-react";
 import { useWb } from "./ctx";
@@ -60,13 +60,30 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
   const [renaming, setRenaming] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; ids: number[] } | null>(null);
-  const byId = new Map(entities.map((e) => [e.id, e]));
-  const ql = q.toLowerCase();
-  const memberIds = activeSubmodel ? new Set(activeSubmodel.members.map((m) => m.entityId)) : null;
-  const list = [...entities]
-    .filter((e) => !memberIds || memberIds.has(e.id))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .filter((e) => !ql || e.name.toLowerCase().includes(ql) || e.attributes.some((a) => a.name.toLowerCase().includes(ql)));
+  const byId = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities]);
+  // typing stays responsive on large models: the list filters on a deferred copy of the text
+  const ql = useDeferredValue(q).toLowerCase();
+  // searchable text per table, worked out once per model change (not per keystroke)
+  const sorted = useMemo(
+    () => [...entities].sort((a, b) => a.name.localeCompare(b.name)).map((e) => ({ e, hay: `${e.name}\u0000${e.attributes.map((a) => a.name).join("\u0000")}`.toLowerCase() })),
+    [entities],
+  );
+  const list = useMemo(() => {
+    const memberIds = activeSubmodel ? new Set(activeSubmodel.members.map((m) => m.entityId)) : null;
+    return sorted.filter(({ e, hay }) => (!memberIds || memberIds.has(e.id)) && (!ql || hay.includes(ql))).map((x) => x.e);
+  }, [sorted, activeSubmodel, ql]);
+  // only the rows near the visible part of the list are rendered; more are added as the user scrolls
+  const PAGE = 150;
+  const [shown, setShown] = useState(PAGE);
+  const [relShown, setRelShown] = useState(PAGE);
+  useEffect(() => setShown(PAGE), [ql, activeSubmodel?.id]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el || el.scrollTop + el.clientHeight < el.scrollHeight - 400) return;
+    if (shown < list.length) setShown((n) => n + PAGE);
+    else if (relOpen && relShown < relationships.length) setRelShown((n) => n + PAGE);
+  };
   const toggle = (id: number) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   return (
@@ -79,7 +96,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
         <Search className="w-3 h-3 text-muted-foreground" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="flex-1 bg-transparent outline-none text-[12px] h-5" data-testid="input-explorer-filter" />
       </div>
-      <div className="flex-1 overflow-y-auto scroll-thin py-1">
+      <div className="flex-1 overflow-y-auto scroll-thin py-1" ref={scrollRef} onScroll={onScroll} data-testid="explorer-scroll">
         <div
           {...dropProps(null)}
           onClick={() => setActiveSubmodel(null)}
@@ -117,8 +134,8 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
         })}
         {subOpen && !submodels.length && <div className="pl-4 pr-2 text-[11px] text-muted-foreground">Group tables into subject areas. Select tables, then press +.</div>}
         <div className="eyebrow px-2 pt-3 pb-1">{isPhysical ? "Tables" : "Entities"} · {list.length}{activeSubmodel && <span className="normal-case tracking-normal"> in {activeSubmodel.name}</span>}</div>
-        {list.map((e) => {
-          const isOpen = open.has(e.id) || !!ql;
+        {list.slice(0, shown).map((e) => {
+          const isOpen = open.has(e.id) || (!!ql && list.length <= 60);
           const sel = (selection?.type === "entity" && selection.id === e.id) || multi.has(e.id);
           const fc = findingsByEntity.get(e.id)?.length;
           const mm = manual.byEntity.get(e.id);
@@ -188,9 +205,14 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
             </div>
           );
         })}
+        {shown < list.length && (
+          <button className="pl-6 h-[22px] text-[11px] text-muted-foreground hover:text-primary" onClick={() => setShown((n) => n + PAGE * 4)} data-testid="button-explorer-more">
+            {list.length - shown} more… (scroll or click)
+          </button>
+        )}
         <button onClick={() => setRelOpen(!relOpen)} className="eyebrow px-2 pt-3 pb-1 flex items-center gap-1 w-full"><ChevronRight className={`w-3 h-3 ${relOpen ? "rotate-90" : ""}`} />Relationships · {relationships.length}</button>
         {relOpen &&
-          relationships.map((r) => {
+          relationships.slice(0, relShown).map((r) => {
             const sel = selection?.type === "relationship" && selection.id === r.id;
             return (
               <div key={r.id} onClick={() => select({ type: "relationship", id: r.id })} className={`flex items-center gap-1.5 pl-3 pr-1.5 h-[20px] cursor-default ${sel ? "bg-foreground text-background" : "hover:bg-secondary"}`} data-testid={`tree-rel-${r.id}`}>
@@ -199,6 +221,11 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
               </div>
             );
           })}
+        {relOpen && relShown < relationships.length && (
+          <button className="pl-3 h-[20px] text-[11px] text-muted-foreground hover:text-primary" onClick={() => setRelShown((n) => n + PAGE * 4)} data-testid="button-explorer-more-rels">
+            {relationships.length - relShown} more relationships…
+          </button>
+        )}
         <div className="flex items-center pr-1.5 pt-2">
           <button onClick={() => setDomOpen(!domOpen)} className="eyebrow px-2 py-1 flex items-center gap-1 flex-1"><ChevronRight className={`w-3 h-3 ${domOpen ? "rotate-90" : ""}`} />Domains · {domains.length}</button>
           <button onClick={() => openDomain("new")} className="text-muted-foreground hover:text-primary" title="New domain" data-testid="button-new-domain"><Plus className="w-3 h-3" /></button>

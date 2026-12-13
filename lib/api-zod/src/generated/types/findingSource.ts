@@ -15,4 +15,5 @@ export const FindingSource = {
   lineage: 'lineage',
   update: 'update',
   manual: 'manual',
+  consistency: 'consistency',
 } as const;

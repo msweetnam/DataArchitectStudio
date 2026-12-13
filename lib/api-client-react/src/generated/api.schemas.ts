@@ -353,6 +353,8 @@ export interface SourceRereadResult {
   changes: SourceRereadChange[];
   correctionsKept: string[];
   correctionsLost: string[];
+  /** The file has the same bytes as last time, so nothing was read into the model again. */
+  unchanged?: boolean;
 }
 
 export type SourceRemovePreviewTablesItem = {
@@ -1650,6 +1652,7 @@ export const FindingSource = {
   lineage: 'lineage',
   update: 'update',
   manual: 'manual',
+  consistency: 'consistency',
 } as const;
 
 export type FindingStatus = typeof FindingStatus[keyof typeof FindingStatus];
@@ -1731,6 +1734,11 @@ export interface ArchitectMessageInput {
 export interface ArchitectReply {
   messages: ArchitectMessage[];
   appliedChanges: ChangeEntry[];
+  /**
+     * Why the architect could not finish (nothing partial was applied or shown).
+     * @nullable
+     */
+  error?: string | null;
 }
 
 export interface Decision {
@@ -1929,11 +1937,80 @@ export interface PushOperation {
   op: PushOperationOp;
 }
 
+export interface JobCoverageGap {
+  name: string;
+  reason: string;
+}
+
+export type JobCoverageCounts = {[key: string]: number};
+
+export interface JobCoverage {
+  unit: string;
+  total: number;
+  covered: number;
+  left: JobCoverageGap[];
+  counts?: JobCoverageCounts;
+}
+
+export type ArchitectJobKind = typeof ArchitectJobKind[keyof typeof ArchitectJobKind];
+
+
+export const ArchitectJobKind = {
+  conversion: 'conversion',
+  push: 'push',
+  update: 'update',
+  design: 'design',
+  revision: 'revision',
+  proposal: 'proposal',
+} as const;
+
+export type ArchitectJobStatus = typeof ArchitectJobStatus[keyof typeof ArchitectJobStatus];
+
+
+export const ArchitectJobStatus = {
+  running: 'running',
+  done: 'done',
+  failed: 'failed',
+  stopped: 'stopped',
+} as const;
+
+export type ArchitectJobEstimate = {
+  steps: number;
+  seconds: number;
+};
+
 export interface PushPreview {
   reply: string;
   operations: PushOperation[];
   decisions: ArchitectDecisionDraft[];
   findings: ArchitectFindingDraft[];
+  /** The differences this plan covers (a plan stopped part way covers only some of the selection). */
+  keys?: string[];
+}
+
+export interface ArchitectJob {
+  id: number;
+  /** @nullable */
+  modelId?: number | null;
+  /** @nullable */
+  diagramId?: number | null;
+  kind: ArchitectJobKind;
+  status: ArchitectJobStatus;
+  estimate: ArchitectJobEstimate;
+  stepsTotal: number;
+  stepsDone: number;
+  stepsFailed: number;
+  /** @nullable */
+  currentStep: string | null;
+  /** @nullable */
+  secondsLeft?: number | null;
+  /** @nullable */
+  message: string | null;
+  coverage: JobCoverage | null;
+  plan?: PushPreview | null;
+  startedAt: string;
+  /** @nullable */
+  endedAt: string | null;
 }
 
 export interface PushApplyInput {

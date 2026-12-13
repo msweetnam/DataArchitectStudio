@@ -64,6 +64,7 @@ function replitAvailable(): boolean {
 }
 
 export function isConfigured(row: AiSettingsRow | null): boolean {
+  if (stub) return true;
   const provider = (row?.provider ?? DEFAULT_SETTINGS.provider) as ProviderId;
   switch (provider) {
     case "replit":
@@ -114,23 +115,105 @@ export async function getLanguageModel(): Promise<LanguageModel> {
   }
 }
 
-export async function complete(opts: {
+// ---------------- request size ----------------
+
+/** What one request to a model can hold, in tokens. */
+export type ModelLimits = { input: number; output: number };
+
+/** Known limits by model name. Unknown models get a safe default that works on any current model. */
+const KNOWN_LIMITS: [RegExp, ModelLimits][] = [
+  [/claude.*(opus|sonnet)/i, { input: 200_000, output: 64_000 }],
+  [/claude.*haiku/i, { input: 200_000, output: 32_000 }],
+  [/claude/i, { input: 200_000, output: 32_000 }],
+  [/^(gpt-6|gpt-5|o\d)/i, { input: 272_000, output: 64_000 }],
+  [/^gpt-4\.1/i, { input: 1_000_000, output: 32_000 }],
+  [/^gpt-4o/i, { input: 128_000, output: 16_000 }],
+  [/(anthropic\.|us\.anthropic\.)/i, { input: 200_000, output: 32_000 }],
+  [/(llama|mistral|nova|titan)/i, { input: 32_000, output: 4_000 }],
+];
+export const DEFAULT_LIMITS: ModelLimits = { input: 100_000, output: 16_000 };
+
+export function limitsForModel(model: string): ModelLimits {
+  for (const [re, l] of KNOWN_LIMITS) if (re.test(model)) return l;
+  return DEFAULT_LIMITS;
+}
+
+let sizeOverride: Partial<ModelLimits> | null = null;
+
+/** Tests only: lower what one request may hold so small models run in many steps. Pass null to reset. */
+export function setRequestSizeOverride(o: Partial<ModelLimits> | null) {
+  sizeOverride = o;
+}
+
+/** The per-request budget for the model chosen in Settings (or the test override, or ARCHITECT_REQUEST_TOKENS). */
+export async function requestLimits(): Promise<ModelLimits> {
+  const row = await loadAiSettings();
+  const base = limitsForModel(row?.model ?? DEFAULT_SETTINGS.model);
+  const env = Number(process.env["ARCHITECT_REQUEST_TOKENS"]);
+  const o = sizeOverride ?? (Number.isFinite(env) && env > 0 ? { input: env, output: Math.max(1000, Math.round(env / 4)) } : null);
+  return { input: Math.min(base.input, o?.input ?? base.input), output: Math.min(base.output, o?.output ?? base.output) };
+}
+
+/** Rough token count of a text (about 3.5 characters per token for English, JSON and DDL). */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 3.5);
+}
+
+// ---------------- the call ----------------
+
+export type AiUsage = { inputTokens: number | null; outputTokens: number | null };
+export type AiReply = { text: string; finishReason: string; usage: AiUsage };
+export type AiRequest = { system: string; prompt: string; maxOutputTokens: number };
+
+/**
+ * A reply that was cut off (the model hit its output limit) or could not be read as JSON. It is never applied, saved or
+ * shown as whole; callers split the work into smaller steps and try again.
+ */
+export class IncompleteReplyError extends Error {
+  constructor(
+    readonly reason: "cut_off" | "unparseable",
+    readonly reply: AiReply,
+  ) {
+    super(reason === "cut_off" ? "The architect's reply was cut off before it finished." : "The architect's reply could not be read.");
+  }
+}
+
+/** Tests only: answer AI requests with a stand-in instead of the provider. Pass null to use the provider again. */
+type AiStub = (req: AiRequest) => Promise<Partial<AiReply> & { text: string }> | (Partial<AiReply> & { text: string });
+let stub: AiStub | null = null;
+export function setAiStub(fn: AiStub | null) {
+  stub = fn;
+}
+export function aiStubbed(): boolean {
+  return !!stub;
+}
+
+/** The shared AI call: the reply text, why the model stopped, and the tokens used. */
+export async function completeFull(opts: {
   system: string;
   prompt: string;
   maxOutputTokens?: number;
   /** Called with the text generated so far, at most every few seconds. */
   onProgress?: (textSoFar: string) => void;
-  /** Aborts the AI request (used to cancel a running conversion). */
+  /** Aborts the AI request (used to stop a running job). */
   abortSignal?: AbortSignal;
-}): Promise<string> {
+}): Promise<AiReply> {
+  const maxOutputTokens = opts.maxOutputTokens ?? 8192;
+  if (stub) {
+    if (opts.abortSignal?.aborted) throw opts.abortSignal.reason ?? new Error("aborted");
+    const r = await stub({ system: opts.system, prompt: opts.prompt, maxOutputTokens });
+    if (opts.abortSignal?.aborted) throw opts.abortSignal.reason ?? new Error("aborted");
+    opts.onProgress?.(r.text);
+    return { text: r.text, finishReason: r.finishReason ?? "stop", usage: r.usage ?? { inputTokens: estimateTokens(opts.system + opts.prompt), outputTokens: estimateTokens(r.text) } };
+  }
   const model = await getLanguageModel();
-  // Stream so long generations (large conversions) don't hit idle timeouts.
+  // Stream so long generations don't hit idle timeouts.
   let streamError: unknown = null;
   const result = streamText({
     model,
     system: opts.system,
     prompt: opts.prompt,
-    maxOutputTokens: opts.maxOutputTokens ?? 8192,
+    maxOutputTokens,
     maxRetries: 2,
     abortSignal: opts.abortSignal,
     onError: ({ error }: { error: unknown }) => {
@@ -139,20 +222,44 @@ export async function complete(opts: {
   });
   let text = "";
   try {
-    if (opts.onProgress) {
-      let last = 0;
-      for await (const chunk of result.textStream) {
-        text += chunk;
-        if (Date.now() - last > 3000) { last = Date.now(); opts.onProgress(text); }
+    let last = 0;
+    for await (const chunk of result.textStream) {
+      text += chunk;
+      if (opts.onProgress && Date.now() - last > 3000) {
+        last = Date.now();
+        opts.onProgress(text);
       }
-    } else {
-      text = await result.text;
     }
   } catch (err) {
     throw streamError ?? err;
   }
   if (streamError) throw streamError;
-  return text;
+  let finishReason = "stop";
+  let usage: AiUsage = { inputTokens: null, outputTokens: null };
+  try {
+    finishReason = await result.finishReason;
+    const u = await result.usage;
+    usage = { inputTokens: u.inputTokens ?? null, outputTokens: u.outputTokens ?? null };
+  } catch {
+    // some providers do not report these; the JSON check below still catches a broken reply
+  }
+  return { text, finishReason, usage };
+}
+
+/** The reply text. A reply cut off by the output limit throws IncompleteReplyError. */
+export async function complete(opts: Parameters<typeof completeFull>[0]): Promise<string> {
+  const r = await completeFull(opts);
+  if (r.finishReason === "length") throw new IncompleteReplyError("cut_off", r);
+  return r.text;
+}
+
+/** Ask for a JSON reply. A cut-off or unreadable reply throws IncompleteReplyError; nothing partial is returned. */
+export async function askJson<T>(opts: Parameters<typeof completeFull>[0]): Promise<{ value: T; reply: AiReply }> {
+  const r = await completeFull(opts);
+  if (r.finishReason === "length") throw new IncompleteReplyError("cut_off", r);
+  const value = extractJson<T>(r.text);
+  if (value === null || typeof value !== "object") throw new IncompleteReplyError("unparseable", r);
+  return { value, reply: r };
 }
 
 export async function quickPing(): Promise<string> {
@@ -163,6 +270,7 @@ export async function quickPing(): Promise<string> {
 
 export function describeAiError(err: unknown): string {
   if (err instanceof AiNotConfiguredError) return err.message;
+  if (err instanceof IncompleteReplyError) return `${err.message} The work was too big for one reply even in smaller steps; try a model with a larger output limit in Settings.`;
   const e = err as { message?: string; statusCode?: number; responseBody?: string };
   let msg = e?.message ?? String(err);
   if (e?.statusCode === 401 || e?.statusCode === 403) msg = `Authentication failed (${e.statusCode}). Check the API key in Settings.`;

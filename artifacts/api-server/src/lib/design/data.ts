@@ -45,10 +45,13 @@ import { fieldLabel } from "./problems";
 export { fieldLabel };
 
 /** The data block the architect reads: sources, links and demand, with handles. */
-export function dataBlock(inp: DesignInputs): string {
+export function dataBlock(inp: DesignInputs, only?: { tables?: Set<number>; items?: Set<number> }): string {
   const { idx } = inp;
   const out: string[] = ["SOURCES (table handle T<id>, name, file; then its fields as F<id> name type [PK]; refer to a field as F<id> or T<id>.name)"];
-  for (const t of activeTables(idx)) {
+  const all = activeTables(idx);
+  const shown = only?.tables ? all.filter((t) => only.tables!.has(t.id)) : all;
+  if (shown.length < all.length) out[0] += `. Only the ${shown.length} source tables this step needs are shown, of ${all.length}.`;
+  for (const t of shown) {
     const keys = t.keys.map((k) => `${k.kind}(${k.fields.join(",")})`).join(" ");
     out.push(
       `T${t.id} ${q(t.schemaName ? `${t.schemaName}.${t.name}` : t.name)} file=${q(t.file.fileName)}${t.fromDemand ? " BUILT-FROM-DEMAND(no real file yet)" : ""}${t.rowCount != null ? ` rows=${t.rowCount}` : ""}${keys ? ` keys=${q(keys)}` : ""}${t.definition ? ` note=${q(t.definition, 80)}` : ""}`,
@@ -56,17 +59,24 @@ export function dataBlock(inp: DesignInputs): string {
     const fs = activeFieldsOf(idx, t.id).map((f) => `F${f.id} ${q(f.name, 60)} ${f.logicalType}${f.isKey ? " PK" : ""}`);
     out.push(`  fields: ${fs.join(", ")}`);
   }
-  const live = inp.links.filter((l) => l.status !== "rejected" && idx.tables.get(l.childTableId)?.active && idx.tables.get(l.parentTableId)?.active);
+  const live = inp.links.filter(
+    (l) =>
+      l.status !== "rejected" &&
+      idx.tables.get(l.childTableId)?.active &&
+      idx.tables.get(l.parentTableId)?.active &&
+      (!only?.tables || only.tables.has(l.childTableId) || only.tables.has(l.parentTableId)),
+  );
   out.push("", "LINKS (handle: child fields -> parent fields, status)");
   for (const l of live) out.push(`L${l.id} ${linkText(idx, l)} ${l.status}${l.origin === "declared" ? " declared" : ""}`);
   if (!live.length) out.push("(none)");
   out.push("", "DEMAND ITEMS (handle kind name: source fields; files asking)");
-  for (const i of inp.items) {
+  const items = only?.items ? inp.items.filter((i) => only.items!.has(i.id)) : inp.items;
+  for (const i of items) {
     const fields = i.bindings.filter((b) => !b.problem).map((b) => `T${b.tableId}.${b.fieldName}`).join(", ");
     const calc = i.calculation ? ` calc=${q(i.calculation, 160)}` : "";
     out.push(`D${i.id} ${i.kind} ${q(i.name, 80)}${i.aggregation ? ` agg=${i.aggregation}` : ""}${i.level ? ` level=${i.level}` : ""}${calc}: ${fields || "(no source field)"}; files=${i.fileCount}${i.important ? " IMPORTANT" : ""}`);
   }
-  if (!inp.items.length) out.push("(none)");
+  if (!items.length) out.push("(none)");
   return out.join("\n");
 }
 

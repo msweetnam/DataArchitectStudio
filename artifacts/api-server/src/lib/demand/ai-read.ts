@@ -1,7 +1,10 @@
 import { streamText, type ModelMessage } from "ai";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { extractJson, getLanguageModel } from "../ai";
+import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db, aiReadCacheTable } from "@workspace/db";
+import { extractJson, getLanguageModel, completeFull, aiStubbed, type AiReply } from "../ai";
 import { Problems } from "../sources/types";
 import type { DemandFileKind, DemandReadResult, FieldRef, FieldUsage, RawItem } from "./types";
 
@@ -134,26 +137,97 @@ const usageFor = (it: AiItem): FieldUsage => {
  * Read a report export, screenshot or document with the AI: the measures, attributes, slicers, filters, grain and
  * KPIs it shows or asks for. `knownFields` (table.column names only, never values) help it use the sources' names.
  */
+type Parts = Exclude<ModelMessage["content"], string>;
+
+/** One AI request for a file's parts: the reply, why it stopped and the tokens used. */
+async function readOnce(intro: string, parts: Parts, abortSignal?: AbortSignal): Promise<AiReply> {
+  if (aiStubbed()) {
+    const text = parts.map((p) => (p.type === "text" ? p.text : `[${p.type}]`)).join("\n");
+    return completeFull({ system: SYSTEM, prompt: `${intro}\n${text}`, maxOutputTokens: 8000, abortSignal });
+  }
+  const model = await getLanguageModel();
+  const result = streamText({
+    model,
+    system: SYSTEM,
+    messages: [{ role: "user", content: [{ type: "text" as const, text: intro }, ...parts] } as ModelMessage],
+    maxOutputTokens: 8000,
+    maxRetries: 2,
+    abortSignal,
+  });
+  const text = await result.text;
+  let finishReason = "stop";
+  let usage: AiReply["usage"] = { inputTokens: null, outputTokens: null };
+  try {
+    finishReason = await result.finishReason;
+    const u = await result.usage;
+    usage = { inputTokens: u.inputTokens ?? null, outputTokens: u.outputTokens ?? null };
+  } catch {
+    // not reported by every provider
+  }
+  return { text, finishReason, usage };
+}
+
+/** Split a text part in two at a line break near the middle, keeping the file wrapper on both halves. */
+function halves(text: string): [string, string] | null {
+  const m = text.match(/^(<file_content[^>]*>\n)([\s\S]*)(\n<\/file_content>)$/);
+  const [head, body, tail] = m ? [m[1]!, m[2]!, m[3]!] : ["", text, ""];
+  if (body.length < 2000) return null;
+  let cut = body.lastIndexOf("\n", Math.floor(body.length / 2));
+  if (cut < body.length / 4) cut = Math.floor(body.length / 2);
+  return [head + body.slice(0, cut) + tail, head + body.slice(cut) + tail];
+}
+
+type Parsed = { summary?: string; items?: AiItem[] };
+
+/**
+ * Read the parts; a cut-off or unreadable reply is never kept. Text that was too long for one reply is read again in
+ * halves (up to a few times); anything else that cannot be read whole is reported as a problem.
+ */
+async function readParts(intro: string, parts: Parts, problems: Problems, depth: number, abortSignal?: AbortSignal): Promise<Parsed | null> {
+  const reply = await readOnce(intro, parts, abortSignal);
+  const parsed = reply.finishReason === "length" ? null : extractJson<Parsed>(reply.text);
+  if (parsed) return parsed;
+  const only = parts.length === 1 && parts[0]!.type === "text" ? (parts[0] as { text: string }).text : null;
+  const split = only && depth < 4 ? halves(only) : null;
+  if (split) {
+    const a = await readParts(intro, [{ type: "text", text: split[0] }], problems, depth + 1, abortSignal);
+    const b = await readParts(intro, [{ type: "text", text: split[1] }], problems, depth + 1, abortSignal);
+    if (!a && !b) return null;
+    return { summary: a?.summary || b?.summary || "", items: [...(a?.items ?? []), ...(b?.items ?? [])] };
+  }
+  if (depth === 0) {
+    problems.add(
+      "whole file",
+      reply.finishReason === "length"
+        ? "The AI's reading of this file was cut off before it finished, so none of it was kept; split the file into smaller files and add them"
+        : "The AI's reading of this file could not be understood; try adding it again",
+    );
+  } else {
+    problems.add("part of the file", reply.finishReason === "length" ? "The AI's reading of part of this file was cut off, so that part was not kept" : "The AI's reading of part of this file could not be understood, so that part was not kept");
+  }
+  return null;
+}
+
+/**
+ * Read a report export, screenshot or document with the AI: the measures, attributes, slicers, filters, grain and
+ * KPIs it shows or asks for. `knownFields` (table.column names only, never values) help it use the sources' names.
+ * The same file (same bytes and known fields) is never sent to the AI twice: the earlier reading is reused.
+ */
 export async function readDemandWithAi(buf: Buffer, fileName: string, knownFields: string[], abortSignal?: AbortSignal): Promise<DemandReadResult> {
   const problems = new Problems();
   const file = await fileParts(buf, fileName, problems);
   const empty = (kind: DemandFileKind, format: string | null): DemandReadResult => ({ kind, format, readBy: "ai", summary: "", items: [], problems: problems.list, problemCount: problems.count, bytesTotal: buf.length });
   if (!file) return empty("report", null);
-  const model = await getLanguageModel();
   const known = knownFields.length ? `Known source fields (table.column):\n${knownFields.slice(0, 600).join("\n")}` : "No sources have been added yet: the tables will be built from the demand files. For fields, name the table each one would live in as this business's operational database would (singular snake_case, e.g. customer, account, loan, transaction) and use the same table name for the same thing every time.";
-  const content = [
-    { type: "text" as const, text: `File name: ${fileName}\n${known}\n\nList what this file asks of the data, as the JSON object described.` },
-    ...(file.parts as Exclude<ModelMessage["content"], string>),
-  ];
-  const result = streamText({
-    model,
-    system: SYSTEM,
-    messages: [{ role: "user", content } as ModelMessage],
-    maxOutputTokens: 8000,
-    maxRetries: 2,
-    abortSignal,
-  });
-  return demandFromAiReply(await result.text, file.kind, file.format, problems, buf.length);
+  const intro = `File name: ${fileName}\n${known}\n\nList what this file asks of the data, as the JSON object described.`;
+  const hash = createHash("sha256").update(fileName.toLowerCase().replace(/^.*\./, "")).update("\0").update(buf).update("\0").update(known).digest("hex");
+  const [cached] = await db.select().from(aiReadCacheTable).where(eq(aiReadCacheTable.hash, `demand:${hash}`));
+  if (cached) return { ...(cached.result as unknown as DemandReadResult), bytesTotal: buf.length };
+  const parsed = await readParts(intro, file.parts as Parts, problems, 0, abortSignal);
+  if (!parsed) return empty(file.kind, file.format);
+  const result = demandFromAiReply(JSON.stringify(parsed), file.kind, file.format, problems, buf.length);
+  if (!problems.count) await db.insert(aiReadCacheTable).values({ hash: `demand:${hash}`, result: result as unknown as Record<string, unknown> }).onConflictDoNothing();
+  return result;
 }
 
 /**

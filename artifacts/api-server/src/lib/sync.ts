@@ -166,7 +166,7 @@ export async function undoBatch(physicalDiagramId: number, changeIds: number[]):
 
 // ---------------- push ----------------
 
-function describeItem(it: DiffItem): string {
+export function describeItem(it: DiffItem): string {
   const where = (s: DiffItem["logical"]) => (s ? (s.entityName ? `${s.entityName}.${s.name}` : s.name) : "");
   if (it.status === "only_logical")
     return `- [${it.key}] NEW IN LOGICAL ${it.kind} ${where(it.logical)} (${it.logical!.detail}) — add it to the physical model`;
@@ -224,69 +224,15 @@ export function describeOp(op: AiOp): string {
   }
 }
 
-function isDomainOnly(it: DiffItem) {
+export function isDomainOnly(it: DiffItem) {
   const real = it.props.filter((p) => !p.expected);
   return it.kind === "attribute" && it.status === "changed" && real.length > 0 && real.every((p) => p.prop === "domainId");
 }
 
-/** Ask the target architect how to bring the selected logical changes into the physical model. Nothing is applied. */
+/** Ask the target architect how to bring the selected logical changes into the physical model, in steps. Nothing is applied. */
 export async function pushPreview(physicalDiagramId: number, keys: string[]): Promise<PushPreview> {
-  const cmp = await compareDiagrams(physicalDiagramId);
-  const items = pick(cmp, keys);
-  const { ctx } = cmp;
-  const pEnt = new Map(ctx.P.entities.map((e) => [e.id, e]));
-  const pAttr = new Map(ctx.P.attributes.map((a) => [a.id, a]));
-  const ops: AiOp[] = [];
-  for (const it of items.filter(isDomainOnly)) {
-    const a = pAttr.get(it.physical!.id)!;
-    ops.push({ op: "bind_domain", table: pEnt.get(a.entityId)!.name, column: a.name, domain: it.props.find((p) => p.prop === "domainId")!.logical });
-  }
-  const rest = items.filter((i) => !isDomainOnly(i));
-  if (!rest.length) {
-    return { reply: "These are domain bindings only, so they are applied directly without the architect.", operations: ops.map((op) => ({ op, summary: describeOp(op) })), decisions: [], findings: [] };
-  }
-  const target = ctx.physicalRow.targetId ? await loadTarget(ctx.physicalRow.targetId) : null;
-  if (!target) throw new CompareError("The physical model's target no longer exists.");
-  const system = architectSystem(target, await knowledgePack(target), ctx.physicalRow);
-  const prompt = `The user changed the LOGICAL model after you converted it and wants to bring these differences into the PHYSICAL model you own.
-
-LOGICAL MODEL (source of truth for the selected differences):
-${describeGraph(ctx.L)}
-
-CURRENT PHYSICAL MODEL:
-${describeGraph(ctx.physicalRow.architecture === "medallion" ? await loadDiagramGraph(ctx.physicalRow.id) : ctx.P)}
-${ctx.physicalRow.architecture === "medallion" ? `${await transformationContext(ctx.physicalRow, await loadDiagramGraph(ctx.physicalRow.id))}
-This is a medallion design. The differences were found against the ${(ctx.mirrorLayer ?? "silver").toUpperCase()} layer, which implements the logical model. Apply them to the ${ctx.mirrorLayer ?? "silver"} tables, then carry them through: add or adjust the upstream columns and tables that supply them (bronze${ctx.mirrorLayer === "gold" ? ", silver" : ""}), ${ctx.mirrorLayer === "gold" ? "" : "the gold tables that consume them, "}and the transformations between the layers.
-` : ""}
-SELECTED DIFFERENCES TO PUSH:
-${rest.map(describeItem).join("\n")}
-
-Apply each difference the way you would have at conversion: physical naming, mapped types for ${target.name}, your earlier modeling approach (dimensional or normalized), and the target's best practices. If a difference should not be carried over as-is (for example the platform does not support it), adapt it and explain why in a decision. Only touch what the selected differences need.
-On add_table, add_column columns and add_key/add_index/add_check set "source" to the logical object it comes from ("LogicalEntity", "LogicalEntity.LogicalAttribute" or "LogicalEntity.LogicalKeyName") so lineage is kept.
-
-${opsSpecFor(ctx.physicalRow)}
-
-Return JSON:
-{"reply":"short Markdown summary for the user of what you will change and why","operations":[...],"decisions":[{"object":"table.column","title":"...","rationale":"...","practice":"... or null"}],"findings":[{"object":"...","severity":"info|warning|critical","message":"...","suggestion":"..."}]}`;
-  const text = await complete({ system, prompt, maxOutputTokens: 16000 });
-  const parsed = extractJson<{ reply?: string; operations?: AiOp[]; decisions?: AiDecision[]; findings?: AiFinding[] }>(text);
-  if (!parsed) throw new Error("The architect did not return a usable plan. Try again.");
-  const all = [...ops, ...(parsed.operations ?? []).filter((o) => o && typeof o === "object" && typeof o.op === "string")];
-  return {
-    reply: parsed.reply ?? "",
-    operations: all.map((op) => ({ op, summary: describeOp(op) })),
-    decisions: (parsed.decisions ?? [])
-      .filter((d) => d && d.title && d.rationale)
-      .map((d) => ({ object: String(d.object ?? ""), title: String(d.title), rationale: String(d.rationale), practice: d.practice ?? null })),
-    findings: (parsed.findings ?? [])
-      .filter((f) => f && f.message)
-      .map((f) => ({
-        object: String(f.object ?? ""),
-        severity: ["info", "warning", "critical"].includes(f.severity ?? "") ? f.severity! : "info",
-        message: String(f.message),
-        suggestion: f.suggestion ?? null,
-      })),
-  };
+  const { pushPreviewStepped } = await import("./pushJob");
+  return pushPreviewStepped(physicalDiagramId, keys);
 }
 
 /** Apply a push preview the user approved. */
@@ -295,7 +241,8 @@ export async function pushApply(
   input: { keys: string[]; operations: AiOp[]; decisions: AiDecision[]; findings: AiFinding[]; reply: string },
 ): Promise<SyncResult> {
   const cmp = await compareDiagrams(physicalDiagramId);
-  const items = cmp.items.filter((i) => input.keys.includes(i.key));
+  const want = new Set(input.keys);
+  const items = cmp.items.filter((i) => want.has(i.key));
   const { changes, errors } = await applyOperations(physicalDiagramId, input.operations, { lineage: cmp.ctx.L, actor: "architect" });
   const created = { entity: [] as number[], attribute: [] as number[], constraint: [] as number[] };
   for (const c of changes) {
@@ -592,37 +539,14 @@ export function logicalChanges(items: DiffItem[]): DiffItem[] {
   return items.filter((i) => !i.expected && !i.ignored && (i.origin === "logical" || i.origin === "both"));
 }
 
-async function setDiagramStatus(id: number, status: string, statusMessage: string | null, onlyIf?: string) {
-  const where = onlyIf ? and(eq(diagramsTable.id, id), eq(diagramsTable.status, onlyIf)) : eq(diagramsTable.id, id);
-  await db.update(diagramsTable).set({ status, statusMessage }).where(where);
+export function clearStatus(id: number) {
   clearOutOfSyncCache(id);
 }
 
-/**
- * "Generate physical" for a platform that already has a physical model: push every logical change it does not have yet
- * through its target architect, in the background. The diagram is "updating" meanwhile.
- */
-export async function startUpdateFromLogical(physicalDiagramId: number): Promise<{ started: boolean; message: string; changes: number }> {
-  const row = await getDiagramRow(physicalDiagramId);
-  if (!row) throw new CompareError("Diagram not found");
-  if (row.status === "updating" || row.status === "converting") throw new UpdateBusyError("The architect is already working on this physical model.");
-  if (row.status !== "ready") throw new CompareError("This physical model did not finish. Delete it and generate it again.");
-  const cmp = await compareDiagrams(physicalDiagramId);
-  const items = logicalChanges(cmp.items);
-  if (!items.length) return { started: false, message: "This physical model already has every change from the logical model.", changes: 0 };
-  const keys = items.map((i) => i.key);
-  await setDiagramStatus(physicalDiagramId, "updating", `Bringing in ${keys.length} change${keys.length === 1 ? "" : "s"} from the logical model`);
-  void (async () => {
-    try {
-      const preview = await pushPreview(physicalDiagramId, keys);
-      const r = await pushApply(physicalDiagramId, { keys, operations: preview.operations.map((o) => o.op), decisions: preview.decisions, findings: preview.findings, reply: preview.reply });
-      await setDiagramStatus(physicalDiagramId, "ready", r.errors.length ? `Updated from the logical model; some changes could not be applied: ${r.errors.join("; ")}` : null, "updating");
-    } catch (err) {
-      const { describeAiError } = await import("./ai");
-      await setDiagramStatus(physicalDiagramId, "ready", `The update from the logical model failed: ${describeAiError(err)}`, "updating");
-    }
-  })();
-  return { started: true, message: `The architect is bringing ${keys.length} logical change${keys.length === 1 ? "" : "s"} into this physical model.`, changes: keys.length };
+/** "Generate physical" for a platform that already has a physical model (runs as a stepped job). */
+export async function startUpdateFromLogical(physicalDiagramId: number) {
+  const m = await import("./pushJob");
+  return m.startUpdateFromLogical(physicalDiagramId);
 }
 
 export class UpdateBusyError extends Error {}

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { db, entitiesTable, attributesTable, relationshipsTable, constraintsTable, type ColumnPairRow } from "@workspace/db";
 import { stringOptions } from "./modelStore";
 
@@ -222,4 +223,13 @@ export async function persistGraph(
     relationshipCount++;
   }
   return { entityCount: tables.length, relationshipCount, warnings };
+}
+
+/** Move many tables at once (one statement per few hundred tables). */
+export async function setPositions(list: { id: number; x: number; y: number }[]) {
+  for (let i = 0; i < list.length; i += 500) {
+    const chunk = list.slice(i, i + 500);
+    const values = sql.join(chunk.map((p) => sql`(${p.id}::int, ${p.x}::double precision, ${p.y}::double precision)`), sql`, `);
+    await db.execute(sql`update diagram_entities as e set x = v.x, y = v.y from (values ${values}) as v(id, x, y) where e.id = v.id`);
+  }
 }

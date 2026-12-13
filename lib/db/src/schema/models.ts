@@ -7,6 +7,7 @@ import {
   doublePrecision,
   timestamp,
   jsonb,
+  index,
 } from "drizzle-orm/pg-core";
 
 /** How a target table is built from the sources (logical design only). Ids are source table, field and link ids. */
@@ -86,7 +87,7 @@ export const entitiesTable = pgTable("diagram_entities", {
   options: jsonb("options").$type<Record<string, string>>().notNull().default({}),
   /** Logical design built from sources: how this table is built from them. */
   lineage: jsonb("lineage").$type<TableLineage | null>(),
-});
+}, (t) => [index("diagram_entities_diagramId_idx").on(t.diagramId)]);
 
 export const attributesTable = pgTable("diagram_attributes", {
   id: serial("id").primaryKey(),
@@ -107,7 +108,7 @@ export const attributesTable = pgTable("diagram_attributes", {
   domainId: integer("domain_id"),
   /** Logical design built from sources: the source fields this column comes from. */
   lineage: jsonb("lineage").$type<ColumnLineage | null>(),
-});
+}, (t) => [index("diagram_attributes_entityId_idx").on(t.entityId)]);
 
 /** Named keys and indexes on a table: ak = alternate key (unique), ie = inversion entry (non-unique index), check = table check. */
 export const constraintsTable = pgTable("diagram_constraints", {
@@ -120,7 +121,7 @@ export const constraintsTable = pgTable("diagram_constraints", {
   attributeIds: jsonb("attribute_ids").$type<number[]>().notNull().default([]),
   expression: text("expression"),
   sourceConstraintId: integer("source_constraint_id"),
-});
+}, (t) => [index("diagram_constraints_entityId_idx").on(t.entityId)]);
 
 /** Model-level reusable column definitions. */
 export const domainsTable = pgTable("model_domains", {
@@ -150,7 +151,7 @@ export const submodelsTable = pgTable("diagram_submodels", {
   layer: text("layer"),
   /** Nested submodels: the parent always holds every table of its children. Null = child of the main diagram. */
   parentId: integer("parent_id"),
-});
+}, (t) => [index("diagram_submodels_diagramId_idx").on(t.diagramId)]);
 
 export const submodelMembersTable = pgTable("diagram_submodel_members", {
   id: serial("id").primaryKey(),
@@ -162,7 +163,7 @@ export const submodelMembersTable = pgTable("diagram_submodel_members", {
     .references(() => entitiesTable.id, { onDelete: "cascade" }),
   x: doublePrecision("x").notNull().default(0),
   y: doublePrecision("y").notNull().default(0),
-});
+}, (t) => [index("diagram_submodel_members_submodelId_idx").on(t.submodelId)]);
 
 export type ColumnMappingRow = { column: string; expression: string };
 
@@ -210,7 +211,7 @@ export const relationshipsTable = pgTable("diagram_relationships", {
   cardinality: text("cardinality").notNull().default("zero-or-more"),
   parentOptional: boolean("parent_optional").notNull().default(false),
   columnPairs: jsonb("column_pairs").$type<ColumnPairRow[]>().notNull().default([]),
-});
+}, (t) => [index("diagram_relationships_diagramId_idx").on(t.diagramId)]);
 
 export const changesTable = pgTable("diagram_changes", {
   id: serial("id").primaryKey(),
@@ -228,7 +229,7 @@ export const changesTable = pgTable("diagram_changes", {
   reviewed: boolean("reviewed").notNull().default(false),
   undone: boolean("undone").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [index("diagram_changes_diagramId_idx").on(t.diagramId)]);
 
 export type Model = typeof modelsTable.$inferSelect;
 export type DiagramRow = typeof diagramsTable.$inferSelect;

@@ -14,6 +14,8 @@ import {
   UndoCompareBatchBody,
   UndoCompareBatchResponse,
   UpdatePhysicalFromLogicalResponse,
+  StartComparePushPlanBody,
+  StartComparePushPlanResponse,
 } from "@workspace/api-zod";
 import { getDiagramRow, serializeChange } from "../lib/modelStore";
 import { compareDiagrams, setIgnored, setPair, CompareError } from "../lib/compare";
@@ -22,6 +24,8 @@ import type { AiOp } from "../lib/architect";
 import { loadTarget } from "../lib/architect";
 import { AiNotConfiguredError, describeAiError } from "../lib/ai";
 import { body, fail, intParam } from "./util";
+import { startPushPlan } from "../lib/pushJob";
+import { serializeJob } from "../lib/jobs/engine";
 
 const router: IRouter = Router();
 
@@ -102,6 +106,17 @@ router.post(
     if (!input) return;
     if (!input.keys.length) return fail(res, 400, "Select at least one difference to push.");
     res.json(PreviewComparePushResponse.parse(await pushPreview(id, input.keys)));
+  }),
+);
+
+router.post(
+  "/diagrams/:diagramId/compare/push-plan",
+  handle(async (id, req, res) => {
+    const input = body(StartComparePushPlanBody, req, res);
+    if (!input) return;
+    if (!input.keys.length) return fail(res, 400, "Select at least one difference to push.");
+    const job = await startPushPlan(id, input.keys);
+    res.status(202).json(StartComparePushPlanResponse.parse(await serializeJob(job)));
   }),
 );
 

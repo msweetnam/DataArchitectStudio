@@ -41,7 +41,10 @@ const run = (cmd, args, cwd) => {
 
 run("pnpm", ["--filter", "@workspace/db", "run", "push-force"], root);
 
+// `node test/run.mjs large compare` runs only the test files whose names contain one of the words
+const only = process.argv.slice(2);
 const files = readdirSync(here)
   .filter((f) => f.endsWith(".test.ts"))
+  .filter((f) => !only.length || only.some((w) => f.includes(w)))
   .map((f) => path.join(here, f));
 run(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...files], path.resolve(here, ".."));

@@ -13,4 +13,6 @@ export interface SourceRereadResult {
   changes: SourceRereadChange[];
   correctionsKept: string[];
   correctionsLost: string[];
+  /** The file has the same bytes as last time, so nothing was read into the model again. */
+  unchanged?: boolean;
 }

@@ -11,4 +11,9 @@ import type { ChangeEntry } from './changeEntry';
 export interface ArchitectReply {
   messages: ArchitectMessage[];
   appliedChanges: ChangeEntry[];
+  /**
+     * Why the architect could not finish (nothing partial was applied or shown).
+     * @nullable
+     */
+  error?: string | null;
 }
