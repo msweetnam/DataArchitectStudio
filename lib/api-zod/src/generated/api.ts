@@ -2204,6 +2204,12 @@ export const GenerateDiagramOutputParams = zod.object({
   "format": zod.coerce.string().describe('One of the target\'s outputFormats ids, or "default" for the target\'s first format.')
 })
 
+export const GenerateDiagramOutputQueryParams = zod.object({
+  "submodelId": zod.coerce.number().int().optional().describe('Export only the tables of this submodel of the diagram.'),
+  "viewId": zod.coerce.number().int().optional().describe('Export only the tables of this view of the diagram.'),
+  "entityIds": zod.coerce.string().optional().describe('Comma-separated table ids; export only these tables of the diagram.')
+})
+
 export const GenerateDiagramOutputResponse = zod.object({
   "format": zod.string(),
   "label": zod.string(),

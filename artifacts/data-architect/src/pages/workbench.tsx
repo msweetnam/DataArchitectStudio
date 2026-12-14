@@ -67,6 +67,8 @@ import { useToast } from "@/hooks/use-toast";
 
 import { StyleBadge } from "@/components/model/design-style";
 
+import { ExportMenu } from "@/components/export-menu";
+
 const nodeTypes = { entity: EntityNode };
 /** Above this many tables on the canvas the overview map starts hidden (it redraws every table on each move). */
 const MINIMAP_MAX = 250;
@@ -1003,6 +1005,14 @@ function Workbench() {
               {!!d.diagram.outOfSyncCount && <span className="ml-0.5 font-mono text-[10px] text-[hsl(var(--amber))]">{d.diagram.outOfSyncCount}</span>}
             </ToolBtn>
           )}
+          <span className="w-px h-4 bg-border mx-1" />
+          <ExportMenu
+            diagramId={diagramId}
+            kind={d.diagram.kind}
+            targetId={d.diagram.targetId}
+            disabled={!entities.length || status === "converting"}
+            scope={activeView ? { label: `View ${activeView.name} (${visibleEntities.length} ${isPhysical ? "tables" : "entities"})`, viewId: activeView.id } : activeSubmodel ? { label: `${activeSubmodel.layer ? "Layer" : "Submodel"} ${activeSubmodel.name} (${visibleEntities.length} ${isPhysical ? "tables" : "entities"})`, submodelId: activeSubmodel.id } : { label: `Whole diagram (${entities.length} ${isPhysical ? "tables" : "entities"})` }}
+          />
           {!isPhysical && <ToolBtn onClick={() => setGenOpen(true)} title="Generate physical model" testId="button-toolbar-generate"><Wand2 className="w-3.5 h-3.5 text-primary" />Generate physical</ToolBtn>}
           <div className="ml-auto flex items-center gap-3 font-mono text-[10.5px] text-muted-foreground">
             {ops.pending && <span className="pulse-dot">saving</span>}

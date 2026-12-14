@@ -4,6 +4,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import {
   db,
   diagramsTable,
+  modelsTable,
   entitiesTable,
   attributesTable,
   relationshipsTable,
@@ -14,6 +15,8 @@ import {
   targetsTable,
   submodelsTable,
   submodelMembersTable,
+  viewsTable,
+  viewMembersTable,
   transformationsTable,
 } from "@workspace/db";
 import {
@@ -118,7 +121,7 @@ import {
   UpdateDiagramVersionResponse,
   RestoreDiagramVersionResponse,
 } from "@workspace/api-zod";
-import { generate } from "../lib/generators";
+import { generate, subsetGraph, exportFileName } from "../lib/generators";
 import { formatsForFamily } from "../lib/targetPacks";
 import { chat, review } from "../lib/architect";
 import { cancelConversion } from "../lib/conversion";
@@ -752,21 +755,56 @@ router.get("/diagrams/:diagramId/output/:format", async (req, res): Promise<void
     formats.find((f) => f.id === requested) ??
     formats.find((f) => f.id === d.outputFormat) ??
     formats[0]!;
-  const g = await loadDiagramGraph(d.id);
+  const full = await loadDiagramGraph(d.id);
+  // A submodel (or view) or an explicit list of tables exports only those tables.
+  let subsetName: string | null = null;
+  let keep: Set<number> | null = null;
+  const subRaw = req.query["submodelId"];
+  if (subRaw !== undefined && subRaw !== "") {
+    const sid = Number(subRaw);
+    const [sm] = Number.isInteger(sid) && sid > 0 ? await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, sid), eq(submodelsTable.diagramId, d.id))) : [];
+    if (!sm) return fail(res, 404, "Submodel not found in this diagram");
+    const members = await db.select({ entityId: submodelMembersTable.entityId }).from(submodelMembersTable).where(eq(submodelMembersTable.submodelId, sm.id));
+    keep = new Set(members.map((m) => m.entityId));
+    subsetName = sm.name;
+  }
+  const viewRaw = req.query["viewId"];
+  if (viewRaw !== undefined && viewRaw !== "") {
+    const vid = Number(viewRaw);
+    const [v] = Number.isInteger(vid) && vid > 0 ? await db.select().from(viewsTable).where(and(eq(viewsTable.id, vid), eq(viewsTable.diagramId, d.id))) : [];
+    if (!v) return fail(res, 404, "View not found in this diagram");
+    const members = await db.select({ entityId: viewMembersTable.entityId }).from(viewMembersTable).where(eq(viewMembersTable.viewId, v.id));
+    const set = new Set(members.map((m) => m.entityId));
+    keep = keep ? new Set([...keep].filter((x) => set.has(x))) : set;
+    subsetName = subsetName ? `${subsetName} - ${v.name}` : v.name;
+  }
+  const idsRaw = req.query["entityIds"];
+  if (typeof idsRaw === "string" && idsRaw.trim()) {
+    const ids = idsRaw.split(",").map((x) => Number(x.trim()));
+    if (ids.some((n) => !Number.isInteger(n) || n <= 0)) return fail(res, 400, "entityIds must be a comma-separated list of table ids");
+    const set = new Set(ids);
+    keep = keep ? new Set([...keep].filter((x) => set.has(x))) : set;
+  }
+  const g = keep ? subsetGraph(full, keep) : full;
+  if (keep && !subsetName) subsetName = `${g.entities.length} table${g.entities.length === 1 ? "" : "s"}`;
+  const inGraph = new Set(g.entities.map((e) => e.id));
   const critical = await db
     .select()
     .from(findingsTable)
     .where(and(eq(findingsTable.diagramId, d.id), eq(findingsTable.status, "open"), eq(findingsTable.severity, "critical")));
   const entName = new Map(g.entities.map((e) => [e.id, e.name]));
-  const criticalFindings = critical.map((f) => (f.entityId && entName.has(f.entityId) && !f.message.includes(entName.get(f.entityId)!) ? `${entName.get(f.entityId)}: ${f.message}` : f.message));
-  const out = generate(fmt.id, g, d.name, { criticalFindings });
-  const slug = d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "model";
+  const criticalFindings = critical
+    .filter((f) => !keep || !f.entityId || inGraph.has(f.entityId))
+    .map((f) => (f.entityId && entName.has(f.entityId) && !f.message.includes(entName.get(f.entityId)!) ? `${entName.get(f.entityId)}: ${f.message}` : f.message));
+  const [m] = await db.select({ name: modelsTable.name }).from(modelsTable).where(eq(modelsTable.id, d.modelId));
+  const title = [m?.name, d.name, subsetName].filter(Boolean).join(" - ");
+  const out = generate(fmt.id, g, title, { criticalFindings });
   res.json(
     GenerateDiagramOutputResponse.parse({
       format: fmt.id,
       label: fmt.label,
       language: fmt.language,
-      fileName: `${slug}.${out.ext}`,
+      fileName: exportFileName([m?.name, d.name, subsetName, fmt.id], out.ext),
       content: out.content,
       formats,
     }),

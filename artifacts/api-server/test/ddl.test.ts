@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import type { EntityRow, AttributeRow, RelationshipRow, ConstraintRow } from "@workspace/db";
-import { generate, sparkStatementsFor, fitName, redshiftOptions, toRedshiftType, type Graph } from "../src/lib/generators";
+import { generate, sparkStatementsFor, fitName, type Graph, exportFileName, redshiftOptions, subsetGraph, toRedshiftType } from "../src/lib/generators";
 import { graphIssues } from "../src/lib/lint";
 import { parseDdl } from "../src/lib/importers/ddl";
 import { SAMPLE_DDL } from "../src/lib/seed";
@@ -359,5 +359,27 @@ describe("lint rules", () => {
     assert.match(sql.split("CREATE")[0]!, /WARNING: this model has 1 open critical finding[\s\S]*primary key misses order_date_key/);
     const nb = generate("fabric-lakehouse-pyspark", g, "Star", { criticalFindings: ["x"] }).content;
     assert.match(nb, /^# WARNING/m);
+  });
+});
+
+describe("export of a table subset", () => {
+  test("only the chosen tables, and only the relationships between them", () => {
+    const s = starSchema();
+    const sub = subsetGraph(s.g, new Set([s.date.e.id, s.fact.e.id]));
+    assert.deepEqual(sub.entities.map((e) => e.name).sort(), ["dim_date", "fact_sales"]);
+    assert.ok(sub.attributes.every((a) => a.entityId === s.date.e.id || a.entityId === s.fact.e.id));
+    assert.equal(sub.relationships.length, 2);
+    const ddl = generate("postgres-ddl", sub, "subset").content;
+    assert.match(ddl, /CREATE TABLE fact_sales/);
+    assert.doesNotMatch(ddl, /dim_customer/);
+    const logical = generate("generic-ddl", sub, "subset").content;
+    assert.match(logical, /ANSI SQL/);
+    assert.doesNotMatch(logical, /dim_customer/);
+  });
+
+  test("file names join model, diagram, subset and format without repeats", () => {
+    assert.equal(exportFileName(["Sales", "Sales Postgres", "Gold", "postgres-ddl"], "sql"), "sales-sales-postgres-gold-postgres-ddl.sql");
+    assert.equal(exportFileName(["Sales", "Sales", null, "fabric-lakehouse-pyspark"], "py"), "sales-fabric-lakehouse-pyspark.py");
+    assert.equal(exportFileName(["!!", ""], "sql"), "model.sql");
   });
 });

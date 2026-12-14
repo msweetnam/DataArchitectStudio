@@ -74,6 +74,7 @@ import type {
   ErrorResponse,
   Finding,
   FindingUpdate,
+  GenerateDiagramOutputParams,
   GeneratedOutput,
   HealthStatus,
   IdResult,
@@ -5815,18 +5816,27 @@ export const useUndoCompareBatch = <TError = ErrorType<ErrorResponse>,
     }
 
 export const getGenerateDiagramOutputUrl = (diagramId: number,
-    format: string,) => {
+    format: string,
+    params?: GenerateDiagramOutputParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/diagrams/${diagramId}/output/${format}`
+  return stringifiedParams.length > 0 ? `/api/diagrams/${diagramId}/output/${format}?${stringifiedParams}` : `/api/diagrams/${diagramId}/output/${format}`
 }
 
 export const generateDiagramOutput = async (diagramId: number,
-    format: string, options?: Parameters<typeof customFetch>[1]): Promise<GeneratedOutput> => {
+    format: string,
+    params?: GenerateDiagramOutputParams, options?: Parameters<typeof customFetch>[1]): Promise<GeneratedOutput> => {
 
-  return customFetch<GeneratedOutput>(getGenerateDiagramOutputUrl(diagramId,format),
+  return customFetch<GeneratedOutput>(getGenerateDiagramOutputUrl(diagramId,format,params),
   {
     ...options,
     method: 'GET'
@@ -5840,24 +5850,26 @@ export const generateDiagramOutput = async (diagramId: number,
 
 
 export const getGenerateDiagramOutputQueryKey = (diagramId: number,
-    format: string,) => {
+    format: string,
+    params?: GenerateDiagramOutputParams,) => {
     return [
-    `/api/diagrams/${diagramId}/output/${format}`
+    `/api/diagrams/${diagramId}/output/${format}`, ...(params ? [params] : [])
     ] as const;
     }
 
 
 export const getGenerateDiagramOutputQueryOptions = <TData = Awaited<ReturnType<typeof generateDiagramOutput>>, TError = ErrorType<unknown>>(diagramId: number,
-    format: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+    format: string,
+    params?: GenerateDiagramOutputParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGenerateDiagramOutputQueryKey(diagramId,format);
+  const queryKey =  queryOptions?.queryKey ?? getGenerateDiagramOutputQueryKey(diagramId,format,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof generateDiagramOutput>>> = ({ signal }) => generateDiagramOutput(diagramId,format, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof generateDiagramOutput>>> = ({ signal }) => generateDiagramOutput(diagramId,format,params, { signal, ...requestOptions });
 
 
 
@@ -5872,7 +5884,8 @@ export type GenerateDiagramOutputQueryError = ErrorType<unknown>
 
 export function useGenerateDiagramOutput<TData = Awaited<ReturnType<typeof generateDiagramOutput>>, TError = ErrorType<unknown>>(
  diagramId: number,
-    format: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>> & Pick<
+    format: string,
+    params: undefined |  GenerateDiagramOutputParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof generateDiagramOutput>>,
           TError,
@@ -5883,7 +5896,8 @@ export function useGenerateDiagramOutput<TData = Awaited<ReturnType<typeof gener
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGenerateDiagramOutput<TData = Awaited<ReturnType<typeof generateDiagramOutput>>, TError = ErrorType<unknown>>(
  diagramId: number,
-    format: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>> & Pick<
+    format: string,
+    params?: GenerateDiagramOutputParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof generateDiagramOutput>>,
           TError,
@@ -5894,16 +5908,18 @@ export function useGenerateDiagramOutput<TData = Awaited<ReturnType<typeof gener
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGenerateDiagramOutput<TData = Awaited<ReturnType<typeof generateDiagramOutput>>, TError = ErrorType<unknown>>(
  diagramId: number,
-    format: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+    format: string,
+    params?: GenerateDiagramOutputParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGenerateDiagramOutput<TData = Awaited<ReturnType<typeof generateDiagramOutput>>, TError = ErrorType<unknown>>(
  diagramId: number,
-    format: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+    format: string,
+    params?: GenerateDiagramOutputParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof generateDiagramOutput>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGenerateDiagramOutputQueryOptions(diagramId,format,options)
+  const queryOptions = getGenerateDiagramOutputQueryOptions(diagramId,format,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

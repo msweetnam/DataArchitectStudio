@@ -713,6 +713,30 @@ function genericDdl(g: Graph, title: string, opts: GenerateOptions): string {
   return out.join("\n");
 }
 
+/** Only the given tables, their columns and keys, and the relationships between them (links to other tables are left out). */
+export function subsetGraph(g: Graph, entityIds: Set<number>): Graph {
+  const entities = g.entities.filter((e) => entityIds.has(e.id));
+  const ids = new Set(entities.map((e) => e.id));
+  const attributes = g.attributes.filter((a) => ids.has(a.entityId));
+  return {
+    entities,
+    attributes,
+    relationships: g.relationships.filter((r) => ids.has(r.parentEntityId) && ids.has(r.childEntityId)),
+    constraints: g.constraints?.filter((c) => ids.has(c.entityId)),
+  };
+}
+
+/** A download name from its parts (model, diagram, subset, format), e.g. "sales-orders-postgres-ddl.sql". */
+export function exportFileName(parts: (string | null | undefined)[], ext: string): string {
+  const slug = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const seen: string[] = [];
+  for (const p of parts) {
+    const s = p ? slug(p) : "";
+    if (s && !seen.includes(s)) seen.push(s);
+  }
+  return `${seen.join("-") || "model"}.${ext}`;
+}
+
 export function generate(format: string, g: Graph, title: string, opts: GenerateOptions = {}): { content: string; ext: string } {
   switch (format) {
     case "postgres-ddl":

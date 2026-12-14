@@ -3,6 +3,12 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.15.0 — 2026-12-14
+- Export button in the diagram toolbar: download the diagram's DDL in any of its formats (PostgreSQL DDL; Redshift DDL; for OneLake: Spark SQL, PySpark notebook or Warehouse T-SQL; for a logical model: ANSI SQL DDL).
+- With a view, submodel or medallion layer open, Export offers just its tables (relationships to tables outside it are left out) as well as the whole diagram. The Output panel also shows only the open view's or submodel's tables.
+- Each physical model on the model page has its own Export button with the same format choice.
+- Downloaded files are named after the model, diagram, view or submodel (if any) and format, e.g. `sales-sales-postgres-gold-postgres-ddl.sql`.
+
 ## 1.14.0 — 2026-12-14
 - Versions (toolbar): save a diagram as a named version with an optional note, and go back to it later. The list shows each version's name, date, table and relationship count.
 - A version keeps tables, columns, keys, indexes, checks, relationships, positions and submodels (and transformations on medallion diagrams).

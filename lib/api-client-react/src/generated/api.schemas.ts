@@ -2435,3 +2435,12 @@ export type ListRecentActivityParams = {
   limit?: number;
 };
 
+export type GenerateDiagramOutputParams = {
+  /** Export only the tables of this submodel of the diagram. */
+  submodelId?: number;
+  /** Export only the tables of this view of the diagram. */
+  viewId?: number;
+  /** Comma-separated table ids; export only these tables of the diagram. */
+  entityIds?: string;
+};
+

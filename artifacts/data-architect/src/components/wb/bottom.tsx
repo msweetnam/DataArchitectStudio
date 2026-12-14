@@ -109,10 +109,12 @@ function Findings({ findings, loading }: { findings: Finding[]; loading: boolean
 }
 
 function Output({ ready }: { ready: boolean }) {
-  const { diagramId } = useWb();
+  const { diagramId, activeSubmodel, activeView } = useWb();
   const [format, setFormat] = useState("default");
   const [copied, setCopied] = useState(false);
-  const out = useGenerateDiagramOutput(diagramId, format, { query: { queryKey: getGenerateDiagramOutputQueryKey(diagramId, format), enabled: ready } });
+  // an open submodel (or layer) or view shows only its tables
+  const params = activeSubmodel ? { submodelId: activeSubmodel.id } : activeView ? { viewId: activeView.id } : undefined;
+  const out = useGenerateDiagramOutput(diagramId, format, params, { query: { queryKey: getGenerateDiagramOutputQueryKey(diagramId, format, params), enabled: ready } });
   const o = out.data;
   const download = () => {
     if (!o) return;

@@ -141,6 +141,7 @@ export * from './findingSource';
 export * from './findingStatus';
 export * from './findingUpdate';
 export * from './findingUpdateStatus';
+export * from './generateDiagramOutputParams';
 export * from './generatedOutput';
 export * from './healthStatus';
 export * from './idResult';
