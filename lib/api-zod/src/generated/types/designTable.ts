@@ -9,6 +9,7 @@ import type { DesignTableColumnsItem } from './designTableColumnsItem';
 import type { DesignTableFiltersItem } from './designTableFiltersItem';
 import type { DesignTableJoinsItem } from './designTableJoinsItem';
 import type { DesignTableSourcesItem } from './designTableSourcesItem';
+import type { DesignTableStyleOptionsItem } from './designTableStyleOptionsItem';
 import type { ItemRef } from './itemRef';
 
 export interface DesignTable {
@@ -57,6 +58,8 @@ export interface DesignTable {
      * @nullable
      */
   consumers: string | null;
+  /** The options the table's design style sets on it (e.g. time series series key and retention, key-value partition and sort keys), in the style's order; only options with a value. */
+  styleOptions: DesignTableStyleOptionsItem[];
   designed: boolean;
   sources: DesignTableSourcesItem[];
   joins: DesignTableJoinsItem[];

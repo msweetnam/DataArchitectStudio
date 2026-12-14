@@ -11,13 +11,17 @@ export const LINEAGE_OPS = `This logical model was designed from source files an
 - Columns in add_table / add_column, and update_column "set", may include "from":["F10" or "T1.field"], "expression":"calculation over handles", "serves":["D4"].
 Every new column must say where it comes from. Use only handles from the data block.`;
 
+/** Options of the Time series, Document and Key-value styles shown to the architect with each table (other styles never set them). */
+const NOSQL_OPTION_KEYS = ["tsKind", "timeColumn", "seriesKey", "tags", "fields", "retention", "downsampling", "rollupOf", "interval", "accessPatterns", "embedding", "kvTable", "partitionKey", "sortKey", "keyFormat", "secondaryIndexes"];
+
 /** The current target with its lineage in handle form. */
 export async function designForPrompt(diagramId: number, onlyIds?: Set<number>) {
   const g = await loadDiagramGraph(diagramId);
   const out: string[] = [];
   for (const e of onlyIds ? g.entities.filter((x) => onlyIds.has(x.id)) : g.entities) {
     const o = stringOptions(e.options);
-    out.push(`TABLE ${e.name} [${e.role}${o.grain ? `; grain=${o.grain}` : ""}${o.history ? `; history=${o.history}` : ""}] ${lineageForPrompt(e.lineage)}`);
+    const extra = NOSQL_OPTION_KEYS.filter((k) => o[k]?.trim()).map((k) => `; ${k}=${o[k]!.trim()}`).join("");
+    out.push(`TABLE ${e.name} [${e.role}${o.grain ? `; grain=${o.grain}` : ""}${o.history ? `; history=${o.history}` : ""}${extra}] ${lineageForPrompt(e.lineage)}`);
     for (const a of g.attributes.filter((x) => x.entityId === e.id).sort((x, y) => x.ordinal - y.ordinal)) {
       out.push(`  - ${a.name} ${a.dataType}${a.isPrimaryKey ? " PK" : ""} ${columnLineageForPrompt(a.lineage)}`);
     }

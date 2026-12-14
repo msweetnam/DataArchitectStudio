@@ -2,13 +2,16 @@ import type { DesignView } from "@workspace/api-client-react";
 
 export type DesignStyleId = DesignView["style"];
 
-const SHORT: Record<string, string> = { star: "Star schema", oltp: "OLTP", lakehouse: "Lakehouse", datalake: "Data lake" };
-const ARCHITECT: Record<string, string> = { star: "Kimball architect", oltp: "OLTP architect", lakehouse: "Lakehouse architect", datalake: "Data lake architect" };
+const SHORT: Record<string, string> = { star: "Star schema", oltp: "OLTP", lakehouse: "Lakehouse", datalake: "Data lake", timeseries: "Time series", document: "Document", keyvalue: "Key-value" };
+const ARCHITECT: Record<string, string> = { star: "Kimball architect", oltp: "OLTP architect", lakehouse: "Lakehouse architect", datalake: "Data lake architect", timeseries: "Time series architect", document: "Document architect", keyvalue: "Key-value architect" };
 const COLOR: Record<string, string> = {
   star: "text-primary border-primary/40",
   oltp: "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40",
   lakehouse: "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/40",
   datalake: "text-muted-foreground border-border",
+  timeseries: "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40",
+  document: "text-primary border-primary/40",
+  keyvalue: "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/40",
 };
 
 /** Short name of a design style for badges. */
@@ -26,6 +29,9 @@ export function styleGuidanceExample(style: string | null | undefined) {
   if (style === "oltp") return "e.g. customers can have several addresses; keep order status as a reference table";
   if (style === "lakehouse") return "e.g. keep customer history (SCD2) in cleaned; finance needs a daily revenue table";
   if (style === "datalake") return "e.g. web orders arrive as JSON every hour; data science reads curated orders by month";
+  if (style === "timeseries") return "e.g. meters report every 15 minutes; keep raw readings 90 days; the dashboard shows daily totals per site";
+  if (style === "document") return "e.g. the order screen shows an order with its lines and shipping address; products are shared";
+  if (style === "keyvalue") return "e.g. get a customer's orders newest first; look up an order by id; list open orders by status";
   return "e.g. focus on sales and returns; keep customer history (SCD2)";
 }
 

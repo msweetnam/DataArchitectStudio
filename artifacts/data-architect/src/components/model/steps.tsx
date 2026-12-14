@@ -102,8 +102,19 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
     oltp: "Normalized (OLTP) design by the OLTP architect.",
     lakehouse: "Layered lakehouse design (raw, cleaned, serving) by the Lakehouse architect.",
     datalake: "Data lake design (raw and curated zones) by the Data lake architect.",
+    timeseries: "Time series design (measurements, rollups and series) by the Time series architect.",
+    document: "Document design (collections with embedded and referenced sub-documents) by the Document architect.",
+    keyvalue: "Key-value design (item types, key formats and secondary indexes) by the Key-value architect.",
   };
   const lakeIssues = v.styleChecks.filter((c) => c.severity !== "info").length;
+  const nosql = v.style === "timeseries" || v.style === "document" || v.style === "keyvalue";
+  const tsKind = (k: string) => v.tables.filter((t) => t.styleOptions.some((o) => o.key === "tsKind" && o.value.toLowerCase() === k)).length;
+  const nosqlCounts: [number, string, string][] =
+    v.style === "timeseries"
+      ? [[tsKind("measurement"), "measurement", "measurements"], [tsKind("rollup"), "rollup", "rollups"], [tsKind("series"), "series table", "series tables"]]
+      : v.style === "document"
+        ? [[v.tables.length, "collection", "collections"], [v.tables.reduce((n, t) => n + t.columns.filter((c) => /^(object|array)/i.test(c.dataType)).length, 0), "embedded structure", "embedded structures"]]
+        : [[new Set(v.tables.map((t) => t.styleOptions.find((o) => o.key === "kvTable")?.value ?? "")).size, "key-value table", "key-value tables"], [v.tables.length, "item type", "item types"]];
 
   return (
     <Step
@@ -111,7 +122,7 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
       testid="step-logical"
       title={(<span className="flex items-center gap-2">Logical model {designed && <StyleBadge style={v.style} />}</span>)}
       done={designed && hasTables}
-      hint={designed ? `${designedAs[v.style] ?? designedAs.star} Update works in what is new in the sources and demand; each change is flagged for you to accept or undo.` : "Choose a design style: a star schema (facts, conformed dimensions and a bus matrix), a normalized OLTP model, a layered lakehouse or a data lake of raw and curated zones, designed from every source and demand file."}
+      hint={designed ? `${designedAs[v.style] ?? designedAs.star} Update works in what is new in the sources and demand; each change is flagged for you to accept or undo.` : "Choose a design style: a star schema (facts, conformed dimensions and a bus matrix), a normalized OLTP model, a layered lakehouse, a data lake of raw and curated zones, a time series, document or key-value model, designed from every source and demand file."}
       actions={
         <>
           {designed && hasTables && (
@@ -136,7 +147,12 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
             </span>
           ) : designed ? (
             <div className="flex flex-wrap items-baseline gap-5">
-              {lake ? (
+              {nosql ? (
+                <>
+                  {nosqlCounts.map(([n, one, many]) => <span key={one} data-testid={`count-${one.replace(/ /g, "-")}`}><b className="font-mono">{n}</b> {n === 1 ? one : many}</span>)}
+                  <span className={lakeIssues ? "text-[hsl(var(--amber))]" : "text-muted-foreground"}><b className="font-mono">{lakeIssues}</b> {v.styleLabel.toLowerCase()} issues</span>
+                </>
+              ) : lake ? (
                 <>
                   {v.zones.filter((z) => z.id !== "none").map((z) => (
                     <span key={z.id} data-testid={`count-zone-${z.id}`}><b className="font-mono">{z.entityIds.length}</b> {z.label.replace(/ zone$/, "").toLowerCase()}</span>

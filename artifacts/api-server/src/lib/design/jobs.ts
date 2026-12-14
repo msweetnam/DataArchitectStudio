@@ -21,6 +21,9 @@ import { applyUpdate } from "./updates";
 import { applyDesign, applyRevision, ensureDesign, setStatus, system, type DesignResult, type DesignTable, type RevisionResult } from "./run";
 import { reviseSpec, styleDef, styleOfModel, type DesignStyleDef, type DesignStyleId } from "./styles";
 
+/** Table fields of the Time series, Document and Key-value styles, merged like the others when steps design the same table. */
+const NOSQL_TABLE_FIELDS = ["kind", "time_column", "series_key", "tags", "fields", "retention", "downsampling", "rollup_of", "interval", "access_patterns", "embedding", "kv_table", "partition_key", "sort_key", "key_format", "secondary_indexes"];
+
 const CONCURRENCY = Math.max(1, Number(process.env["ARCHITECT_STEP_CONCURRENCY"]) || 3);
 const usageOf = (list: { usage: AiUsage }[]): AiUsage => list.reduce<AiUsage>((a, r) => ({ inputTokens: (a.inputTokens ?? 0) + (r.usage.inputTokens ?? 0), outputTokens: (a.outputTokens ?? 0) + (r.usage.outputTokens ?? 0) }), { inputTokens: 0, outputTokens: 0 });
 
@@ -266,6 +269,7 @@ export function mergeDesigns(list: DesignResult[]): DesignResult {
       have.schema_on_read ??= t.schema_on_read;
       have.merge_keys ??= t.merge_keys;
       have.consumers ??= t.consumers;
+      for (const k of NOSQL_TABLE_FIELDS) (have as Record<string, unknown>)[k] ??= (t as Record<string, unknown>)[k];
       have.subject_area ??= t.subject_area;
       if (t.keys?.length) {
         const sig = (k: { columns?: string[] }) => (k.columns ?? []).map((c) => c.toLowerCase()).join(",");

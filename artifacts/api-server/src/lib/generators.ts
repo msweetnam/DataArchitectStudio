@@ -1,4 +1,5 @@
 import type { EntityRow, AttributeRow, RelationshipRow, ConstraintRow } from "@workspace/db";
+import { nosqlOutput, nosqlStyleOfFormat } from "./nosqlOutput";
 
 export type Graph = { entities: EntityRow[]; attributes: AttributeRow[]; relationships: RelationshipRow[]; constraints?: ConstraintRow[] };
 export type GenerateOptions = { /** Open critical findings, listed as comments at the top of the script. */ criticalFindings?: string[] };
@@ -1106,6 +1107,8 @@ export function exportFileName(parts: (string | null | undefined)[], ext: string
 }
 
 export function generate(format: string, g: Graph, title: string, opts: GenerateOptions = {}): { content: string; ext: string } {
+  const nosql = nosqlStyleOfFormat(format);
+  if (nosql) return { content: nosqlOutput(nosql, g, title, opts.criticalFindings ?? []), ext: "json" };
   switch (format) {
     case "postgres-ddl":
       return { content: postgresDdl(g, title, opts), ext: "sql" };

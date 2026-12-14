@@ -13,3 +13,6 @@ description: User-stated rules for views and logical design styles, given while 
 - Lake styles (Lakehouse, Data lake) keep their zone/layer in the table option `zone` (raw|cleaned|serving, raw|curated), never `layer`, and use the existing role enum (raw = staging). Style-specific design-result fields are copied into options through the style's `optionFields` list.
   **Why:** `layer` is the medallion bronze/silver/gold option on physical tables; reusing it would confuse conversion. Adding roles would ripple through the API, UI and architect prompts.
   **How to apply:** the Time series / Document / Key-value styles should follow the same pattern.
+- NoSQL styles (Time series, Document, Key-value) export only a logical JSON description (no ANSI DDL); Document nesting is dotted member column names under an Object / Array<Object> parent column, not a new schema concept. The Design view shows style options generically via `styleOptions` (key/label/value).
+  **Why:** the task said DDL does not apply and physical NoSQL targets are out of scope; dotted names kept the graph schema unchanged.
+  **How to apply:** new styles add their option keys to the label map rather than new DesignTable fields.

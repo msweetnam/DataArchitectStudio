@@ -60,6 +60,27 @@ export type DesignTable = {
   merge_keys?: string | string[];
   /** Lakehouse serving tables: who reads them. */
   consumers?: string | string[];
+  /** Time series: measurement | rollup | series. */
+  kind?: string;
+  /** Time series: the time column, series key, tag and field columns, retention, downsampling, rolled-up measurement and interval. */
+  time_column?: string;
+  series_key?: string | string[];
+  tags?: string | string[];
+  fields?: string | string[];
+  retention?: string;
+  downsampling?: string;
+  rollup_of?: string;
+  interval?: string;
+  /** Document and Key-value: the reads and writes the table serves. */
+  access_patterns?: string | string[];
+  /** Document: what is embedded and what is referenced, and why. */
+  embedding?: string;
+  /** Key-value: the table the items live in, key formats and secondary indexes. */
+  kv_table?: string;
+  partition_key?: string;
+  sort_key?: string;
+  key_format?: string;
+  secondary_indexes?: string | string[];
   lineage?: AiTableLineage;
   columns?: DesignColumn[];
 };
@@ -144,7 +165,9 @@ export async function cancelDesign(modelId: number): Promise<boolean> {
 function tableOps(t: DesignTable, style: DesignStyleDef, areaOf: Map<string, string>): AiOp {
   // lake styles: whatever lands raw is a staging dataset (landed as-is, no key), and a staging dataset lands raw
   const zone = normalizeZone(style.id, t.zone) ?? (t.role === "staging" && zonesOf(style.id).length ? "raw" : null);
-  const role = zone === "raw" ? "staging" : style.roles.includes(t.role ?? "") && t.role !== "staging" ? t.role! : "entity";
+  let role = zone === "raw" ? "staging" : style.roles.includes(t.role ?? "") && t.role !== "staging" ? t.role! : "entity";
+  // time series: a measurement or rollup without a usable role is a fact, a series table a reference
+  if (style.id === "timeseries" && !style.roles.includes(t.role ?? "")) role = String(t.kind ?? "").trim().toLowerCase() === "series" ? "reference" : "fact";
   const options: Record<string, string> = {};
   for (const [field, key] of style.optionFields) {
     const raw = (t as Record<string, unknown>)[field];

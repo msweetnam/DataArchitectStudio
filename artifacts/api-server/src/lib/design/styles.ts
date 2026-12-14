@@ -2,12 +2,14 @@
  * Logical design styles. Each style has its own logical architect (a knowledge pack editable in Settings), its own
  * design task, result format, table roles and review rules. Star schema (Kimball) is the default and the original
  * behavior. Lakehouse and Data lake add zones (options.zone) with merge keys, partitioning, formats and history.
+ * Time series, Document and Key-value are NoSQL-shaped logical designs: their output is a logical description (JSON),
+ * not DDL. Document models embedded structures as dotted column paths (`address.city`, `lines.product_id`).
  */
 import { eq } from "drizzle-orm";
 import { db, designsTable } from "@workspace/db";
 import { DATA_RULE } from "./context";
 
-export type DesignStyleId = "star" | "oltp" | "lakehouse" | "datalake";
+export type DesignStyleId = "star" | "oltp" | "lakehouse" | "datalake" | "timeseries" | "document" | "keyvalue";
 
 export type DesignStyleDef = {
   id: DesignStyleId;
@@ -200,7 +202,132 @@ ${LAKE_LINEAGE}`,
   reviseNote: "Every new table states options.zone (raw|cleaned|serving); cleaned and serving tables state mergeKeys and history; serving tables say which consumers they serve. A change carried through the layers changes raw, cleaned and serving in step.",
 };
 
-export const DESIGN_STYLES: DesignStyleDef[] = [STAR, OLTP, LAKEHOUSE, DATALAKE];
+const TIMESERIES: DesignStyleDef = {
+  id: "timeseries",
+  label: "Time series",
+  description: "Measurement tables keyed by series and time, with tags and fields, retention, downsampling and rollups for the demand. Designed by the Time series architect.",
+  architectId: "timeseries",
+  persona: "You are a senior time series data architect who designs measurement stores for metrics, sensors and events.",
+  roles: ["fact", "reference", "entity"],
+  task: `You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what dashboards, alerts and analyses read). Design a TIME SERIES model as your practices below describe: MEASUREMENT tables (one per kind of thing measured at the same cadence) whose rows are keyed by SERIES (the tag values that identify one series) and TIME; every column is either a TAG (indexed, low-cardinality metadata identifying the series), a FIELD (a measured value) or the time column; each measurement states its RETENTION and DOWNSAMPLING; ROLLUP tables pre-aggregate a measurement at a coarser interval for the demand that reads it that way; SERIES (metadata) tables describe series when tags would be too many or too wide. Never design star schemas, normalized entities or slowly changing dimensions. ${TYPES}`,
+  resultSpec: `Return JSON:
+{
+  "summary": "Markdown for the user, 5-12 lines: the measurements and their series, the rollups and the demand they serve, retention and downsampling, the main assumptions",
+  "tables": [{
+    "name":"snake_case name (rollups: <measurement>_<interval>, e.g. cpu_usage_1h)","kind":"measurement|rollup|series","role":"fact (measurement or rollup)|reference (series)","definition":"what is measured",
+    "time_column":"the time column","series_key":"comma-separated tag columns identifying one series","tags":"comma-separated tag columns","fields":"comma-separated field (value) columns",
+    "retention":"how long raw points are kept (e.g. 30 days)","downsampling":"how and when points are downsampled (e.g. after 7 days to 1h averages)","rollup_of":"rollups: the measurement aggregated","interval":"measurements: the expected point interval; rollups: the bucket (e.g. 1h)",
+    "lineage":{"from":["T1","T2"],"joins":[{"left":["F10"],"right":["F22"],"kind":"inner|left|full","link":"L3 or null","note":"why"}],"filters":["..."],"notes":"how the table is built","serves":["D4","D7"]},
+    "columns":[{"name":"...","type":"logical type","pk":false,"nullable":true,"definition":"...","from":["F10"],"expression":"calculation over F/T handles (rollups: the aggregate, e.g. avg(F12)), or empty when copied","serves":["D4"]}]
+  }],
+  "relationships": [{"parent":"series table","child":"measurement table","columns":[["parent_col","child_col"]]}],
+${COMMON_TAIL}
+Rules:
+- Measurement and rollup tables: the time column (DateTime) and the series key tags together are the primary key ("pk":true on each). Tags are low-cardinality strings; never make a unique id, a free text or a measured value a tag. Fields are the measured values (numbers, booleans, short strings), nullable.
+- Every measurement states retention and downsampling; every rollup states rollup_of and interval, keeps the measurement's series key and time column (the bucket start) and serves at least one demand item.
+- Build a rollup only where the demand reads a measurement at a coarser interval than it is collected (a daily chart, an hourly average).
+- Series tables (role "reference") are keyed by the series key and hold descriptive attributes that would be too many tags; link them to the measurement.
+${LINEAGE_RULES}`,
+  stepAsk: "design the measurements, series tables and rollups these sources and the demand need",
+  updateExamples: "one new field on a measurement, one new tag, one new rollup for a report",
+  roleList: "fact|reference|entity",
+  optionsExample: `{"tsKind":"measurement|rollup|series","timeColumn":"ts","seriesKey":"host, region","tags":"host, region","fields":"cpu_pct","retention":"30 days","downsampling":"...","rollupOf":"...","interval":"1m"}`,
+  chatTask:
+    "You are the Time series logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it as measurements keyed by series and time, with rollups for the demand, from the model's sources and demand. Keep each table's kind, time column, series key, tags, fields, retention, downsampling and rollup interval stated in its options.",
+  optionFields: [
+    ["kind", "tsKind"], ["time_column", "timeColumn"], ["series_key", "seriesKey"], ["tags", "tags"], ["fields", "fields"],
+    ["retention", "retention"], ["downsampling", "downsampling"], ["rollup_of", "rollupOf"], ["interval", "interval"],
+  ],
+  reviseNote: "Every new table states options.tsKind (measurement|rollup|series); measurements and rollups state timeColumn, seriesKey, tags and fields, measurements retention and downsampling, rollups rollupOf and interval.",
+};
+
+const DOCUMENT: DesignStyleDef = {
+  id: "document",
+  label: "Document",
+  description: "Collections of JSON documents, embedding or referencing sub-documents by how the demand reads them. Designed by the Document architect.",
+  architectId: "document",
+  persona: "You are a senior document database architect who designs collections of JSON documents from access patterns.",
+  roles: ["entity", "reference"],
+  task: `You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what screens, APIs and reports read, which are the ACCESS PATTERNS). Design a DOCUMENT model as your practices below describe: COLLECTIONS of JSON documents, one per thing the application reads and writes as a unit; for every related thing decide to EMBED it (read together, owned, bounded in number) or REFERENCE it (read on its own, shared, unbounded or changing independently), from the access patterns in the demand; embedded objects and arrays are written as dotted column paths. Never design star schemas, normalized reference tables for every code or slowly changing dimensions. ${TYPES} Add Object (an embedded object) and Array<Object> or Array<type> (an embedded array) for nested structures.`,
+  resultSpec: `Return JSON:
+{
+  "summary": "Markdown for the user, 5-12 lines: the collections, what is embedded and what is referenced and why (the access patterns), the main assumptions",
+  "tables": [{
+    "name":"snake_case plural collection name","role":"entity|reference","definition":"what one document is",
+    "access_patterns":"the reads and writes this collection serves, separated by ;","embedding":"what is embedded and what is referenced, and why",
+    "lineage":{"from":["T1","T2"],"joins":[{"left":["F10"],"right":["F22"],"kind":"inner|left|full","link":"L3 or null","note":"why"}],"filters":["..."],"notes":"how documents are built","serves":["D4","D7"]},
+    "columns":[{"name":"_id or a dotted path (shipping_address, shipping_address.city, lines, lines.product_id)","type":"logical type, Object or Array<Object>","pk":false,"nullable":true,"definition":"...","from":["F10"],"expression":"","serves":["D4"]}]
+  }],
+  "relationships": [{"parent":"referenced collection","child":"collection holding the reference","columns":[["parent_col","child_col"]]}],
+${COMMON_TAIL}
+Rules:
+- Every collection has "_id" as its primary key (UUID or the natural key) listing the fields it comes from.
+- An embedded object is a column of type Object (e.g. "shipping_address") followed by its members as "shipping_address.street"; an embedded array is a column of type Array<Object> (e.g. "lines") followed by the members of one element as "lines.product_id"; a list of plain values is Array<String> etc. Parents come before their members; nest as deep as needed ("lines.discount.code").
+- Embed when the demand reads the parts together with the whole and their number is bounded; reference (a separate collection with a relationship and a "<thing>_id" column) when the part is read on its own, shared by many documents or unbounded. Say which in "embedding" and record the call as a decision.
+- Members of embedded structures list their source fields like any other column.
+${LINEAGE_RULES}`,
+  stepAsk: "design the collections these sources and the demand's access patterns need, embedding or referencing related things",
+  updateExamples: "one new field in an embedded object, one new embedded array, one new referenced collection",
+  roleList: "entity|reference",
+  optionsExample: `{"accessPatterns":"get order by id with its lines; list a customer's orders","embedding":"lines embedded (read with the order, bounded); customer referenced (shared)"}`,
+  chatTask:
+    "You are the Document logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it as collections of JSON documents from the model's sources and the access patterns in its demand, embedding or referencing related things. Embedded objects and arrays are dotted column paths under an Object or Array<Object> column; keep each collection's accessPatterns and embedding rationale in its options.",
+  optionFields: [["access_patterns", "accessPatterns"], ["embedding", "embedding"]],
+  reviseNote: "Embedded objects are an Object column plus dotted member columns (parent.member); embedded arrays an Array<Object> column plus members of one element. Every collection states accessPatterns and its embedding rationale in options.",
+};
+
+const KEYVALUE: DesignStyleDef = {
+  id: "keyvalue",
+  label: "Key-value",
+  description: "Items shaped by access patterns: partition and sort keys, composite key formats and secondary indexes. Designed by the Key-value architect.",
+  architectId: "keyvalue",
+  persona: "You are a senior key-value and wide-column data architect who designs single-table models from access patterns.",
+  roles: ["entity", "reference"],
+  task: `You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what screens, APIs and reports read, which are the ACCESS PATTERNS). Design a KEY-VALUE model as your practices below describe: list the access patterns first, then design ITEM TYPES (one per shape of item) stored in one or a few key-value tables, each with a PARTITION KEY and optional SORT KEY written as COMPOSITE KEY FORMATS (e.g. pk = CUSTOMER#<customer_id>, sk = ORDER#<order_date>#<order_id>) so every access pattern is one key lookup or one range query; add SECONDARY INDEXES (with their own key formats) only for patterns the base keys cannot serve; duplicate data where a pattern needs it. Never design joins, star schemas or normalized reference tables. ${TYPES}`,
+  resultSpec: `Return JSON:
+{
+  "summary": "Markdown for the user, 5-12 lines: the access patterns, the key-value tables and item types, the key formats, the secondary indexes, the main assumptions",
+  "tables": [{
+    "name":"snake_case item type name","role":"entity|reference","definition":"what one item is",
+    "kv_table":"the key-value table the items live in","partition_key":"partition key format, e.g. CUSTOMER#<customer_id>","sort_key":"sort key format, e.g. ORDER#<order_date>#<order_id>, or empty","key_format":"how the keys are composed and why",
+    "access_patterns":"the patterns this item serves and how (key lookup, range on sk, index), separated by ;","secondary_indexes":"each index as name: pk format / sk format, separated by ;",
+    "lineage":{"from":["T1","T2"],"joins":[{"left":["F10"],"right":["F22"],"kind":"inner|left|full","link":"L3 or null","note":"why"}],"filters":["..."],"notes":"how items are built","serves":["D4","D7"]},
+    "columns":[{"name":"pk, sk or an attribute","type":"logical type","pk":false,"nullable":true,"definition":"...","from":["F10"],"expression":"key formats: how the key value is composed from F handles","serves":["D4"]}]
+  }],
+  "relationships": [],
+${COMMON_TAIL}
+Rules:
+- Every item type has a "pk" column (String, "pk":true) holding its partition key and, when it has a sort key, an "sk" column (String, "pk":true); their "expression" composes them from source fields, and the attributes the key is built from are also kept as plain columns.
+- Items that are read together share a partition key format and differ in sort key prefix (item collections); every access pattern in the demand is served by an item type or listed in "left_out".
+- Secondary index key columns (gsi1pk, gsi1sk...) are columns of the item with their expression; name each index in "secondary_indexes".
+- Avoid hot partitions: never a partition key with only a few values (a status, a date alone) for a busy pattern.
+- Relationships are optional; give them only to document which item refers to another.
+${LINEAGE_RULES}`,
+  stepAsk: "design the item types, key formats and secondary indexes that serve these sources' access patterns from the demand",
+  updateExamples: "one new attribute on an item, one new item type in an item collection, one new secondary index for a pattern",
+  roleList: "entity|reference",
+  optionsExample: `{"kvTable":"app","partitionKey":"CUSTOMER#<customer_id>","sortKey":"ORDER#<order_id>","keyFormat":"...","accessPatterns":"...","secondaryIndexes":"gsi1: STATUS#<status> / <order_date>"}`,
+  chatTask:
+    "You are the Key-value logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it as item types in key-value tables with partition and sort key formats and secondary indexes, from the model's sources and the access patterns in its demand. Keep each item's kvTable, partitionKey, sortKey, keyFormat, accessPatterns and secondaryIndexes stated in its options.",
+  optionFields: [
+    ["kv_table", "kvTable"], ["partition_key", "partitionKey"], ["sort_key", "sortKey"], ["key_format", "keyFormat"],
+    ["access_patterns", "accessPatterns"], ["secondary_indexes", "secondaryIndexes"],
+  ],
+  reviseNote: "Every new item type states options.partitionKey (and sortKey when it has one) as composite key formats, its kvTable and the accessPatterns it serves; pk and sk columns compose the keys from source fields.",
+};
+
+/** Labels of style options shown on the Design page (option key -> label). */
+export const OPTION_LABELS: Record<string, string> = {
+  grain: "Grain", history: "History", process: "Process", zone: "Zone", format: "Format", partitionBy: "Partitioned by", schemaOnRead: "Schema on read",
+  mergeKeys: "Merge keys", consumers: "Consumers", tsKind: "Kind", timeColumn: "Time column", seriesKey: "Series key", tags: "Tags", fields: "Fields",
+  retention: "Retention", downsampling: "Downsampling", rollupOf: "Rollup of", interval: "Interval", accessPatterns: "Access patterns",
+  embedding: "Embedding", kvTable: "Key-value table", partitionKey: "Partition key", sortKey: "Sort key", keyFormat: "Key format", secondaryIndexes: "Secondary indexes",
+};
+
+export const DESIGN_STYLES: DesignStyleDef[] = [STAR, OLTP, LAKEHOUSE, DATALAKE, TIMESERIES, DOCUMENT, KEYVALUE];
+
+/** Styles whose output is a logical description (JSON) rather than DDL. */
+export const NOSQL_STYLES: DesignStyleId[] = ["timeseries", "document", "keyvalue"];
 export const DEFAULT_STYLE: DesignStyleId = "star";
 
 export function isDesignStyle(id: unknown): id is DesignStyleId {

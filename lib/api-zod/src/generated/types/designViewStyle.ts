@@ -17,4 +17,7 @@ export const DesignViewStyle = {
   oltp: 'oltp',
   lakehouse: 'lakehouse',
   datalake: 'datalake',
+  timeseries: 'timeseries',
+  document: 'document',
+  keyvalue: 'keyvalue',
 } as const;

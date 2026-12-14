@@ -18,6 +18,7 @@ import {
   viewsTable,
   viewMembersTable,
   transformationsTable,
+  designsTable,
 } from "@workspace/db";
 import {
   ListTransformationsResponse,
@@ -123,6 +124,7 @@ import {
 } from "@workspace/api-zod";
 import { generate, subsetGraph, exportFileName } from "../lib/generators";
 import { formatsForFamily } from "../lib/targetPacks";
+import { NOSQL_FORMATS, isNoSqlStyle } from "../lib/nosqlOutput";
 import { chat, review } from "../lib/architect";
 import { cancelConversion } from "../lib/conversion";
 import { runningJob, stopJob } from "../lib/jobs/engine";
@@ -130,6 +132,12 @@ import { AiNotConfiguredError, describeAiError } from "../lib/ai";
 import { body, fail, intParam, strParam } from "./util";
 
 const router: IRouter = Router();
+
+/** The design style of a logical diagram designed from sources (null when drawn by hand). */
+async function designStyleOf(diagramId: number): Promise<string | null> {
+  const [row] = await db.select({ style: designsTable.style, designedAt: designsTable.designedAt }).from(designsTable).where(eq(designsTable.diagramId, diagramId));
+  return row?.designedAt ? row.style : null;
+}
 
 async function familyOf(targetId: string | null): Promise<string | null> {
   if (!targetId) return null;
@@ -749,7 +757,9 @@ router.get("/diagrams/:diagramId/output/:format", async (req, res): Promise<void
   const d = id ? await getDiagramRow(id) : null;
   if (!d) return fail(res, 404, "Diagram not found");
   const family = await familyOf(d.targetId);
-  const formats = d.kind === "logical" || !family ? formatsForFamily("generic") : formatsForFamily(family);
+  // a logical model in a NoSQL design style (time series, document, key-value) exports its logical description, not DDL
+  const style = d.kind === "logical" ? await designStyleOf(d.id) : null;
+  const formats = isNoSqlStyle(style) ? [NOSQL_FORMATS[style]] : d.kind === "logical" || !family ? formatsForFamily("generic") : formatsForFamily(family);
   const requested = strParam(req, "format");
   const fmt =
     formats.find((f) => f.id === requested) ??

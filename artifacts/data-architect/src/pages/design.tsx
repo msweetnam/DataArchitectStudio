@@ -29,8 +29,9 @@ import { TableLineage, FieldChips } from "@/components/design/lineage";
 import { Markdown } from "@/lib/text";
 import { JobPanel } from "@/components/jobs/job-progress";
 import { StyleBadge, StylePicker, type DesignStyleId } from "@/components/model/design-style";
+import { NoSqlOverview, StyleOutput, isNoSql, structMark } from "@/components/design/nosql";
 
-type Tab = "overview" | "tables" | "demand" | "assumptions" | "changes";
+type Tab = "overview" | "tables" | "demand" | "assumptions" | "changes" | "output";
 const BUSY = ["designing", "revising", "proposing"];
 const ROLE_ORDER = ["fact", "dimension", "bridge", "reference", "entity", "associative", "staging"];
 
@@ -186,6 +187,13 @@ function ZonesOverview({ v, onTable }: { v: DesignView; onTable: (id: number) =>
 }
 
 function Overview({ v, onTable }: { v: DesignView; onTable: (id: number) => void }) {
+  if (isNoSql(v.style))
+    return (
+      <div className="p-6 space-y-6 max-w-[1100px]">
+        {v.summary && <div className="border bg-card rounded-sm p-4 text-[13px] leading-relaxed" data-testid="text-design-summary"><Markdown text={v.summary} /></div>}
+        <NoSqlOverview v={v} onTable={onTable} />
+      </div>
+    );
   if (v.style === "lakehouse" || v.style === "datalake")
     return (
       <div className="p-6 space-y-6 max-w-[1100px]">
@@ -248,6 +256,7 @@ function Tables({ v, open, setOpen }: { v: DesignView; open: number | null; setO
             {t.zone && <span className="font-mono text-[10px] uppercase border rounded-sm px-1 text-[hsl(var(--amber))] border-[hsl(var(--amber))]/40">{t.zone}</span>}
             {t.format && <span className="text-[11px] text-muted-foreground">· {t.format}</span>}
             {t.partitionBy && <span className="text-[11px] text-muted-foreground">· by {t.partitionBy}</span>}
+            {isNoSql(v.style) && t.styleOptions.filter((o) => ["tsKind", "interval", "partitionKey", "sortKey"].includes(o.key)).map((o) => <span key={o.key} className="text-[11px] text-muted-foreground font-mono truncate">· {o.value}</span>)}
             {t.problems.length > 0 && <span className="ml-auto text-destructive text-[11.5px] flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{t.problems.length}</span>}
           </div>
           <div className="text-[11.5px] text-muted-foreground mt-0.5">
@@ -284,6 +293,11 @@ function TablePanel({ v, t, onClose }: { v: DesignView; t: DesignTable; onClose:
         </div>
       )}
       {t.schemaOnRead && <div className="text-[12px]"><div className="eyebrow mb-0.5">Schema on read</div>{t.schemaOnRead}</div>}
+      {isNoSql(v.style) && t.styleOptions.length > 0 && (
+        <div className="text-[12px] space-y-0.5" data-testid="text-table-style-options">
+          {t.styleOptions.map((o) => <div key={o.key}><span className="text-muted-foreground">{o.label}: </span><span className={["accessPatterns", "embedding", "retention", "downsampling", "keyFormat"].includes(o.key) ? "" : "font-mono"}>{o.value}</span></div>)}
+        </div>
+      )}
       {t.problems.length > 0 && (
         <div className="space-y-1">{t.problems.map((p, i) => <div key={i} className="flex gap-1.5 text-destructive"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{p}</div>)}</div>
       )}
@@ -298,9 +312,10 @@ function TablePanel({ v, t, onClose }: { v: DesignView; t: DesignTable; onClose:
         <div className="eyebrow mb-1">Columns</div>
         <div className="border rounded-sm divide-y">
           {t.columns.map((c) => (
-            <div key={c.attributeId} className="px-2 py-1.5" data-testid={`design-col-${c.attributeId}`}>
+            <div key={c.attributeId} className="px-2 py-1.5" data-testid={`design-col-${c.attributeId}`} style={v.style === "document" ? { paddingLeft: 8 + (c.name.split(".").length - 1) * 14 } : undefined}>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[12px]">{c.name}</span>
+                <span className="font-mono text-[12px]" title={c.name}>{v.style === "document" ? c.name.split(".").at(-1) : c.name}</span>
+                {v.style === "document" && structMark(c.dataType) && <span className="font-mono text-[10px] border rounded-[2px] px-0.5 text-[hsl(var(--teal))] border-[hsl(var(--teal))]/40">{structMark(c.dataType)}</span>}
                 {c.isPrimaryKey && <span className="text-[9.5px] font-mono text-primary">PK</span>}
                 <span className="ml-auto font-mono text-[10.5px] text-muted-foreground">{c.dataType}</span>
               </div>
@@ -644,6 +659,7 @@ export default function DesignPage() {
               <TabsTrigger value="demand" data-testid="tab-design-demand">Demand</TabsTrigger>
               <TabsTrigger value="assumptions" data-testid="tab-design-assumptions">Assumptions{activeAssumptions ? ` (${activeAssumptions})` : ""}</TabsTrigger>
               <TabsTrigger value="changes" data-testid="tab-design-changes">Changes{v.problems.length + openProposals ? ` (${v.problems.length + openProposals})` : ""}</TabsTrigger>
+              {isNoSql(v.style) && hasTables && <TabsTrigger value="output" data-testid="tab-design-output">Output</TabsTrigger>}
             </TabsList>
           </Tabs>
         )}
@@ -668,7 +684,7 @@ export default function DesignPage() {
           <div className="max-w-[720px] border bg-card rounded-sm p-5 space-y-3">
             <h2 className="font-semibold text-[16px] flex items-center gap-2"><Sparkles className="w-4 h-4 text-primary" /> Generate the logical model</h2>
             <p className="text-[12.5px] text-muted-foreground">
-              The architect reads every source and every demand file together and designs the target in the style you choose: a star schema (business processes, facts with their grain, shared conformed dimensions and a bus matrix) a normalized OLTP model (subject areas, entities with natural and surrogate keys, reference tables and associations), a layered lakehouse (raw, cleaned and serving tables with merge keys, partitioning and history) or a data lake (raw datasets landed as-is and curated datasets, with formats and partitioning). Each table and column records where it comes from; each demand item is served or listed as left out. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.
+              The architect reads every source and every demand file together and designs the target in the style you choose: a star schema (business processes, facts with their grain, shared conformed dimensions and a bus matrix) a normalized OLTP model (subject areas, entities with natural and surrogate keys, reference tables and associations), a layered lakehouse (raw, cleaned and serving tables with merge keys, partitioning and history), a data lake (raw datasets landed as-is and curated datasets, with formats and partitioning), a time series model (measurements keyed by series and time, with retention and rollups), a document model (collections embedding or referencing sub-documents by access pattern) or a key-value model (item types with partition and sort key formats and secondary indexes). Each table and column records where it comes from; each demand item is served or listed as left out. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.
             </p>
             <StylePicker styles={v.styles} value={style ?? v.style} onChange={setStyle} />
             <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={3} placeholder="Anything the architect should know (optional)" className="w-full border rounded-sm px-2 py-1.5 text-[12.5px] bg-card" data-testid="input-design-instructions" />
@@ -696,6 +712,8 @@ export default function DesignPage() {
               <Coverage v={v} onTable={showTable} />
             ) : tab === "assumptions" ? (
               <Assumptions v={v} busy={busy} run={run} onTable={showTable} />
+            ) : tab === "output" && isNoSql(v.style) ? (
+              <StyleOutput v={v} />
             ) : (
               <Changes v={v} busy={busy} run={run} onTable={showTable} />
             )}

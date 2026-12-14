@@ -19,7 +19,7 @@ import { loadDiagramGraph, stringOptions, updateEntity, updateAttribute } from "
 import { loadDesignInputs, readable, linkText, Resolver, fieldLabel, designTables, designFieldsOf } from "./data";
 import { computeProblems, joinProblem, joinText, syncLineageFindings, logicalDiagramOf } from "./problems";
 import { DesignError } from "./errors";
-import { DESIGN_STYLES, styleDef } from "./styles";
+import { DESIGN_STYLES, OPTION_LABELS, styleDef } from "./styles";
 import { normalizeZone, zonesOf } from "./zones";
 import { styleIssues } from "../lintStyles";
 
@@ -47,6 +47,7 @@ export async function getDesign(modelId: number) {
   const entName = new Map(entities.map((e) => [e.id, e.name]));
   const activeAssumptions = assumptions.filter((a) => a.status === "active");
 
+  const styleOf = styleDef(row?.style);
   const tables = entities.map((e) => {
     const o = stringOptions(e.options);
     const l = e.lineage;
@@ -66,6 +67,7 @@ export async function getDesign(modelId: number) {
       mergeKeys: o.mergeKeys?.trim() || null,
       schemaOnRead: o.schemaOnRead?.trim() || null,
       consumers: o.consumers?.trim() || null,
+      styleOptions: styleOf.optionFields.map(([, key]) => ({ key, label: OPTION_LABELS[key] ?? key, value: o[key]?.trim() ?? "" })).filter((x) => x.value),
       designed: !!l,
       sources: (l?.sourceTableIds ?? []).map((tid) => {
         const t = inp.idx.tables.get(tid);

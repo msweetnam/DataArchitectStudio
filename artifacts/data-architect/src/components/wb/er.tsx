@@ -62,6 +62,9 @@ const AttrRow = memo(function AttrRow({ a, entityId, keys, modelId }: { a: Attri
     ...(!a.isPrimaryKey && !a.isForeignKey && !keys.length && a.isUnique ? [{ t: "UQ", c: "text-muted-foreground" }] : []),
   ];
   const hasRule = !!a.checkExpression || a.allowedValues.length > 0;
+  // document models: embedded members are dotted paths (address.city), drawn indented under their Object / Array parent
+  const depth = a.name.split(".").length - 1;
+  const struct = /^array/i.test(a.dataType) ? "[]" : /^(object|struct|map)$/i.test(a.dataType.trim()) ? "{}" : null;
   return (
     <div
       onClick={(e) => { e.stopPropagation(); select({ type: "attribute", id: a.id, entityId }); }}
@@ -73,8 +76,10 @@ const AttrRow = memo(function AttrRow({ a, entityId, keys, modelId }: { a: Attri
       <span className="font-mono text-[8px] font-semibold leading-none flex flex-col" title={marks.map((m) => m.t).join(", ")} data-testid={`marks-attr-${a.id}`}>
         {marks.slice(0, 2).map((m) => <span key={m.t} className={m.c}>{m.t}{marks.length > 2 && m === marks[1] ? "+" : ""}</span>)}
       </span>
-      <span className={`truncate ${a.isPrimaryKey ? "font-semibold" : ""}`}>
-        {a.name}
+      <span className={`truncate ${a.isPrimaryKey || struct ? "font-semibold" : ""}`} style={depth ? { paddingLeft: depth * 10 } : undefined} title={depth ? a.name : undefined}>
+        {depth > 0 && <span className="text-muted-foreground/70 mr-0.5">└</span>}
+        {depth > 0 ? a.name.slice(a.name.lastIndexOf(".") + 1) : a.name}
+        {struct && <span className={`ml-1 font-mono text-[8.5px] border rounded-[2px] px-[2px] ${struct === "[]" ? "text-[hsl(var(--amber))] border-[hsl(var(--amber))]/50" : "text-[hsl(var(--teal))] border-[hsl(var(--teal))]/50"}`} title={struct === "[]" ? "Embedded array" : "Embedded object"} data-testid={`mark-struct-${a.id}`}>{struct}</span>}
         {hasRule && <span className="ml-1 font-mono text-[8px] text-[hsl(var(--teal))]" title={[a.checkExpression && `CHECK ${a.checkExpression}`, a.allowedValues.length && `IN (${a.allowedValues.join(", ")})`].filter(Boolean).join("\n")}>ck</span>}
         {w && <AlertTriangle className="inline w-2.5 h-2.5 ml-1 -mt-0.5" style={{ color: SEV[w] }} />}
         {mm && <span className="ml-1 inline-flex align-middle -mt-0.5"><ManualMarker mark={mm} modelId={modelId} entityId={entityId} attributeId={a.id} label={a.name} /></span>}

@@ -14,4 +14,7 @@ export const DesignViewStylesItemId = {
   oltp: 'oltp',
   lakehouse: 'lakehouse',
   datalake: 'datalake',
+  timeseries: 'timeseries',
+  document: 'document',
+  keyvalue: 'keyvalue',
 } as const;

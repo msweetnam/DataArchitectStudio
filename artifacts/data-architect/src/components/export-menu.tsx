@@ -5,13 +5,17 @@ import type { OutputFormat } from "@workspace/api-client-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { apiError } from "@/components/wb/ctx";
+import { NOSQL_FORMAT } from "@/components/design/nosql";
 
 const LOGICAL_FORMATS: OutputFormat[] = [{ id: "generic-ddl", label: "ANSI SQL DDL", language: "sql" }];
 
-/** Formats a diagram can be exported in: the target's formats for a physical diagram, ANSI DDL for a logical one. */
-export function useExportFormats(kind: string, targetId: string | null | undefined): OutputFormat[] {
+/**
+ * Formats a diagram can be exported in: the target's formats for a physical diagram, ANSI DDL for a logical one, and
+ * the logical description (JSON) for a logical model designed as time series, document or key-value.
+ */
+export function useExportFormats(kind: string, targetId: string | null | undefined, designStyle?: string | null): OutputFormat[] {
   const targets = useListTargets({ query: { queryKey: getListTargetsQueryKey(), enabled: kind === "physical", staleTime: 5 * 60_000 } });
-  if (kind !== "physical") return LOGICAL_FORMATS;
+  if (kind !== "physical") return designStyle && NOSQL_FORMAT[designStyle] ? [NOSQL_FORMAT[designStyle]] : LOGICAL_FORMATS;
   return targets.data?.find((t) => t.id === targetId)?.outputFormats ?? [];
 }
 
@@ -37,6 +41,7 @@ export function ExportMenu({
   diagramId,
   kind,
   targetId,
+  designStyle,
   scope,
   variant = "toolbar",
   disabled,
@@ -44,11 +49,12 @@ export function ExportMenu({
   diagramId: number;
   kind: string;
   targetId: string | null | undefined;
+  designStyle?: string | null;
   scope?: Scope | null;
   variant?: "toolbar" | "row";
   disabled?: boolean;
 }) {
-  const formats = useExportFormats(kind, targetId);
+  const formats = useExportFormats(kind, targetId, designStyle);
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const run = (format: string, subset: Subset) => {

@@ -81,6 +81,7 @@ export * from './designTableColumnsItem';
 export * from './designTableFiltersItem';
 export * from './designTableJoinsItem';
 export * from './designTableSourcesItem';
+export * from './designTableStyleOptionsItem';
 export * from './designView';
 export * from './designViewBusMatrix';
 export * from './designViewBusMatrixDimensionsItem';

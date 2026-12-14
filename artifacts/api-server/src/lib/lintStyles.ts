@@ -2,7 +2,8 @@
  * Review rules that depend on a logical model's design style. Star schema checks (facts state their grain) run only
  * for Star schema designs; normalization checks run only for OLTP designs. Each style's checks are also the
  * "normalization issues" / star checks shown on the Design page. Lakehouse and Data lake check zones, raw-as-is landing,
- * partitioning, merge keys, history and serving consumers.
+ * partitioning, merge keys, history and serving consumers. Time series checks series keys, tags, retention and rollups;
+ * Document checks embedded structures (dotted paths) and access patterns; Key-value checks key formats and access patterns.
  */
 import type { Graph } from "./generators";
 import { columnList, normalizeZone, zonesOf } from "./design/zones";
@@ -250,11 +251,138 @@ export function lakehouseIssues(g: Graph): StyleIssue[] {
   return issues;
 }
 
+const opt = (e: { options?: unknown }) => (e.options ?? {}) as Record<string, string>;
+const issue = (entityId: number, attributeId: number | null, severity: StyleIssue["severity"], ruleId: string, message: string, suggestion: string | null): StyleIssue => ({ entityId, attributeId, severity, ruleId, message, suggestion });
+const TIME_TYPE = /^(date|datetime|timestamp)/i;
+const NOT_TAG_TYPE = /^(decimal|numeric|float|double|real|datetime|timestamp|date\b|text|uuid)/i;
+
+/** The kind of a time series table: measurement, rollup or series (from options.tsKind, else from the role). */
+export function tsKindOf(e: { role?: string | null; options?: unknown }): "measurement" | "rollup" | "series" | null {
+  const k = (opt(e).tsKind ?? "").trim().toLowerCase();
+  if (k === "measurement" || k === "rollup" || k === "series") return k;
+  if (opt(e).rollupOf?.trim()) return "rollup";
+  return null;
+}
+
+/** Time series: kind, time column, series key, tags that cannot be tags, fields, retention, downsampling and rollups. */
+export function timeseriesIssues(g: Graph): StyleIssue[] {
+  const issues: StyleIssue[] = [];
+  const names = new Set(g.entities.map((e) => e.name.toLowerCase()));
+  for (const e of g.entities) {
+    const o = opt(e);
+    const kind = tsKindOf(e);
+    const cols = g.attributes.filter((a) => a.entityId === e.id);
+    const col = (n: string) => cols.find((a) => a.name.toLowerCase() === n.toLowerCase());
+    if (!kind) {
+      issues.push(issue(e.id, null, "warning", "ts-no-kind", `${e.name} does not say whether it is a measurement, a rollup or a series table.`, "Set its tsKind option to measurement, rollup or series."));
+      continue;
+    }
+    if (kind === "series") continue;
+    const time = o.timeColumn?.trim();
+    const tc = time ? col(time) : undefined;
+    if (!time) issues.push(issue(e.id, null, "warning", "ts-no-time-column", `${e.name} does not name its time column.`, "Set the timeColumn option to the DateTime column each point is stamped with."));
+    else if (!tc) issues.push(issue(e.id, null, "warning", "ts-time-column-missing", `${e.name} is stamped by ${time}, which is not a column of the table.`, "Point timeColumn at an existing DateTime column."));
+    else if (!TIME_TYPE.test(tc.dataType)) issues.push(issue(e.id, tc.id, "warning", "ts-time-column-type", `${e.name}.${tc.name} is the time column but is ${tc.dataType}.`, "Make it DateTime."));
+    const key = columnList(o.seriesKey);
+    if (!key.length) issues.push(issue(e.id, null, "warning", "ts-no-series-key", `${e.name} does not say which tags identify a series.`, "Set the seriesKey option to the tag columns that identify one series (e.g. host, region)."));
+    const missing = [...key, ...columnList(o.tags), ...columnList(o.fields)].filter((n) => !col(n));
+    if (missing.length) issues.push(issue(e.id, null, "warning", "ts-column-missing", `${e.name} lists ${[...new Set(missing)].join(", ")} as tags, series key or fields, but ${missing.length === 1 ? "it is not a column" : "they are not columns"} of the table.`, "List existing columns, or add them."));
+    for (const n of new Set([...key, ...columnList(o.tags)])) {
+      const a = col(n);
+      if (a && (NOT_TAG_TYPE.test(a.dataType) || /(^|_)(uuid|guid)$/i.test(a.name)))
+        issues.push(issue(e.id, a.id, "warning", "ts-tag-high-cardinality", `${e.name}.${a.name} is a tag but holds ${a.dataType} values, which makes almost every point its own series.`, "Keep it as a field, or move it to a series table; tags are low-cardinality strings."));
+    }
+    if (!columnList(o.fields).length) issues.push(issue(e.id, null, "info", "ts-no-fields", `${e.name} does not list its fields (the measured values).`, "Set the fields option to the value columns."));
+    if (kind === "measurement") {
+      if (!o.retention?.trim()) issues.push(issue(e.id, null, "warning", "ts-no-retention", `${e.name} does not say how long its points are kept.`, "Set the retention option (e.g. 30 days) from what the demand still reads."));
+      if (!o.downsampling?.trim()) issues.push(issue(e.id, null, "info", "ts-no-downsampling", `${e.name} does not say how its points are downsampled.`, "Say when and to what interval points are aggregated (e.g. after 7 days to 1h averages), or that they are not."));
+    } else {
+      const of = o.rollupOf?.trim();
+      if (!of) issues.push(issue(e.id, null, "warning", "ts-rollup-no-source", `Rollup ${e.name} does not say which measurement it aggregates.`, "Set the rollupOf option to the measurement."));
+      else if (!names.has(of.toLowerCase())) issues.push(issue(e.id, null, "warning", "ts-rollup-source-missing", `Rollup ${e.name} aggregates ${of}, which is not a table of the model.`, "Point rollupOf at a measurement of the model."));
+      if (!o.interval?.trim()) issues.push(issue(e.id, null, "warning", "ts-rollup-no-interval", `Rollup ${e.name} does not state its interval.`, "Set the interval option (e.g. 1h, 1d)."));
+      const serves = (e.lineage?.demandItemIds.length ?? 0) > 0 || cols.some((a) => (a.lineage?.demandItemIds.length ?? 0) > 0);
+      if (!serves) issues.push(issue(e.id, null, "info", "ts-rollup-no-demand", `Rollup ${e.name} serves no demand item.`, "Link it to the report or dashboard that reads it, or drop it."));
+    }
+  }
+  return issues;
+}
+
+const STRUCT = /^(object|array\s*<\s*object\s*>|array<.*>|array|map|struct)/i;
+
+/** Document: embedded members need an Object/Array parent, structures need members, collections state access patterns. */
+export function documentIssues(g: Graph): StyleIssue[] {
+  const issues: StyleIssue[] = [];
+  const collections = new Set(g.entities.flatMap((e) => [e.name.toLowerCase(), e.name.toLowerCase().replace(/s$/, "")]));
+  for (const e of g.entities) {
+    const o = opt(e);
+    const cols = g.attributes.filter((a) => a.entityId === e.id);
+    const byName = new Map(cols.map((a) => [a.name.toLowerCase(), a]));
+    if (!o.accessPatterns?.trim())
+      issues.push(issue(e.id, null, "warning", "doc-no-access-patterns", `${e.name} does not say which access patterns it serves.`, "Set the accessPatterns option to the reads and writes the collection is shaped for."));
+    for (const a of cols) {
+      const n = a.name.toLowerCase();
+      if (n.includes(".")) {
+        const parent = n.slice(0, n.lastIndexOf("."));
+        const p = byName.get(parent);
+        if (!p) issues.push(issue(e.id, a.id, "warning", "doc-orphan-member", `${e.name}.${a.name} is embedded in ${parent}, which is not a field of the collection.`, `Add ${parent} as an Object (or Array<Object>) field.`));
+        else if (!/^(object|array|map|struct)/i.test(p.dataType)) issues.push(issue(e.id, p.id, "warning", "doc-parent-not-structure", `${e.name}.${p.name} has embedded fields but is ${p.dataType}.`, "Make it Object for an embedded object or Array<Object> for an embedded array."));
+      }
+      if (/^(object|array\s*<\s*object\s*>|struct)/i.test(a.dataType) && !cols.some((c) => c.name.toLowerCase().startsWith(`${n}.`)))
+        issues.push(issue(e.id, a.id, "info", "doc-empty-structure", `${e.name}.${a.name} is ${a.dataType} but lists none of its fields.`, `Add its fields as ${a.name}.<field>.`));
+      if (/^array/i.test(a.dataType)) {
+        const last = n.split(".").at(-1)!;
+        if (collections.has(last) && last !== e.name.toLowerCase())
+          issues.push(issue(e.id, a.id, "warning", "doc-array-also-collection", `${e.name}.${a.name} embeds ${last}, which is also its own collection; the embedded copies drift and the array can grow without limit.`, "Reference the collection (an array of ids) or embed only a bounded summary, and record why."));
+      }
+    }
+    if (!o.embedding?.trim() && cols.some((a) => STRUCT.test(a.dataType)))
+      issues.push(issue(e.id, null, "info", "doc-no-embedding-rationale", `${e.name} embeds structures but does not say why.`, "Set the embedding option: what is embedded and what is referenced, from the access patterns."));
+  }
+  return issues;
+}
+
+/** Placeholders of a composite key format: `CUSTOMER#<customer_id>#<order_date>` gives customer_id, order_date. */
+export function keyPlaceholders(format: string | null | undefined): string[] {
+  return [...(format ?? "").matchAll(/<\s*([A-Za-z_][A-Za-z0-9_.]*)\s*>|\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}/g)].map((m) => (m[1] ?? m[2])!);
+}
+
+const HOT = /(^|_)(status|state|type|kind|category|flag|date|day|month|year|country)$/i;
+
+/** Key-value: partition key and its format, attributes the keys are built from, access patterns, hot partitions. */
+export function keyvalueIssues(g: Graph): StyleIssue[] {
+  const issues: StyleIssue[] = [];
+  for (const e of g.entities) {
+    const o = opt(e);
+    const cols = g.attributes.filter((a) => a.entityId === e.id);
+    const names = new Set(cols.map((a) => a.name.toLowerCase()));
+    const pk = o.partitionKey?.trim();
+    if (!pk) issues.push(issue(e.id, null, "warning", "kv-no-partition-key", `${e.name} does not state its partition key.`, "Set the partitionKey option to its key format (e.g. CUSTOMER#<customer_id>)."));
+    for (const [label, f] of [["partition key", pk], ["sort key", o.sortKey?.trim()]] as const) {
+      const missing = keyPlaceholders(f).filter((n) => !names.has(n.toLowerCase()));
+      if (missing.length)
+        issues.push(issue(e.id, null, "warning", "kv-key-attribute-missing", `The ${label} of ${e.name} (${f}) is built from ${missing.join(", ")}, which ${missing.length === 1 ? "is not an attribute" : "are not attributes"} of the item.`, "Keep the attributes a key is built from on the item, or fix the key format."));
+    }
+    if (pk) {
+      const parts = keyPlaceholders(pk);
+      if (!parts.length) issues.push(issue(e.id, null, "warning", "kv-constant-partition-key", `Every ${e.name} item has the partition key ${pk}, so they all land in one partition.`, "Build the partition key from an attribute with many values (e.g. <customer_id>)."));
+      else if (parts.every((p) => HOT.test(p))) issues.push(issue(e.id, null, "warning", "kv-hot-partition", `The partition key of ${e.name} (${pk}) has only a few distinct values, so busy patterns hit a few hot partitions.`, "Add a high-cardinality part (an id) or a shard suffix, and serve the pattern from a secondary index."));
+    }
+    if (!o.accessPatterns?.trim())
+      issues.push(issue(e.id, null, "warning", "kv-no-access-patterns", `${e.name} does not say which access patterns it serves.`, "Set the accessPatterns option: each pattern and how it is served (key lookup, range on the sort key, index)."));
+    if (!o.kvTable?.trim()) issues.push(issue(e.id, null, "info", "kv-no-table", `${e.name} does not say which key-value table it lives in.`, "Set the kvTable option."));
+  }
+  return issues;
+}
+
 /** The checks of a design style. */
 export function styleIssues(g: Graph, style: string | null | undefined): StyleIssue[] {
   if (style === "oltp") return oltpIssues(g);
   if (style === "lakehouse") return lakehouseIssues(g);
   if (style === "datalake") return datalakeIssues(g);
+  if (style === "timeseries") return timeseriesIssues(g);
+  if (style === "document") return documentIssues(g);
+  if (style === "keyvalue") return keyvalueIssues(g);
   if (style === "star") return starIssues(g);
   return [];
 }

@@ -2767,8 +2767,8 @@ components:
         update: { type: boolean, description: When a design exists, work in only what is new in the sources and demand }
         style:
           type: string
-          enum: [star, oltp, lakehouse, datalake]
-          description: Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style.
+          enum: [star, oltp, lakehouse, datalake, timeseries, document, keyvalue]
+          description: Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones; timeseries = measurements keyed by series and time; document = collections with embedded or referenced sub-documents; keyvalue = item types with partition and sort key formats). An update keeps the current style.
 
     PhysicalUpdateStart:
       type: object
@@ -2862,7 +2862,7 @@ components:
 
     DesignTable:
       type: object
-      required: [entityId, name, role, definition, grain, history, process, zone, format, partitionBy, mergeKeys, schemaOnRead, consumers, designed, sources, joins, filters, notes, serves, columns, assumptionIds, problems]
+      required: [entityId, name, role, definition, grain, history, process, zone, format, partitionBy, mergeKeys, schemaOnRead, consumers, styleOptions, designed, sources, joins, filters, notes, serves, columns, assumptionIds, problems]
       properties:
         entityId: { type: integer }
         name: { type: string }
@@ -2878,6 +2878,16 @@ components:
         mergeKeys: { type: ["string", "null"], description: "Lakehouse designs: the columns an upsert matches on" }
         schemaOnRead: { type: ["string", "null"], description: "Data lake designs: how raw files are read and typed" }
         consumers: { type: ["string", "null"], description: "Lakehouse serving tables: who reads them" }
+        styleOptions:
+          type: array
+          description: The options the table's design style sets on it (e.g. time series series key and retention, key-value partition and sort keys), in the style's order; only options with a value.
+          items:
+            type: object
+            required: [key, label, value]
+            properties:
+              key: { type: string }
+              label: { type: string }
+              value: { type: string }
         designed: { type: boolean }
         sources:
           type: array
@@ -2977,7 +2987,7 @@ components:
         modelId: { type: integer }
         style:
           type: string
-          enum: [star, oltp, lakehouse, datalake]
+          enum: [star, oltp, lakehouse, datalake, timeseries, document, keyvalue]
           description: The design style of the logical model (star when nothing is designed yet)
         styleLabel: { type: string }
         styles:
@@ -2987,7 +2997,7 @@ components:
             type: object
             required: [id, label, description, architectId]
             properties:
-              id: { type: string, enum: [star, oltp, lakehouse, datalake] }
+              id: { type: string, enum: [star, oltp, lakehouse, datalake, timeseries, document, keyvalue] }
               label: { type: string }
               description: { type: string }
               architectId: { type: string }
@@ -3336,7 +3346,7 @@ components:
           description: Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
         designStyle:
           type: ["string", "null"]
-          description: Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).
+          description: Logical diagrams with a design only. The design style (star, oltp, lakehouse, datalake, timeseries, document or keyvalue).
         updatedAt: { type: string, format: date-time }
 
     Diagram:

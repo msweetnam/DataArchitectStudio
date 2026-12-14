@@ -988,6 +988,7 @@ function Workbench() {
             diagramId={diagramId}
             kind={d.diagram.kind}
             targetId={d.diagram.targetId}
+            designStyle={d.diagram.designStyle}
             disabled={!entities.length || status === "converting"}
             scope={activeView ? { label: `View ${activeView.name} (${visibleEntities.length} ${isPhysical ? "tables" : "entities"})`, viewId: activeView.id } : activeSubmodel ? { label: `${activeSubmodel.layer ? "Layer" : "Submodel"} ${activeSubmodel.name} (${visibleEntities.length} ${isPhysical ? "tables" : "entities"})`, submodelId: activeSubmodel.id } : { label: `Whole diagram (${entities.length} ${isPhysical ? "tables" : "entities"})` }}
           />

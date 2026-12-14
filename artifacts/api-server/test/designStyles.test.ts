@@ -194,7 +194,7 @@ function lakehouseDesign(inp: DesignInputs): DesignResult {
 
 describe("design styles", () => {
   test("each style has its own logical architect in Settings; Star schema keeps the Kimball architect", async () => {
-    assert.deepEqual(DESIGN_STYLES.map((s) => s.id), ["star", "oltp", "lakehouse", "datalake"]);
+    assert.deepEqual(DESIGN_STYLES.map((s) => s.id), ["star", "oltp", "lakehouse", "datalake", "timeseries", "document", "keyvalue"]);
     assert.equal(styleDef("star").architectId, "kimball");
     assert.equal(styleDef(undefined).id, "star", "no style is Star schema");
     for (const s of DESIGN_STYLES) {
@@ -229,7 +229,7 @@ describe("design styles", () => {
     const v = await getDesign(modelId);
     assert.equal(v.style, "oltp");
     assert.equal(v.styleLabel, styleDef("oltp").label);
-    assert.deepEqual(v.styles.map((s) => s.id), ["star", "oltp", "lakehouse", "datalake"]);
+    assert.deepEqual(v.styles.map((s) => s.id), ["star", "oltp", "lakehouse", "datalake", "timeseries", "document", "keyvalue"]);
     assert.deepEqual(v.zones, [], "OLTP has no zones");
     assert.deepEqual(v.processes, [], "OLTP has no business processes");
     assert.deepEqual(v.busMatrix, { rows: [], dimensions: [] });

@@ -3,6 +3,17 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.18.0 — 2026-12-14
+- Three new design styles for the logical model, each with its own architect (persona, naming conventions and practices editable under Architects):
+  - Time series: measurement tables keyed by series and time, with tags (low-cardinality series identifiers) kept apart from fields (the measured values), retention and downsampling notes, rollups at the intervals the demand reads, and series tables for descriptive data.
+  - Document: collections that embed or reference sub-documents based on the access patterns in the demand. Embedded objects and arrays are members under their parent field (`customer.email`, `lines.sku`).
+  - Key-value: item types designed from the access patterns, with partition and sort key formats (for example `CUSTOMER#<cust_no>` / `ORDER#<order_date>#<order_no>`), the item shape per pattern and secondary indexes.
+- The logical diagram shows nested structures: members are indented under their parent field, and embedded objects are marked `{}` and arrays `[]`.
+- The design page overview shows each style's own summary: measurements, rollups and series with their keys, tags, fields, retention and downsampling; collections as field trees with their access patterns and references; key-value tables with each item type's keys and indexes, plus every access pattern. Table details list the style's options.
+- Each style has its own checks, which also appear as findings on the logical diagram. Time series checks cover a missing time column or series key, tags that are measured values, no fields, missing retention or downsampling, and rollups without a source, an interval or demand. Document checks cover missing access patterns, members without an object or array parent, empty structures, arrays that are also collections and embedding without a reason. Key-value checks cover a missing or constant partition key, hot partitions, key parts that are not attributes and missing access patterns or table.
+- DDL does not apply to these styles, so the design page has an Output tab and Export offers a logical description instead: a JSON description of measurements, rollups and series for time series, a JSON Schema per collection for document, and a JSON access model (tables, item types, keys, indexes and access patterns) for key-value.
+- Generate physical implements these models on the relational platforms as designed (no physical targets for document or key-value databases).
+
 ## 1.17.0 — 2026-12-14
 - Two new design styles for the logical model, each with its own architect (persona, naming conventions and practices editable under Architects):
   - Lakehouse: a raw layer that lands each source table as-is, a cleaned layer of conformed entities with their merge keys, partitioning and history (none, SCD2 or append), and a serving layer modeled for its consumers from the demand (star schemas or consumer-shaped tables).

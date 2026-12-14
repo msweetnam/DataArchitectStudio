@@ -655,7 +655,7 @@ export interface HealthStatus {
 }
 
 /**
- * Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style.
+ * Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones; timeseries = measurements keyed by series and time; document = collections with embedded or referenced sub-documents; keyvalue = item types with partition and sort key formats). An update keeps the current style.
  */
 export type DesignStartStyle = typeof DesignStartStyle[keyof typeof DesignStartStyle];
 
@@ -665,6 +665,9 @@ export const DesignStartStyle = {
   oltp: 'oltp',
   lakehouse: 'lakehouse',
   datalake: 'datalake',
+  timeseries: 'timeseries',
+  document: 'document',
+  keyvalue: 'keyvalue',
 } as const;
 
 export interface DesignStart {
@@ -673,7 +676,7 @@ export interface DesignStart {
   replace?: boolean;
   /** When a design exists */
   update?: boolean;
-  /** Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style. */
+  /** Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones; timeseries = measurements keyed by series and time; document = collections with embedded or referenced sub-documents; keyvalue = item types with partition and sort key formats). An update keeps the current style. */
   style?: DesignStartStyle;
 }
 
@@ -748,6 +751,12 @@ export interface AttributeTrace {
   expression: string;
   note: string;
 }
+
+export type DesignTableStyleOptionsItem = {
+  key: string;
+  label: string;
+  value: string;
+};
 
 export type DesignTableSourcesItem = {
   tableId: number;
@@ -835,6 +844,8 @@ export interface DesignTable {
      * @nullable
      */
   consumers: string | null;
+  /** The options the table's design style sets on it (e.g. time series series key and retention, key-value partition and sort keys), in the style's order; only options with a value. */
+  styleOptions: DesignTableStyleOptionsItem[];
   designed: boolean;
   sources: DesignTableSourcesItem[];
   joins: DesignTableJoinsItem[];
@@ -889,6 +900,9 @@ export const DesignViewStyle = {
   oltp: 'oltp',
   lakehouse: 'lakehouse',
   datalake: 'datalake',
+  timeseries: 'timeseries',
+  document: 'document',
+  keyvalue: 'keyvalue',
 } as const;
 
 export type DesignViewStylesItemId = typeof DesignViewStylesItemId[keyof typeof DesignViewStylesItemId];
@@ -899,6 +913,9 @@ export const DesignViewStylesItemId = {
   oltp: 'oltp',
   lakehouse: 'lakehouse',
   datalake: 'datalake',
+  timeseries: 'timeseries',
+  document: 'document',
+  keyvalue: 'keyvalue',
 } as const;
 
 export type DesignViewStylesItem = {
@@ -1267,7 +1284,7 @@ export interface DiagramSummary {
      */
   outOfSyncCount?: number | null;
   /**
-     * Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).
+     * Logical diagrams with a design only. The design style (star, oltp, lakehouse, datalake, timeseries, document or keyvalue).
      * @nullable
      */
   designStyle?: string | null;
