@@ -81,6 +81,8 @@ export type WbCtx = {
   openDomain: (id: number | "new") => void;
   /** Entities selected on the canvas (lasso / Shift-drag, Ctrl-click). */
   selectedIds: number[];
+  /** Every selected table, however it was selected (canvas, lasso, explorer, properties or findings links). */
+  selectedTables: number[];
   /** Replace the canvas selection. */
   selectNodes: (ids: number[]) => void;
   /** Drop tables on a submodel (null = main diagram). Dropping on a parent of the open submodel removes them from it. */

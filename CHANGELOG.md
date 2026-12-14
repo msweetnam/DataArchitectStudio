@@ -3,6 +3,11 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.9.0 — 2026-12-14
+- A "Lines" control in the diagram toolbar chooses which relationship lines show: all relationships, relationships between the tables in view, relationships of the selected tables only, or none. A relationship you pick in the explorer or properties always shows. The choice is remembered per diagram while the app is open.
+- Selecting a table anywhere (on the canvas, by lasso, in the model explorer, or from a properties or findings link) selects it everywhere: the canvas and the explorer highlight the same tables.
+- With "selected tables only", the tables related to the selection slide next to it without overlapping other tables. Leaving the mode or changing the selection puts them back, unless you moved them yourself. The move is not saved; "Keep this arrangement" saves it as the diagram's layout.
+
 ## 1.8.0 — 2026-12-14
 - The diagram stays responsive on large models (hundreds of tables, thousands of columns): selecting, dragging, panning and zooming redraw only the tables and lines that change.
 - Zoomed out, tables show their name, markers and column count; zoomed out further they become named boxes. Full column lists come back once you zoom in far enough to read them.

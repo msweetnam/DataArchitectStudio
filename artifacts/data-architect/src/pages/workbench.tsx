@@ -14,7 +14,7 @@ import {
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2 } from "lucide-react";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Spline, Check } from "lucide-react";
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
@@ -43,6 +43,8 @@ import { EntityNode, RelEdge, NODE_W, detailAt, fullHeight } from "@/components/
 import { CanvasStoreContext, CanvasActionsContext, createCanvasStore } from "@/components/wb/canvas-store";
 import type { CanvasActions } from "@/components/wb/canvas-store";
 import { layoutAsync } from "@/components/wb/layout-runner";
+import { gatherRelated, savedRelMode, rememberRelMode, REL_MODES } from "@/components/wb/gather";
+import type { RelMode, Rect, Pt } from "@/components/wb/gather";
 import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
 import { SelectionBar, CopyDialog } from "@/components/wb/selection";
@@ -56,6 +58,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 
 const nodeTypes = { entity: EntityNode };
@@ -165,6 +168,18 @@ function Workbench() {
   const deleteDiagram = useDeleteDiagram();
 
   const [selection, setSelection] = useState<Selection>(null);
+  // Which relationship lines are drawn; remembered per diagram while the app is open.
+  const [relMode, setRelModeState] = useState<RelMode>(() => savedRelMode(diagramId));
+  const setRelMode = useCallback((m: RelMode) => { rememberRelMode(diagramId, m); setRelModeState(m); }, [diagramId]);
+  // "Selected only" moves related tables next to the selection for a while: where they came from, and where they went.
+  const gather = useRef<{ orig: Map<number, Pt>; pos: Map<number, Pt> }>({ orig: new Map(), pos: new Map() });
+  const [gatheredCount, setGatheredCount] = useState(0);
+  const anim = useRef<{ run: number; targets: Map<number, Pt> }>({ run: 0, targets: new Map() });
+  /** Stop a running gather animation (its frames no longer touch the tables). */
+  const stopAnim = () => { anim.current = { run: anim.current.run + 1, targets: new Map() }; };
+  // the selection whose gathered arrangement the user kept: not gathered again until the selection or mode changes
+  const keptFor = useRef<string | null>(null);
+  useEffect(() => () => { anim.current = { run: anim.current.run + 1, targets: new Map() }; }, []);
   const [canvas] = useState(() => createCanvasStore());
   type ConfirmState = { message: string; action: () => void; label?: string; alt?: { label: string; action: () => void } };
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
@@ -182,6 +197,8 @@ function Workbench() {
     setSelection(null); setActiveSubId(null); localPos.current.clear(); fitted.current = false;
     canvas.set({ expanded: new Set() });
     layoutRun.current = 0; setLayoutBusy(false);
+    gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0); stopAnim(); keptFor.current = null;
+    setRelModeState(savedRelMode(diagramId));
   }, [diagramId, canvas]);
 
   const entities = useMemo(() => d?.entities ?? [], [d]);
@@ -251,7 +268,7 @@ function Workbench() {
       return visibleEntities.map((e) => {
         const id = String(e.id);
         const old = byId.get(id);
-        const position = localPos.current.get(e.id) ?? { x: e.x, y: e.y };
+        const position = gather.current.pos.get(e.id) ?? localPos.current.get(e.id) ?? { x: e.x, y: e.y };
         if (old && old.data.entity === e && old.position.x === position.x && old.position.y === position.y) return old;
         if (old) return { ...old, position, data: { entity: e } };
         return { id, type: "entity" as const, position, data: { entity: e }, selected: false };
@@ -263,13 +280,75 @@ function Workbench() {
     }
   }, [visibleEntities, setNodes, rf]);
 
+  // One selection of tables, however it was made: canvas click or lasso, the explorer list, properties or findings links.
+  // same list (by content) while the selection does not change, e.g. while tables are dragged
+  const selectedKey = nodes.filter((n) => n.selected).map((n) => n.id).join(",");
+  const selectedIds = useMemo(() => (selectedKey ? selectedKey.split(",").map(Number) : []), [selectedKey]);
+  const selEntityId = selection?.type === "entity" ? selection.id : selection?.type === "attribute" ? selection.entityId : null;
+  const selectedTables = useMemo(
+    () => (selEntityId == null || selectedIds.includes(selEntityId) ? selectedIds : [...selectedIds, selEntityId]),
+    [selectedIds, selEntityId],
+  );
+  const selectedTablesKey = selectedTables.join(",");
+  const selectedTablesKeyRef = useRef(selectedTablesKey);
+  selectedTablesKeyRef.current = selectedTablesKey;
+  // a lasso or Ctrl-click selection becomes the properties subject when it is one table, and drops a stale one otherwise
+  const prevSelKey = useRef("");
+  useEffect(() => {
+    if (selectedKey === prevSelKey.current) return;
+    const prev = new Set(prevSelKey.current ? prevSelKey.current.split(",").map(Number) : []);
+    prevSelKey.current = selectedKey;
+    if (!selectedIds.length) {
+      // the last table was deselected on the canvas (Ctrl-click, empty lasso): it is no longer selected anywhere
+      setSelection((s) => (s && s.type !== "relationship" && prev.has(s.type === "entity" ? s.id : s.entityId) ? null : s));
+    } else if (selectedIds.length === 1) {
+      const id = selectedIds[0]!;
+      setSelection((s) => ((s?.type === "entity" && s.id === id) || (s?.type === "attribute" && s.entityId === id) ? s : { type: "entity", id }));
+    } else if (selectedIds.length > 1) {
+      const set = new Set(selectedIds);
+      setSelection((s) => (s && s.type !== "relationship" && !set.has(s.type === "entity" ? s.id : s.entityId) ? null : s));
+    }
+  }, [selectedKey, selectedIds]);
+
+  // Tables in view, for "relationships of visible tables"; worked out when the view stops moving, not on every frame.
+  const [inViewKey, setInViewKey] = useState("");
+  const relModeRef = useRef(relMode);
+  relModeRef.current = relMode;
+  const computeInView = useCallback(() => {
+    if (relModeRef.current !== "visible") return;
+    const el = document.querySelector(".react-flow") as HTMLElement | null;
+    if (!el) return;
+    const { x, y, zoom } = rf.getViewport();
+    const x0 = -x / zoom, y0 = -y / zoom, x1 = x0 + el.clientWidth / zoom, y1 = y0 + el.clientHeight / zoom;
+    const ids = rf.getNodes()
+      .filter((n) => n.position.x < x1 && n.position.x + (n.measured?.width ?? NODE_W) > x0 && n.position.y < y1 && n.position.y + (n.measured?.height ?? 60) > y0)
+      .map((n) => n.id);
+    setInViewKey(ids.join(","));
+  }, [rf]);
+  useEffect(() => {
+    if (relMode !== "visible") return;
+    const t = setTimeout(computeInView, 120);
+    return () => clearTimeout(t);
+  }, [relMode, visibleEntities, computeInView]);
+  const inView = useMemo(() => new Set(inViewKey ? inViewKey.split(",").map(Number) : []), [inViewKey]);
+  const selectedSet = useMemo(() => new Set(selectedTablesKey ? selectedTablesKey.split(",").map(Number) : []), [selectedTablesKey]);
+
   // Edges keep their identity unless their relationship or highlight changes, so a selection change redraws only
-  // the line that gains or loses the highlight.
+  // the line that gains or loses the highlight; a display mode change adds or removes lines without redrawing the rest.
   const selectedRelId = selection?.type === "relationship" ? selection.id : null;
+  const shownRels = useMemo(() => {
+    if (relMode === "all") return visibleRels;
+    // a relationship picked in the explorer or properties always shows
+    const keep = (r: { id: number; parentEntityId: number; childEntityId: number }) =>
+      r.id === selectedRelId ||
+      (relMode === "visible" && inView.has(r.parentEntityId) && inView.has(r.childEntityId)) ||
+      (relMode === "selected" && (selectedSet.has(r.parentEntityId) || selectedSet.has(r.childEntityId)));
+    return visibleRels.filter(keep);
+  }, [relMode, visibleRels, selectedRelId, inView, selectedSet]);
   const edgeCache = useRef(new Map<number, RelEdgeT>());
   const edges: RelEdgeT[] = useMemo(() => {
     const next = new Map<number, RelEdgeT>();
-    const out = visibleRels.map((r) => {
+    const out = shownRels.map((r) => {
       const selected = selectedRelId === r.id;
       const old = edgeCache.current.get(r.id);
       const ed = old && old.data?.rel === r && !!old.selected === selected
@@ -280,7 +359,7 @@ function Workbench() {
     });
     edgeCache.current = next;
     return out;
-  }, [visibleRels, selectedRelId]);
+  }, [shownRels, selectedRelId]);
 
   // debounced layout save
   const pending = useRef(new Map<number, { x: number; y: number }>());
@@ -305,6 +384,7 @@ function Workbench() {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     flushLayout();
     localPos.current.clear();
+    gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0); stopAnim(); keptFor.current = null;
     fitted.current = false;
     setActiveSubId(id);
     setSelection(null);
@@ -323,8 +403,15 @@ function Workbench() {
     return v === "main" ? "main" : v ? Number(v) : null;
   };
   const onNodeDragStart = useCallback((_: unknown, __: Node, moved: Node[]) => {
+    // a gather animation still running ends at its targets, so the drag starts from settled tables
+    if (anim.current.targets.size) {
+      const t = anim.current.targets;
+      const dragged = new Set(moved.map((n) => n.id));
+      anim.current = { run: anim.current.run + 1, targets: new Map() };
+      setNodes((ns) => ns.map((n) => { const p = t.get(Number(n.id)); return p && !dragged.has(n.id) ? { ...n, position: p } : n; }));
+    }
     dragStart.current = new Map(moved.map((n) => [n.id, { ...n.position }]));
-  }, []);
+  }, [setNodes]);
   const onNodeDrag = useCallback((ev: MouseEvent | TouchEvent) => setDropHover(dropTargetAt(ev)), []);
   const dropRef = useRef<(t: number | null, ids: number[]) => void>(() => {});
   const onNodeDragStop = useCallback((ev: MouseEvent | TouchEvent, __: Node, moved: Node[]) => {
@@ -336,8 +423,13 @@ function Workbench() {
       dropRef.current(target === "main" ? null : target, moved.map((n) => Number(n.id)));
       return;
     }
+    const g = gather.current;
+    let left = false;
+    moved.forEach((n) => { const id = Number(n.id); if (g.pos.delete(id)) { g.orig.delete(id); left = true; } });
+    if (left) setGatheredCount(g.pos.size);
     queuePositions(moved.map((n) => ({ id: Number(n.id), x: n.position.x, y: n.position.y })));
-  }, [queuePositions, setNodes]);
+    computeInView();
+  }, [queuePositions, setNodes, computeInView]);
 
   // Auto layout runs off the page's main work (in a worker on large diagrams) and can't be started twice.
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -354,6 +446,8 @@ function Workbench() {
     });
     const run = ++layoutSeq.current;
     layoutRun.current = run;
+    gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0);
+    stopAnim();
     setLayoutBusy(true);
     const forSub = subId;
     layoutAsync({
@@ -375,6 +469,112 @@ function Workbench() {
       });
   }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, subId, toast]);
 
+  // ---- "selected only": related tables gather around the selection (temporary, not saved unless kept) ----
+  const animateTo = useCallback((targets: Map<number, Pt>) => {
+    // a move still under way finishes at its own target unless the new one takes the table elsewhere
+    const all = new Map(anim.current.targets);
+    targets.forEach((p, id) => all.set(id, p));
+    const from = new Map<number, Pt>();
+    rf.getNodes().forEach((n) => {
+      const id = Number(n.id);
+      const to = all.get(id);
+      if (!to) return;
+      if (Math.abs(to.x - n.position.x) < 0.5 && Math.abs(to.y - n.position.y) < 0.5) all.delete(id);
+      else from.set(id, { ...n.position });
+    });
+    if (!from.size) { anim.current = { run: anim.current.run + 1, targets: new Map() }; return; }
+    const run = anim.current.run + 1;
+    anim.current = { run, targets: all };
+    const t0 = performance.now(), D = 340;
+    const step = (now: number) => {
+      if (anim.current.run !== run) return;
+      const k = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - k, 3);
+      setNodes((ns) => ns.map((n) => {
+        const id = Number(n.id);
+        const to = all.get(id), f = from.get(id);
+        if (!to || !f) return n;
+        return { ...n, position: k >= 1 ? to : { x: f.x + (to.x - f.x) * e, y: f.y + (to.y - f.y) * e } };
+      }));
+      if (k < 1) requestAnimationFrame(step);
+      else anim.current = { run, targets: new Map() };
+    };
+    requestAnimationFrame(step);
+  }, [rf, setNodes]);
+
+  // tables related to the selection; the arrangement is worked out again only when this set (or the selection) changes,
+  // not on every refresh of the diagram
+  const relatedKey = useMemo(() => {
+    if (relMode !== "selected" || !selectedTablesKey) return "";
+    const sel = new Set(selectedTablesKey.split(",").map(Number));
+    const related = new Set<number>();
+    visibleRels.forEach((r) => {
+      if (sel.has(r.parentEntityId)) related.add(r.childEntityId);
+      if (sel.has(r.childEntityId)) related.add(r.parentEntityId);
+    });
+    return [...related].sort((a, b) => a - b).join(",");
+  }, [relMode, selectedTablesKey, visibleRels]);
+  const visibleEntitiesRef = useRef(visibleEntities);
+  visibleEntitiesRef.current = visibleEntities;
+  useEffect(() => {
+    const g = gather.current;
+    const sel = new Set(selectedTablesKey ? selectedTablesKey.split(",").map(Number) : []);
+    const gatherKey = `${subId}|${selectedTablesKey}`;
+    if (keptFor.current !== null && keptFor.current !== gatherKey) keptFor.current = null;
+    if (relMode !== "selected" || !sel.size || layoutBusy || keptFor.current === gatherKey) {
+      if (relMode !== "selected") keptFor.current = null;
+      // leaving the mode (or clearing the selection) puts tables back where they were
+      if (g.orig.size) {
+        const back = new Map(g.orig);
+        gather.current = { orig: new Map(), pos: new Map() };
+        setGatheredCount(0);
+        animateTo(back);
+      }
+      return;
+    }
+    const related = new Set(relatedKey ? relatedKey.split(",").map(Number) : []);
+    const full = detailAt(rf.getZoom()) === "full";
+    const byId = new Map(visibleEntitiesRef.current.map((e) => [e.id, e]));
+    const expanded = canvas.get().expanded;
+    // every table at its usual spot; a selected table that was gathered earlier stays where it now is
+    const rects = new Map<number, Rect>();
+    rf.getNodes().forEach((n) => {
+      const id = Number(n.id);
+      const e = byId.get(id);
+      if (!e) return;
+      const p = sel.has(id) ? g.pos.get(id) ?? n.position : g.orig.get(id) ?? anim.current.targets.get(id) ?? n.position;
+      const size = full && n.measured?.width && n.measured.height ? { w: n.measured.width, h: n.measured.height } : { w: NODE_W, h: fullHeight(e, expanded.has(id)) };
+      rects.set(id, { x: p.x, y: p.y, ...size });
+    });
+    const moves = gatherRelated(sel, related, rects);
+    const orig = new Map<number, Pt>();
+    const pos = new Map<number, Pt>();
+    const targets = new Map<number, Pt>();
+    moves.forEach((p, id) => {
+      const r = rects.get(id)!;
+      orig.set(id, g.orig.get(id) ?? { x: r.x, y: r.y });
+      pos.set(id, p);
+      targets.set(id, p);
+    });
+    g.orig.forEach((o, id) => {
+      if (moves.has(id)) return;
+      if (sel.has(id)) { orig.set(id, o); pos.set(id, g.pos.get(id) ?? o); return; }
+      targets.set(id, o);
+    });
+    gather.current = { orig, pos };
+    setGatheredCount(pos.size);
+    animateTo(targets);
+  }, [relMode, selectedTablesKey, relatedKey, subId, layoutBusy, rf, canvas, animateTo]);
+
+  /** Save the gathered arrangement as the diagram's layout. */
+  const keepArrangement = useCallback(() => {
+    const g = gather.current;
+    queuePositions([...g.pos].map(([id, p]) => ({ id, ...p })));
+    keptFor.current = `${subIdRef.current}|${selectedTablesKeyRef.current}`;
+    gather.current = { orig: new Map(), pos: new Map() };
+    setGatheredCount(0);
+    toast({ title: "Arrangement kept", description: "The tables stay where they are now." });
+  }, [queuePositions, toast]);
+
   const focusEntity = useCallback((id: number) => {
     const n = rf.getNode(String(id));
     if (!n) return;
@@ -382,9 +582,11 @@ function Workbench() {
     setNodes((ns) => withSelected(ns, new Set([String(id)])));
   }, [rf, setNodes]);
 
+  /** Select from anywhere (canvas, explorer, properties, findings): the canvas highlights the same table. */
   const select = useCallback((s: Selection) => {
     setSelection(s);
-    if (s?.type === "entity") setNodes((ns) => withSelected(ns, new Set([String(s.id)])));
+    const id = s?.type === "entity" ? s.id : s?.type === "attribute" ? s.entityId : null;
+    setNodes((ns) => withSelected(ns, new Set(id == null ? [] : [String(id)])));
   }, [setNodes]);
 
   const addEntity = useCallback(() => {
@@ -521,12 +723,9 @@ function Workbench() {
     [nav, modelId, isPhysical],
   );
 
-  // same list (by content) while the selection does not change, e.g. while tables are dragged
-  const selectedKey = nodes.filter((n) => n.selected).map((n) => n.id).join(",");
-  const selectedIds = useMemo(() => (selectedKey ? selectedKey.split(",").map(Number) : []), [selectedKey]);
   const ctx: WbCtx = useMemo(
-    () => ({ deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare }),
-    [deleteSelection, selectedIds, selectNodes, dropOnSubmodel, dropHover, architectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, drift, openCompare],
+    () => ({ deleteSelected: deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare }),
+    [deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, architectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, drift, openCompare],
   );
   const selectedCount = selectedIds.length;
 
@@ -634,6 +833,24 @@ function Workbench() {
           <ToolBtn onClick={() => setMapChoice(!showMap)} title={showMap ? "Hide the overview map" : bigCanvas ? "Show the overview map (hidden by default on large diagrams)" : "Show the overview map"} testId="button-toggle-minimap">
             <MapIcon className={`w-3.5 h-3.5 ${showMap ? "text-primary" : ""}`} />
           </ToolBtn>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button title="Which relationship lines show" data-testid="button-rel-mode" className="h-6 px-1.5 rounded-[2px] flex items-center gap-1 text-[11.5px] text-foreground/80 hover:bg-secondary hover:text-foreground">
+                <Spline className={`w-3.5 h-3.5 ${relMode !== "all" ? "text-primary" : ""}`} />
+                Lines: <span data-testid="text-rel-mode">{relMode === "all" ? "all" : relMode === "visible" ? "visible tables" : relMode === "selected" ? "selected" : "hidden"}</span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-[260px]">
+              <DropdownMenuRadioGroup value={relMode} onValueChange={(v) => setRelMode(v as RelMode)}>
+                {REL_MODES.map((m) => (
+                  <DropdownMenuRadioItem key={m.mode} value={m.mode} className="text-[12px] flex-col items-start" data-testid={`menu-rel-mode-${m.mode}`}>
+                    <span>{m.label}</span>
+                    <span className="text-[10.5px] text-muted-foreground">{m.hint}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <span className="w-px h-4 bg-border mx-1" />
           <ToolBtn onClick={doUndo} title="Undo (Ctrl Z)" testId="button-undo" disabled={undo.isPending}><Undo2 className="w-3.5 h-3.5" />Undo</ToolBtn>
           {isPhysical && d.diagram.sourceDiagramId && (
@@ -767,6 +984,7 @@ function Workbench() {
                           onNodeClick={onNodeClick}
                           onEdgeClick={onEdgeClick}
                           onPaneClick={onPaneClick}
+                          onMoveEnd={computeInView}
                           onConnectEnd={onConnectEnd}
                           connectionMode={ConnectionMode.Loose}
                           connectionLineStyle={connectionLineStyle}
@@ -800,6 +1018,18 @@ function Workbench() {
                           </div>
                         )}
                         {selectedCount > 1 && <SelectionBar ids={selectedIds} />}
+                        {relMode === "selected" && (gatheredCount > 0 || !selectedTables.length) && (
+                          <div className="absolute top-2 right-2 z-10 flex items-center gap-2 bg-card border border-foreground/30 rounded-sm pl-2.5 pr-1 h-7 text-[11.5px] shadow-sm" data-testid="bar-gathered">
+                            {!selectedTables.length ? (
+                              <span className="text-muted-foreground pr-1.5">Select tables to see their relationships</span>
+                            ) : (
+                              <>
+                                <span>{gatheredCount} related {gatheredCount === 1 ? (isPhysical ? "table" : "entity") : isPhysical ? "tables" : "entities"} moved next to the selection <span className="text-muted-foreground">· not saved</span></span>
+                                <button onClick={keepArrangement} className="h-5 px-2 rounded-[2px] bg-primary text-primary-foreground flex items-center gap-1" data-testid="button-keep-arrangement"><Check className="w-3 h-3" />Keep this arrangement</button>
+                              </>
+                            )}
+                          </div>
+                        )}
                         {layoutBusy && (
                           <div className="absolute top-10 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-card border rounded-sm px-3 py-1.5 text-[12px] shadow-sm" data-testid="status-layout-busy">
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />Laying out {visibleEntities.length} {isPhysical ? "tables" : "entities"}…

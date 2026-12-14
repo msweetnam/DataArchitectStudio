@@ -25,7 +25,7 @@ function Rename({ value, onCommit, onDone, testId }: { value: string; onCommit: 
 const DRAG_TYPE = "application/x-da-entities";
 
 export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }: { entities: Entity[]; relationships: Relationship[]; onAddEntity: () => void; onNewSubmodel: (parentId: number | null) => void }) {
-  const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain, selectedIds, selectNodes, dropOnSubmodel, dropHover, copyToDiagram, manual } = useWb();
+  const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, copyToDiagram, manual } = useWb();
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [dragOver, setDragOver] = useState<number | "main" | null>(null);
   const tree = submodelTree(submodels);
@@ -51,6 +51,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
   });
   const dropRing = (k: number | "main") => (dragOver === k || dropHover === k ? "outline outline-2 -outline-offset-2 outline-primary bg-primary/10" : "");
   const multi = new Set(selectedIds.length > 1 ? selectedIds : []);
+  const picked = useMemo(() => new Set(selectedTables), [selectedTables]);
   /** The tables a row action applies to: the whole selection when the row is part of it, else just that row. */
   const targetsFor = (id: number) => (multi.has(id) ? [...multi] : [id]);
   const [subOpen, setSubOpen] = useState(true);
@@ -136,7 +137,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
         <div className="eyebrow px-2 pt-3 pb-1">{isPhysical ? "Tables" : "Entities"} · {list.length}{activeSubmodel && <span className="normal-case tracking-normal"> in {activeSubmodel.name}</span>}</div>
         {list.slice(0, shown).map((e) => {
           const isOpen = open.has(e.id) || (!!ql && list.length <= 60);
-          const sel = (selection?.type === "entity" && selection.id === e.id) || multi.has(e.id);
+          const sel = picked.has(e.id);
           const fc = findingsByEntity.get(e.id)?.length;
           const mm = manual.byEntity.get(e.id);
           return (
