@@ -117,7 +117,13 @@ import type {
   Transformation,
   TransformationInput,
   TransformationUpdate,
-  UndoBatchInput
+  UndoBatchInput,
+  View,
+  ViewExpandInput,
+  ViewExpandResult,
+  ViewInput,
+  ViewSummary,
+  ViewUpdate
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -2613,6 +2619,398 @@ export const useDeleteSubmodel = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getDeleteSubmodelMutationOptions(options), queryClient);
+    }
+
+export const getListModelViewsUrl = (modelId: number,) => {
+
+
+
+
+  return `/api/models/${modelId}/views`
+}
+
+/**
+ * @summary Every view of every diagram in the model (each view belongs to one diagram)
+ */
+export const listModelViews = async (modelId: number, options?: Parameters<typeof customFetch>[1]): Promise<ViewSummary[]> => {
+
+  return customFetch<ViewSummary[]>(getListModelViewsUrl(modelId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListModelViewsQueryKey = (modelId: number,) => {
+    return [
+    `/api/models/${modelId}/views`
+    ] as const;
+    }
+
+
+export const getListModelViewsQueryOptions = <TData = Awaited<ReturnType<typeof listModelViews>>, TError = ErrorType<unknown>>(modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelViews>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListModelViewsQueryKey(modelId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listModelViews>>> = ({ signal }) => listModelViews(modelId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: modelId !== null && modelId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listModelViews>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListModelViewsQueryResult = NonNullable<Awaited<ReturnType<typeof listModelViews>>>
+export type ListModelViewsQueryError = ErrorType<unknown>
+
+
+/** @summary Every view of every diagram in the model (each view belongs to one diagram) */
+export function useListModelViews<TData = Awaited<ReturnType<typeof listModelViews>>, TError = ErrorType<unknown>>(
+ modelId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelViews>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listModelViews>>,
+          TError,
+          Awaited<ReturnType<typeof listModelViews>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every view of every diagram in the model (each view belongs to one diagram) */
+export function useListModelViews<TData = Awaited<ReturnType<typeof listModelViews>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelViews>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listModelViews>>,
+          TError,
+          Awaited<ReturnType<typeof listModelViews>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every view of every diagram in the model (each view belongs to one diagram) */
+export function useListModelViews<TData = Awaited<ReturnType<typeof listModelViews>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelViews>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Every view of every diagram in the model (each view belongs to one diagram) */
+export function useListModelViews<TData = Awaited<ReturnType<typeof listModelViews>>, TError = ErrorType<unknown>>(
+ modelId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listModelViews>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListModelViewsQueryOptions(modelId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateViewUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/views`
+}
+
+/**
+ * @summary Create a view of this diagram. Tables must belong to this diagram.
+ */
+export const createView = async (diagramId: number,
+    viewInput: ViewInput, options?: Parameters<typeof customFetch>[1]): Promise<View> => {
+
+  return customFetch<View>(getCreateViewUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(viewInput)
+  }
+);}
+
+
+
+
+
+export const getCreateViewMutationKey = () => ['createView'] as const;
+
+export const getCreateViewMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createView>>, TError,CreateViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createView>>, TError,CreateViewMutationVariables, TContext> => {
+
+const mutationKey = getCreateViewMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createView>>, CreateViewMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  createView(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateViewMutationResult = NonNullable<Awaited<ReturnType<typeof createView>>>
+    export type CreateViewMutationBody = BodyType<ViewInput>
+    export type CreateViewMutationError = ErrorType<ErrorResponse>
+    export type CreateViewMutationVariables = {diagramId: number;data: BodyType<ViewInput>}
+
+    /** @summary Create a view of this diagram. Tables must belong to this diagram. */
+export const useCreateView = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createView>>, TError,CreateViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createView>>,
+        TError,
+        CreateViewMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateViewMutationOptions(options), queryClient);
+    }
+
+export const getUpdateViewUrl = (viewId: number,) => {
+
+
+
+
+  return `/api/views/${viewId}`
+}
+
+/**
+ * @summary Rename, move under another view, add or remove tables
+ */
+export const updateView = async (viewId: number,
+    viewUpdate: ViewUpdate, options?: Parameters<typeof customFetch>[1]): Promise<View> => {
+
+  return customFetch<View>(getUpdateViewUrl(viewId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(viewUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateViewMutationKey = () => ['updateView'] as const;
+
+export const getUpdateViewMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateView>>, TError,UpdateViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateView>>, TError,UpdateViewMutationVariables, TContext> => {
+
+const mutationKey = getUpdateViewMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateView>>, UpdateViewMutationVariables> = (props) => {
+          const {viewId,data} = props ?? {};
+
+          return  updateView(viewId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateViewMutationResult = NonNullable<Awaited<ReturnType<typeof updateView>>>
+    export type UpdateViewMutationBody = BodyType<ViewUpdate>
+    export type UpdateViewMutationError = ErrorType<ErrorResponse>
+    export type UpdateViewMutationVariables = {viewId: number;data: BodyType<ViewUpdate>}
+
+    /** @summary Rename, move under another view, add or remove tables */
+export const useUpdateView = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateView>>, TError,UpdateViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateView>>,
+        TError,
+        UpdateViewMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateViewMutationOptions(options), queryClient);
+    }
+
+export const getDeleteViewUrl = (viewId: number,) => {
+
+
+
+
+  return `/api/views/${viewId}`
+}
+
+/**
+ * @summary Delete the view only; tables stay in the model and nested views move up to its parent
+ */
+export const deleteView = async (viewId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteViewUrl(viewId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteViewMutationKey = () => ['deleteView'] as const;
+
+export const getDeleteViewMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteView>>, TError,DeleteViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteView>>, TError,DeleteViewMutationVariables, TContext> => {
+
+const mutationKey = getDeleteViewMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteView>>, DeleteViewMutationVariables> = (props) => {
+          const {viewId} = props ?? {};
+
+          return  deleteView(viewId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteViewMutationResult = NonNullable<Awaited<ReturnType<typeof deleteView>>>
+
+    export type DeleteViewMutationError = ErrorType<unknown>
+    export type DeleteViewMutationVariables = {viewId: number}
+
+    /** @summary Delete the view only; tables stay in the model and nested views move up to its parent */
+export const useDeleteView = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteView>>, TError,DeleteViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteView>>,
+        TError,
+        DeleteViewMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteViewMutationOptions(options), queryClient);
+    }
+
+export const getExpandViewUrl = (viewId: number,) => {
+
+
+
+
+  return `/api/views/${viewId}/expand`
+}
+
+/**
+ * @summary Add the tables related to the given tables (default all of the view's tables), or for medallion diagrams the bronze/silver tables that feed them through transformations
+ */
+export const expandView = async (viewId: number,
+    viewExpandInput: ViewExpandInput, options?: Parameters<typeof customFetch>[1]): Promise<ViewExpandResult> => {
+
+  return customFetch<ViewExpandResult>(getExpandViewUrl(viewId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(viewExpandInput)
+  }
+);}
+
+
+
+
+
+export const getExpandViewMutationKey = () => ['expandView'] as const;
+
+export const getExpandViewMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof expandView>>, TError,ExpandViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof expandView>>, TError,ExpandViewMutationVariables, TContext> => {
+
+const mutationKey = getExpandViewMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof expandView>>, ExpandViewMutationVariables> = (props) => {
+          const {viewId,data} = props ?? {};
+
+          return  expandView(viewId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ExpandViewMutationResult = NonNullable<Awaited<ReturnType<typeof expandView>>>
+    export type ExpandViewMutationBody = BodyType<ViewExpandInput>
+    export type ExpandViewMutationError = ErrorType<ErrorResponse>
+    export type ExpandViewMutationVariables = {viewId: number;data: BodyType<ViewExpandInput>}
+
+    /** @summary Add the tables related to the given tables (default all of the view's tables), or for medallion diagrams the bronze/silver tables that feed them through transformations */
+export const useExpandView = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof expandView>>, TError,ExpandViewMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof expandView>>,
+        TError,
+        ExpandViewMutationVariables,
+        TContext
+      > => {
+      return useMutation(getExpandViewMutationOptions(options), queryClient);
     }
 
 export const getListTransformationsUrl = (diagramId: number,) => {

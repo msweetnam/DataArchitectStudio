@@ -13,6 +13,8 @@ import {
   domainsTable,
   submodelsTable,
   submodelMembersTable,
+  viewMembersTable,
+  type ViewMemberRow,
   type DiagramRow,
   type ConstraintRow,
   type DomainRow,
@@ -28,6 +30,7 @@ import {
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { outOfSyncCount } from "./compare";
+import { listViews } from "./views";
 
 export type Actor = "user" | "architect" | "import" | "system";
 
@@ -247,6 +250,7 @@ export async function getFullDiagram(diagramId: number) {
     entities: entities.map((e) => serializeEntity(e, attributes, fks, constraints)),
     relationships: relationships.map(serializeRelationship),
     submodels: await listSubmodels(diagramId),
+    views: await listViews(diagramId),
     domains: await listDomains(d.modelId),
   };
 }
@@ -404,6 +408,8 @@ export async function deleteEntity(entityId: number, actor: Actor) {
     );
   const cons = await db.select().from(constraintsTable).where(eq(constraintsTable.entityId, entityId));
   const members = await db.select().from(submodelMembersTable).where(eq(submodelMembersTable.entityId, entityId));
+  // view memberships go with the table (cascade); kept here so undo puts the table back in its views
+  const viewMembers = await db.select().from(viewMembersTable).where(eq(viewMembersTable.entityId, entityId));
   await db.delete(entitiesTable).where(eq(entitiesTable.id, entityId));
   const change = await logChange({
     diagramId: e.diagramId,
@@ -413,7 +419,7 @@ export async function deleteEntity(entityId: number, actor: Actor) {
     objectId: entityId,
     objectName: e.name,
     summary: `Deleted ${e.name}${rels.length ? ` and ${rels.length} relationship(s)` : ""}`,
-    before: { entity: e, attributes: attrs, relationships: rels, constraints: cons, members },
+    before: { entity: e, attributes: attrs, relationships: rels, constraints: cons, members, viewMembers },
   });
   return { change };
 }
@@ -730,6 +736,7 @@ type Snapshot = {
   constraint?: ConstraintRow;
   constraints?: ConstraintRow[];
   members?: SubmodelMemberRow[];
+  viewMembers?: ViewMemberRow[];
   domain?: DomainRow;
   boundAttributes?: AttributeRow[];
 };
@@ -824,6 +831,8 @@ export async function revertChange(last: ChangeRow): Promise<ChangeRow> {
       }
       await restoreConstraints(before.constraints);
       for (const m of before.members ?? []) await db.insert(submodelMembersTable).values(m).onConflictDoNothing();
+      // the view may have been deleted since: only restore into views that still exist
+      for (const m of before.viewMembers ?? []) await db.execute(sql`insert into diagram_view_members (id, view_id, entity_id, x, y) select ${m.id}, ${m.viewId}, ${m.entityId}, ${m.x}, ${m.y} where exists (select 1 from diagram_views where id = ${m.viewId}) on conflict do nothing`);
     } else if (before.attribute) {
       await db.insert(attributesTable).values(before.attribute).onConflictDoNothing();
       for (const r of before.relationships ?? []) {

@@ -20,6 +20,10 @@ import {
   useCreateSubmodel,
   useUpdateSubmodel,
   useDeleteSubmodel,
+  useCreateView,
+  useUpdateView,
+  useDeleteView,
+  useExpandView,
   getGetDiagramQueryKey,
   getGetDesignQueryKey,
   getListDiagramChangesQueryKey,
@@ -47,9 +51,17 @@ import type {
   Submodel,
   SubmodelInput,
   SubmodelUpdate,
+  View,
+  ViewInput,
+  ViewUpdate,
+  ViewExpandInput,
+  ViewExpandResult,
 } from "@workspace/api-client-react";
 
 import type { Drift } from "./drift";
+
+/** A drop target in the explorer: a submodel id, the main diagram, or a view ("v" + id). */
+export type DropKey = number | "main" | `v${number}`;
 
 export type Selection =
   | { type: "entity"; id: number }
@@ -80,6 +92,19 @@ export type WbCtx = {
   submodels: Submodel[];
   activeSubmodel: Submodel | null;
   setActiveSubmodel: (id: number | null) => void;
+  /** Views of this diagram (any tables of this one model, in any number of views). */
+  views: View[];
+  activeView: View | null;
+  setActiveView: (id: number | null) => void;
+  /** Short name of the model this diagram is (e.g. "Logical model", "Physical · Snowflake"), used to say which model a view belongs to. */
+  modelLabel: string;
+  /** Add tables to a view (drop, menu or selection bar). */
+  addToView: (viewId: number, entityIds: number[]) => void;
+  /** Create a view (optionally nested) holding these tables, and open it. */
+  newView: (parentId: number | null, entityIds: number[]) => void;
+  /** Add related tables, or medallion feeder tables, to a view. */
+  expandView: (viewId: number, mode: "related" | "feeders", entityIds?: number[]) => void;
+  medallion: boolean;
   openDomain: (id: number | "new") => void;
   /** Entities selected on the canvas (lasso / Shift-drag, Ctrl-click). */
   selectedIds: number[];
@@ -94,7 +119,7 @@ export type WbCtx = {
   /** Delete the current canvas selection (asks first). */
   deleteSelected: () => void;
   /** Explorer row currently under a dragged canvas selection. */
-  dropHover: number | "main" | null;
+  dropHover: DropKey | null;
   /** Filled in by the architect panel once it mounts. */
   askArchitect: { current: AskArchitect | null };
   architectBusy: boolean;
@@ -210,8 +235,13 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
   const cs = useCreateSubmodel();
   const us = useUpdateSubmodel();
   const ds = useDeleteSubmodel();
-  const r = useRef({ ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds });
-  r.current = { ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds };
+  const cv = useCreateView();
+  const uv = useUpdateView();
+  const dv = useDeleteView();
+  const xv = useExpandView();
+  const qc = useQueryClient();
+  const r = useRef({ ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds, cv, uv, dv, xv, qc });
+  r.current = { ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds, cv, uv, dv, xv, qc };
   const cbs = useRef({ invalidate, onEdit, onError });
   cbs.current = { invalidate, onEdit, onError };
   const done = useCallback(<T,>(after?: (v: T) => void, review = true) => ({
@@ -225,7 +255,8 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
       cbs.current.invalidate();
     },
   }), []);
-  const pending = [ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds].some((m) => m.isPending);
+  const viewsChanged = useCallback(() => r.current.qc.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && /^\/api\/models\/\d+\/views$/.test(q.queryKey[0] as string) }), []);
+  const pending = [ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds, cv, uv, dv, xv].some((m) => m.isPending);
   // The operations read the latest mutations through refs, so they keep one identity per diagram: components that
   // only call them do not re-render on every workbench render.
   const fns = useMemo(() => ({
@@ -247,6 +278,11 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
     createSubmodel: (data: SubmodelInput, after?: (id: number) => void) => r.current.cs.mutate({ diagramId, data }, done((x: { id: number }) => after?.(x.id), false)),
     updateSubmodel: (submodelId: number, data: SubmodelUpdate, after?: () => void) => r.current.us.mutate({ submodelId, data }, done(() => after?.(), false)),
     deleteSubmodel: (submodelId: number, after?: () => void) => r.current.ds.mutate({ submodelId }, done(() => after?.(), false)),
+    // views change the model page's view list too
+    createView: (data: ViewInput, after?: (id: number) => void) => r.current.cv.mutate({ diagramId, data }, done((x: { id: number }) => { viewsChanged(); after?.(x.id); }, false)),
+    updateView: (viewId: number, data: ViewUpdate, after?: () => void) => r.current.uv.mutate({ viewId, data }, done(() => { viewsChanged(); after?.(); }, false)),
+    deleteView: (viewId: number, after?: () => void) => r.current.dv.mutate({ viewId }, done(() => { viewsChanged(); after?.(); }, false)),
+    expandView: (viewId: number, data: ViewExpandInput, after?: (r: ViewExpandResult) => void) => r.current.xv.mutate({ viewId, data }, done((x: ViewExpandResult) => { viewsChanged(); after?.(x); }, false)),
   }), [diagramId, done]);
   return useMemo(() => ({ pending, ...fns }), [pending, fns]);
 }

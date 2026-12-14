@@ -25,6 +25,7 @@ import {
 } from "@workspace/api-zod";
 import { listTransformations, serializeTransformation, addToLayerSubmodel } from "../lib/medallion";
 import { copyEntities, CopyError } from "../lib/copyEntities";
+import { listModelViews, getView, createView, updateView, deleteView, expandView, addToView, saveViewLayout, ViewRuleError } from "../lib/views";
 import {
   addToSubmodel,
   removeFromSubmodel,
@@ -72,6 +73,13 @@ import {
   CreateSubmodelResponse,
   UpdateSubmodelBody,
   UpdateSubmodelResponse,
+  ListModelViewsResponse,
+  CreateViewBody,
+  CreateViewResponse,
+  UpdateViewBody,
+  UpdateViewResponse,
+  ExpandViewBody,
+  ExpandViewResponse,
 } from "@workspace/api-zod";
 import {
   getFullDiagram,
@@ -168,6 +176,13 @@ router.put("/diagrams/:diagramId/layout", async (req, res): Promise<void> => {
   const id = intParam(req, "diagramId");
   const input = body(SaveDiagramLayoutBody, req, res);
   if (!input || !id) return;
+  if (input.viewId) {
+    const v = await getView(input.viewId);
+    if (!v || v.diagramId !== id) return fail(res, 404, "View not found");
+    await saveViewLayout(v.id, input.positions);
+    res.status(204).end();
+    return;
+  }
   if (input.submodelId) {
     const [sm] = await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, input.submodelId), eq(submodelsTable.diagramId, id)));
     if (!sm) return fail(res, 404, "Submodel not found");
@@ -196,7 +211,9 @@ router.post("/diagrams/:diagramId/entities", async (req, res): Promise<void> => 
   const input = body(CreateEntityBody, req, res);
   if (!input) return;
   if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
-  const { submodelId, ...entityInput } = input;
+  const { submodelId, viewId, ...entityInput } = input;
+  const view = viewId ? await getView(viewId) : null;
+  if (viewId && view?.diagramId !== id) return fail(res, 404, "View not found");
   const [sm] = submodelId
     ? await db.select().from(submodelsTable).where(and(eq(submodelsTable.id, submodelId), eq(submodelsTable.diagramId, id)))
     : [];
@@ -209,6 +226,7 @@ router.post("/diagrams/:diagramId/entities", async (req, res): Promise<void> => 
   const r = await createEntity(id, entityInput, "user");
   if (lock) await addToLayerSubmodel(id, r.entity);
   if (sm) await addToSubmodel(sm.id, [r.entity.id]);
+  if (view) await addToView(view.id, [r.entity.id]);
   await relint(id);
   res.status(201).json(CreateEntityResponse.parse(await entityPayload(r.entity.id)));
 });
@@ -364,6 +382,63 @@ router.delete("/submodels/:submodelId", async (req, res): Promise<void> => {
   const sm = id ? await deleteSubmodelTree(id) : null;
   if (!sm) return fail(res, 404, "Submodel not found");
   res.status(204).end();
+});
+
+// ---------- views (free-form table sets of one diagram; not part of the change log) ----------
+
+router.get("/models/:modelId/views", async (req, res): Promise<void> => {
+  const id = intParam(req, "modelId");
+  if (!id) return fail(res, 404, "Model not found");
+  res.json(ListModelViewsResponse.parse(await listModelViews(id)));
+});
+
+router.post("/diagrams/:diagramId/views", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(CreateViewBody, req, res);
+  if (!input) return;
+  if (!id || !(await getDiagramRow(id))) return fail(res, 404, "Diagram not found");
+  try {
+    const v = await createView(id, input);
+    res.status(201).json(CreateViewResponse.parse(await getView(v.id)));
+  } catch (e) {
+    if (e instanceof ViewRuleError) return fail(res, 400, e.message);
+    throw e;
+  }
+});
+
+router.patch("/views/:viewId", async (req, res): Promise<void> => {
+  const id = intParam(req, "viewId");
+  const input = body(UpdateViewBody, req, res);
+  if (!input) return;
+  try {
+    const v = id ? await updateView(id, input) : null;
+    if (!v) return fail(res, 404, "View not found");
+    res.json(UpdateViewResponse.parse(await getView(v.id)));
+  } catch (e) {
+    if (e instanceof ViewRuleError) return fail(res, 400, e.message);
+    throw e;
+  }
+});
+
+router.delete("/views/:viewId", async (req, res): Promise<void> => {
+  const id = intParam(req, "viewId");
+  const v = id ? await deleteView(id) : null;
+  if (!v) return fail(res, 404, "View not found");
+  res.status(204).end();
+});
+
+router.post("/views/:viewId/expand", async (req, res): Promise<void> => {
+  const id = intParam(req, "viewId");
+  const input = body(ExpandViewBody, req, res);
+  if (!input) return;
+  if (!id || !(await getView(id))) return fail(res, 404, "View not found");
+  try {
+    const added = await expandView(id, input.mode, input.entityIds);
+    res.json(ExpandViewResponse.parse({ view: await getView(id), addedEntityIds: added }));
+  } catch (e) {
+    if (e instanceof ViewRuleError) return fail(res, 400, e.message);
+    throw e;
+  }
 });
 
 // ---------- transformations (medallion) ----------

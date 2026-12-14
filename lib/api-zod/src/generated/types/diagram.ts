@@ -10,9 +10,11 @@ import type { Domain } from './domain';
 import type { Entity } from './entity';
 import type { Relationship } from './relationship';
 import type { Submodel } from './submodel';
+import type { View } from './view';
 
 export interface Diagram {
   diagram: DiagramSummary;
+  views: View[];
   entities: Entity[];
   relationships: Relationship[];
   submodels: Submodel[];

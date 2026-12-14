@@ -271,6 +271,18 @@ export const GetDiagramResponse = zod.object({
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
   "updatedAt": zod.coerce.date()
 }),
+  "views": zod.array(zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int().describe('The one diagram (logical or physical model) whose tables this view holds'),
+  "parentId": zod.int().nullable().describe('Parent view (organizing only); null = top level'),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "members": zod.array(zod.object({
+  "entityId": zod.int(),
+  "x": zod.number(),
+  "y": zod.number()
+}))
+})),
   "entities": zod.array(zod.object({
   "id": zod.int(),
   "diagramId": zod.int(),
@@ -399,6 +411,7 @@ export const SaveDiagramLayoutParams = zod.object({
 
 export const SaveDiagramLayoutBody = zod.object({
   "submodelId": zod.int().nullish().describe('Save positions for this submodel\'s layout instead of the main diagram'),
+  "viewId": zod.int().nullish().describe('Save positions for this view\'s layout instead of the main diagram'),
   "positions": zod.array(zod.object({
   "entityId": zod.int(),
   "x": zod.number(),
@@ -426,7 +439,8 @@ export const CreateEntityBody = zod.object({
   "y": zod.number().optional(),
   "color": zod.string().nullish(),
   "options": zod.record(zod.string(), zod.string()).optional(),
-  "submodelId": zod.int().nullish().describe('Also add the new entity to this submodel')
+  "submodelId": zod.int().nullish().describe('Also add the new entity to this submodel'),
+  "viewId": zod.int().nullish().describe('Also add the new entity to this view')
 })
 
 export const CreateEntityResponse = zod.object({
@@ -869,6 +883,128 @@ export const DeleteSubmodelParams = zod.object({
 })
 
 export const DeleteSubmodelResponse = zod.void()
+
+
+/**
+ * @summary Every view of every diagram in the model (each view belongs to one diagram)
+ */
+export const ListModelViewsParams = zod.object({
+  "modelId": zod.coerce.number().int()
+})
+
+export const ListModelViewsResponseItem = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "parentId": zod.int().nullable(),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "tableCount": zod.int()
+})
+export const ListModelViewsResponse = zod.array(ListModelViewsResponseItem)
+
+
+/**
+ * @summary Create a view of this diagram. Tables must belong to this diagram.
+ */
+export const CreateViewParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const createViewBodyNameMin = 1;
+
+
+
+export const CreateViewBody = zod.object({
+  "name": zod.string().min(createViewBodyNameMin),
+  "definition": zod.string().optional(),
+  "parentId": zod.int().nullish(),
+  "entityIds": zod.array(zod.int()).optional()
+})
+
+export const CreateViewResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int().describe('The one diagram (logical or physical model) whose tables this view holds'),
+  "parentId": zod.int().nullable().describe('Parent view (organizing only); null = top level'),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "members": zod.array(zod.object({
+  "entityId": zod.int(),
+  "x": zod.number(),
+  "y": zod.number()
+}))
+})
+
+
+/**
+ * @summary Rename, move under another view, add or remove tables
+ */
+export const UpdateViewParams = zod.object({
+  "viewId": zod.coerce.number().int()
+})
+
+export const updateViewBodyNameMin = 1;
+
+
+
+export const UpdateViewBody = zod.object({
+  "name": zod.string().min(updateViewBodyNameMin).optional(),
+  "definition": zod.string().optional(),
+  "parentId": zod.int().nullish(),
+  "addEntityIds": zod.array(zod.int()).optional(),
+  "removeEntityIds": zod.array(zod.int()).optional()
+})
+
+export const UpdateViewResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int().describe('The one diagram (logical or physical model) whose tables this view holds'),
+  "parentId": zod.int().nullable().describe('Parent view (organizing only); null = top level'),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "members": zod.array(zod.object({
+  "entityId": zod.int(),
+  "x": zod.number(),
+  "y": zod.number()
+}))
+})
+
+
+/**
+ * @summary Delete the view only; tables stay in the model and nested views move up to its parent
+ */
+export const DeleteViewParams = zod.object({
+  "viewId": zod.coerce.number().int()
+})
+
+export const DeleteViewResponse = zod.void()
+
+
+/**
+ * @summary Add the tables related to the given tables (default all of the view's tables), or for medallion diagrams the bronze/silver tables that feed them through transformations
+ */
+export const ExpandViewParams = zod.object({
+  "viewId": zod.coerce.number().int()
+})
+
+export const ExpandViewBody = zod.object({
+  "mode": zod.enum(['related', 'feeders']),
+  "entityIds": zod.array(zod.int()).optional().describe('Start from these tables of the view (default every table in the view)')
+})
+
+export const ExpandViewResponse = zod.object({
+  "view": zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int().describe('The one diagram (logical or physical model) whose tables this view holds'),
+  "parentId": zod.int().nullable().describe('Parent view (organizing only); null = top level'),
+  "name": zod.string(),
+  "definition": zod.string(),
+  "members": zod.array(zod.object({
+  "entityId": zod.int(),
+  "x": zod.number(),
+  "y": zod.number()
+}))
+}),
+  "addedEntityIds": zod.array(zod.int())
+})
 
 
 /**

@@ -26,6 +26,7 @@ import { DemandSection } from "@/components/demand/section";
 import { Step, LogicalStep, DESIGN_BUSY } from "@/components/model/steps";
 import { GenerateDialog, updatePhysical } from "@/components/model/generate-physical";
 import { apiError } from "@/components/wb/ctx";
+import { ViewsSection } from "@/components/model/views-section";
 
 export { GenerateDialog };
 
@@ -186,6 +187,11 @@ export default function ModelDetail() {
           {physMsg && <div className="text-[12px] text-muted-foreground" data-testid="text-physical-message">{physMsg}</div>}
           <div className="font-mono text-[10px] text-muted-foreground">model updated {ago(m.updatedAt)}</div>
         </Step>
+        <section className="pl-[40px] pt-2" data-testid="step-views">
+          <h2 className="font-cond text-[17px] font-semibold leading-tight">Views</h2>
+          <p className="text-[12px] text-muted-foreground mb-2">Your own collections of tables, each with its own layout. Open one to work on just those tables; edits there change the real tables.</p>
+          <ViewsSection modelId={m.id} diagrams={m.diagrams} />
+        </section>
       </div>
       <GenerateDialog modelId={m.id} open={gen} onOpenChange={setGen} />
       <Dialog open={edit} onOpenChange={setEdit}>

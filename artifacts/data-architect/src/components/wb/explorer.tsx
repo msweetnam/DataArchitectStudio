@@ -1,8 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Plus, Trash2, Table2, GitBranch, Search, Layers, Shapes, Copy, FolderMinus, FolderInput } from "lucide-react";
+import { ChevronRight, Plus, Trash2, Table2, GitBranch, Search, Layers, Shapes, Copy, FolderMinus, FolderInput, Eye, EyeOff, Link2, ArrowLeftToLine, CornerLeftUp } from "lucide-react";
 import type { Entity, Relationship } from "@workspace/api-client-react";
 import { useWb } from "./ctx";
-import { submodelTree, LAYER_DOT, MoveTargets } from "./selection";
+import type { DropKey } from "./ctx";
+import { submodelTree, LAYER_DOT, MoveTargets, ViewTargets, viewDescendants } from "./selection";
 import { ManualRowBadge, onlyReplaced } from "./manual-marks";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
@@ -25,9 +26,35 @@ function Rename({ value, onCommit, onDone, testId }: { value: string; onCommit: 
 const DRAG_TYPE = "application/x-da-entities";
 
 export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }: { entities: Entity[]; relationships: Relationship[]; onAddEntity: () => void; onNewSubmodel: (parentId: number | null) => void }) {
-  const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, copyToDiagram, manual } = useWb();
+  const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, copyToDiagram, manual, views, activeView, setActiveView, modelLabel, addToView, newView, expandView, medallion } = useWb();
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
-  const [dragOver, setDragOver] = useState<number | "main" | null>(null);
+  const [viewCollapsed, setViewCollapsed] = useState<Set<number>>(new Set());
+  const [viewOpen, setViewOpen] = useState(true);
+  const [viewMenu, setViewMenu] = useState<{ x: number; y: number; id: number } | null>(null);
+  const [dragOver, setDragOver] = useState<DropKey | null>(null);
+  const viewTree = submodelTree(views);
+  const viewById = new Map(views.map((x) => [x.id, x]));
+  const hiddenByViewCollapse = (v: { parentId?: number | null }) => {
+    let p = v.parentId;
+    let guard = 0;
+    while (p != null && guard++ < 50) { if (viewCollapsed.has(p)) return true; p = viewById.get(p)?.parentId; }
+    return false;
+  };
+  /** The tables a "new view" starts with: the canvas selection, else the selected table. */
+  const pickedIds = () => (selectedIds.length ? selectedIds : selection?.type === "entity" ? [selection.id] : []);
+  // Views are drop targets too: tables dropped on a view are added to it (and stay wherever else they are).
+  const viewDropProps = (id: number) => ({
+    "data-drop-view": String(id),
+    onDragOver: (ev: React.DragEvent) => { if (ev.dataTransfer.types.includes(DRAG_TYPE)) { ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; setDragOver(`v${id}`); } },
+    onDragLeave: () => setDragOver(null),
+    onDrop: (ev: React.DragEvent) => {
+      const raw = ev.dataTransfer.getData(DRAG_TYPE);
+      setDragOver(null);
+      if (!raw) return;
+      ev.preventDefault();
+      addToView(id, JSON.parse(raw) as number[]);
+    },
+  });
   const tree = submodelTree(submodels);
   const subById = new Map(submodels.map((x) => [x.id, x]));
   const hiddenByCollapse = (s: { parentId?: number | null }) => {
@@ -49,7 +76,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
       dropOnSubmodel(id, JSON.parse(raw) as number[]);
     },
   });
-  const dropRing = (k: number | "main") => (dragOver === k || dropHover === k ? "outline outline-2 -outline-offset-2 outline-primary bg-primary/10" : "");
+  const dropRing = (k: DropKey) => (dragOver === k || dropHover === k ? "outline outline-2 -outline-offset-2 outline-primary bg-primary/10" : "");
   const multi = new Set(selectedIds.length > 1 ? selectedIds : []);
   const picked = useMemo(() => new Set(selectedTables), [selectedTables]);
   /** The tables a row action applies to: the whole selection when the row is part of it, else just that row. */
@@ -70,14 +97,15 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
     [entities],
   );
   const list = useMemo(() => {
-    const memberIds = activeSubmodel ? new Set(activeSubmodel.members.map((m) => m.entityId)) : null;
+    const scope = activeSubmodel ?? activeView;
+    const memberIds = scope ? new Set(scope.members.map((m) => m.entityId)) : null;
     return sorted.filter(({ e, hay }) => (!memberIds || memberIds.has(e.id)) && (!ql || hay.includes(ql))).map((x) => x.e);
-  }, [sorted, activeSubmodel, ql]);
+  }, [sorted, activeSubmodel, activeView, ql]);
   // only the rows near the visible part of the list are rendered; more are added as the user scrolls
   const PAGE = 150;
   const [shown, setShown] = useState(PAGE);
   const [relShown, setRelShown] = useState(PAGE);
-  useEffect(() => setShown(PAGE), [ql, activeSubmodel?.id]);
+  useEffect(() => setShown(PAGE), [ql, activeSubmodel?.id, activeView?.id]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const onScroll = () => {
     const el = scrollRef.current;
@@ -101,7 +129,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
         <div
           {...dropProps(null)}
           onClick={() => setActiveSubmodel(null)}
-          className={`flex items-center gap-1.5 pl-2 pr-1.5 h-[22px] cursor-default font-semibold ${!activeSubmodel ? "bg-foreground text-background" : "hover:bg-secondary"} ${dropRing("main")}`}
+          className={`flex items-center gap-1.5 pl-2 pr-1.5 h-[22px] cursor-default font-semibold ${!activeSubmodel && !activeView ? "bg-foreground text-background" : "hover:bg-secondary"} ${dropRing("main")}`}
           title="The main diagram always holds every table. Drop tables here to take them out of the open submodel."
           data-testid="tree-submodel-main"
         >
@@ -134,7 +162,65 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
           );
         })}
         {subOpen && !submodels.length && <div className="pl-4 pr-2 text-[11px] text-muted-foreground">Group tables into subject areas. Select tables, then press +.</div>}
-        <div className="eyebrow px-2 pt-3 pb-1">{isPhysical ? "Tables" : "Entities"} · {list.length}{activeSubmodel && <span className="normal-case tracking-normal"> in {activeSubmodel.name}</span>}</div>
+        <div className="flex items-center pr-1.5 pl-2 pt-1">
+          <button onClick={() => setViewOpen(!viewOpen)} className="eyebrow pl-2 py-1 flex items-center gap-1 flex-1" data-testid="button-toggle-views"><ChevronRight className={`w-3 h-3 ${viewOpen ? "rotate-90" : ""}`} />Views · {views.length}</button>
+          <button onClick={() => newView(null, pickedIds())} className="text-muted-foreground hover:text-primary" title={`New view of the ${modelLabel} (selected ${isPhysical ? "tables" : "entities"} go into it)`} data-testid="button-new-view"><Plus className="w-3 h-3" /></button>
+        </div>
+        {viewOpen && <div className="pl-4 pr-2 pb-0.5 text-[10.5px] text-muted-foreground truncate" title="A view only holds tables of this one model. Each model has its own views." data-testid="text-views-model">{modelLabel} only</div>}
+        {viewOpen && viewTree.filter(({ sub }) => !hiddenByViewCollapse(sub)).map(({ sub: v, depth }) => {
+          const act = activeView?.id === v.id;
+          const kids = views.filter((x) => x.parentId === v.id).length;
+          return (
+            <div key={v.id} {...viewDropProps(v.id)} onClick={() => setActiveView(v.id)} onDoubleClick={() => setRenaming(`v${v.id}`)}
+              onContextMenu={(ev) => { ev.preventDefault(); setViewMenu({ x: ev.clientX, y: ev.clientY, id: v.id }); }}
+              style={{ paddingLeft: 12 + depth * 12 }}
+              className={`group flex items-center gap-1 pr-1.5 h-[20px] cursor-default ${act ? "bg-[hsl(var(--teal))] text-white" : "hover:bg-secondary"} ${dropRing(`v${v.id}`)}`}
+              title={`${v.name}: view of the ${modelLabel}. Drop ${isPhysical ? "tables" : "entities"} here to add them; they stay in other views too. Right-click for more.`}
+              data-testid={`tree-view-${v.id}`}>
+              <button onClick={(ev) => { ev.stopPropagation(); setViewCollapsed((c) => { const n = new Set(c); if (n.has(v.id)) n.delete(v.id); else n.add(v.id); return n; }); }} className={`w-3 grid place-items-center ${kids ? "" : "invisible"}`} data-testid={`button-toggle-view-${v.id}`}>
+                <ChevronRight className={`w-3 h-3 ${viewCollapsed.has(v.id) ? "" : "rotate-90"}`} />
+              </button>
+              <Eye className="w-3 h-3 opacity-60 shrink-0" />
+              {renaming === `v${v.id}` ? (
+                <Rename value={v.name} testId={`input-rename-view-${v.id}`} onCommit={(val) => ops.updateView(v.id, { name: val })} onDone={() => setRenaming(null)} />
+              ) : <span className="truncate flex-1 ml-0.5">{v.name}</span>}
+              <span className="font-mono text-[9.5px] opacity-70 group-hover:hidden">{v.members.length}</span>
+              <button className="hidden group-hover:block hover:text-primary" title={`New view inside ${v.name} (selected tables go into it)`} onClick={(ev) => { ev.stopPropagation(); setViewCollapsed((c) => { const n = new Set(c); n.delete(v.id); return n; }); newView(v.id, pickedIds()); }} data-testid={`button-add-child-view-${v.id}`}><Plus className="w-3 h-3" /></button>
+              <button className="hidden group-hover:block hover:text-destructive" title="Delete view (tables stay in the model; nested views move up)" onClick={(ev) => { ev.stopPropagation(); confirm(`Delete view ${v.name}? Its tables stay in the model${kids ? ` and its ${kids} nested view${kids === 1 ? "" : "s"} move up a level` : ""}.`, () => ops.deleteView(v.id, () => act && setActiveView(null))); }} data-testid={`button-delete-view-${v.id}`}><Trash2 className="w-3 h-3" /></button>
+            </div>
+          );
+        })}
+        {viewOpen && !views.length && <div className="pl-4 pr-2 text-[11px] text-muted-foreground">Any {isPhysical ? "tables" : "entities"} of this model, e.g. a business process. A {isPhysical ? "table" : "entity"} can be in many views. Select some, then press +.</div>}
+        {viewMenu && (() => {
+          const v = viewById.get(viewMenu.id);
+          if (!v) return null;
+          const banned = new Set([v.id, ...viewDescendants(views, v.id)]);
+          return (
+            <DropdownMenu open onOpenChange={(o) => !o && setViewMenu(null)}>
+              <DropdownMenuTrigger asChild><span style={{ position: "fixed", left: viewMenu.x, top: viewMenu.y, width: 1, height: 1 }} /></DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-[220px]" data-testid="menu-view">
+                <div className="px-2 py-1 text-[10.5px] font-mono text-muted-foreground truncate">{v.name} · {modelLabel}</div>
+                <DropdownMenuItem className="text-[12px]" onSelect={() => setRenaming(`v${v.id}`)} data-testid="menu-view-rename">Rename</DropdownMenuItem>
+                <DropdownMenuItem className="text-[12px]" disabled={!v.members.length} onSelect={() => expandView(v.id, "related")} data-testid="menu-view-related"><Link2 className="w-3.5 h-3.5 mr-1.5" />Add related {isPhysical ? "tables" : "entities"}</DropdownMenuItem>
+                {medallion && <DropdownMenuItem className="text-[12px]" disabled={!v.members.length} onSelect={() => expandView(v.id, "feeders")} data-testid="menu-view-feeders"><ArrowLeftToLine className="w-3.5 h-3.5 mr-1.5" />Add feeder tables (bronze/silver)</DropdownMenuItem>}
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="text-[12px]" data-testid="menu-view-move"><CornerLeftUp className="w-3.5 h-3.5 mr-1.5" />Move under</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="min-w-[200px] max-h-[320px] overflow-y-auto">
+                    <DropdownMenuItem className="text-[12px]" disabled={v.parentId == null} onSelect={() => ops.updateView(v.id, { parentId: null })} data-testid="move-view-top">Top level</DropdownMenuItem>
+                    {viewTree.filter(({ sub }) => !banned.has(sub.id)).map(({ sub, depth }) => (
+                      <DropdownMenuItem key={sub.id} className="text-[12px]" disabled={sub.id === v.parentId} style={{ paddingLeft: 8 + depth * 12 }} onSelect={() => ops.updateView(v.id, { parentId: sub.id })} data-testid={`move-view-under-${sub.id}`}>
+                        <Eye className="w-3 h-3 mr-1.5 opacity-60" />{sub.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className="text-[12px] text-destructive" onSelect={() => confirm(`Delete view ${v.name}? Its tables stay in the model.`, () => ops.deleteView(v.id, () => activeView?.id === v.id && setActiveView(null)))} data-testid="menu-view-delete"><Trash2 className="w-3.5 h-3.5 mr-1.5" />Delete view</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
+        })()}
+        <div className="eyebrow px-2 pt-3 pb-1">{isPhysical ? "Tables" : "Entities"} · {list.length}{(activeSubmodel ?? activeView) && <span className="normal-case tracking-normal"> in {(activeSubmodel ?? activeView)!.name}</span>}</div>
         {list.slice(0, shown).map((e) => {
           const isOpen = open.has(e.id) || (!!ql && list.length <= 60);
           const sel = picked.has(e.id);
@@ -148,7 +234,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
                 onDragStart={(ev) => {
                   const ids = targetsFor(e.id);
                   ev.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
-                  ev.dataTransfer.effectAllowed = "move";
+                  ev.dataTransfer.effectAllowed = "copyMove";
                   const ghost = document.createElement("div");
                   ghost.textContent = ids.length > 1 ? `${ids.length} ${isPhysical ? "tables" : "entities"}` : e.name;
                   ghost.style.cssText = "position:fixed;top:-100px;padding:2px 8px;background:#121a2b;color:#fff;font:12px sans-serif;border-radius:2px";
@@ -248,6 +334,21 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
                 <DropdownMenuSubTrigger className="text-[12px]" data-testid="menu-move"><FolderInput className="w-3.5 h-3.5 mr-1.5" />Move to submodel</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="min-w-[220px] max-h-[320px] overflow-y-auto"><MoveTargets ids={menu.ids} onPick={() => setMenu(null)} /></DropdownMenuSubContent>
               </DropdownMenuSub>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger className="text-[12px]" data-testid="menu-add-to-view"><Eye className="w-3.5 h-3.5 mr-1.5" />Add to view</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="min-w-[220px] max-h-[320px] overflow-y-auto"><ViewTargets ids={menu.ids} onPick={() => setMenu(null)} /></DropdownMenuSubContent>
+              </DropdownMenuSub>
+              {activeView && (
+                <DropdownMenuItem className="text-[12px]" onSelect={() => ops.updateView(activeView.id, { removeEntityIds: menu.ids })} data-testid="menu-remove-from-view">
+                  <EyeOff className="w-3.5 h-3.5 mr-1.5" />Remove from view {activeView.name}
+                </DropdownMenuItem>
+              )}
+              {activeView && (
+                <DropdownMenuItem className="text-[12px]" onSelect={() => expandView(activeView.id, "related", menu.ids)} data-testid="menu-view-add-related"><Link2 className="w-3.5 h-3.5 mr-1.5" />Add related to view</DropdownMenuItem>
+              )}
+              {activeView && medallion && (
+                <DropdownMenuItem className="text-[12px]" onSelect={() => expandView(activeView.id, "feeders", menu.ids)} data-testid="menu-view-add-feeders"><ArrowLeftToLine className="w-3.5 h-3.5 mr-1.5" />Add feeder tables to view</DropdownMenuItem>
+              )}
               {activeSubmodel && (
                 <DropdownMenuItem className="text-[12px]" onSelect={() => dropOnSubmodel(activeSubmodel.parentId ?? null, menu.ids)} data-testid="menu-remove-from-submodel">
                   <FolderMinus className="w-3.5 h-3.5 mr-1.5" />Remove from {activeSubmodel.name}

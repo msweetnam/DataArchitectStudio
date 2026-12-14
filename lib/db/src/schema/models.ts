@@ -8,6 +8,7 @@ import {
   timestamp,
   jsonb,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 /** How a target table is built from the sources (logical design only). Ids are source table, field and link ids. */
@@ -165,6 +166,35 @@ export const submodelMembersTable = pgTable("diagram_submodel_members", {
   y: doublePrecision("y").notNull().default(0),
 }, (t) => [index("diagram_submodel_members_submodelId_idx").on(t.submodelId)]);
 
+/**
+ * Views: free-form collections of tables from one diagram (the logical model, or one physical model with all its
+ * layers), with their own layout. Unlike submodels, a table can be in any number of views. Nesting only organizes.
+ */
+export const viewsTable = pgTable("diagram_views", {
+  id: serial("id").primaryKey(),
+  diagramId: integer("diagram_id")
+    .notNull()
+    .references(() => diagramsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  definition: text("definition").notNull().default(""),
+  /** Parent view (organizing only). Null = top level. */
+  parentId: integer("parent_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("diagram_views_diagramId_idx").on(t.diagramId)]);
+
+export const viewMembersTable = pgTable("diagram_view_members", {
+  id: serial("id").primaryKey(),
+  viewId: integer("view_id")
+    .notNull()
+    .references(() => viewsTable.id, { onDelete: "cascade" }),
+  /** Deleting a table removes it from every view. */
+  entityId: integer("entity_id")
+    .notNull()
+    .references(() => entitiesTable.id, { onDelete: "cascade" }),
+  x: doublePrecision("x").notNull().default(0),
+  y: doublePrecision("y").notNull().default(0),
+}, (t) => [uniqueIndex("diagram_view_members_view_entity_idx").on(t.viewId, t.entityId), index("diagram_view_members_entityId_idx").on(t.entityId)]);
+
 export type ColumnMappingRow = { column: string; expression: string };
 
 /**
@@ -241,4 +271,6 @@ export type ConstraintRow = typeof constraintsTable.$inferSelect;
 export type DomainRow = typeof domainsTable.$inferSelect;
 export type SubmodelRow = typeof submodelsTable.$inferSelect;
 export type SubmodelMemberRow = typeof submodelMembersTable.$inferSelect;
+export type ViewRow = typeof viewsTable.$inferSelect;
+export type ViewMemberRow = typeof viewMembersTable.$inferSelect;
 export type TransformationRow = typeof transformationsTable.$inferSelect;

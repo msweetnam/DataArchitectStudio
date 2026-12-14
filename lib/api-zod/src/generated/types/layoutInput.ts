@@ -13,5 +13,10 @@ export interface LayoutInput {
      * @nullable
      */
   submodelId?: number | null;
+  /**
+     * Save positions for this view's layout instead of the main diagram
+     * @nullable
+     */
+  viewId?: number | null;
   positions: LayoutInputPositionsItem[];
 }

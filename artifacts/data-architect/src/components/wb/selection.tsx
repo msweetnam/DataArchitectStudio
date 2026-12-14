@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy, FolderInput, FolderMinus, Layers, MessageSquare, Trash2 } from "lucide-react";
+import { Copy, Eye, EyeOff, FolderInput, FolderMinus, Layers, Link2, ArrowLeftToLine, MessageSquare, Plus, Trash2 } from "lucide-react";
 import { useListModels, useGetModel, getGetModelQueryKey, useCopyEntities, getGetDiagramQueryKey } from "@workspace/api-client-react";
-import type { Submodel } from "@workspace/api-client-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ToastAction } from "@/components/ui/toast";
@@ -11,9 +10,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useWb, apiError } from "./ctx";
 
 /** Submodels in tree order (parents before their children), with nesting depth. */
-export function submodelTree(subs: Submodel[]): { sub: Submodel; depth: number }[] {
+export function submodelTree<T extends { id: number; parentId?: number | null }>(subs: T[]): { sub: T; depth: number }[] {
   const ids = new Set(subs.map((s) => s.id));
-  const out: { sub: Submodel; depth: number }[] = [];
+  const out: { sub: T; depth: number }[] = [];
   const walk = (parent: number | null, depth: number) => {
     subs
       .filter((s) => (parent == null ? s.parentId == null || !ids.has(s.parentId) : s.parentId === parent))
@@ -46,9 +45,43 @@ export function MoveTargets({ ids, onPick }: { ids: number[]; onPick?: () => voi
   );
 }
 
+/** Ids of every view nested (at any depth) under a view. */
+export function viewDescendants(views: { id: number; parentId?: number | null }[], id: number): number[] {
+  const out: number[] = [];
+  const queue = [id];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    for (const v of views) if (v.parentId === cur && v.id !== id && !out.includes(v.id)) { out.push(v.id); queue.push(v.id); }
+  }
+  return out;
+}
+
+/** Submenu items for "Add to view": a new view, then every view of this model (a table can be in many views). */
+export function ViewTargets({ ids, onPick }: { ids: number[]; onPick?: () => void }) {
+  const { views, activeView, addToView, newView, modelLabel } = useWb();
+  return (
+    <>
+      <div className="px-2 py-1 text-[10.5px] text-muted-foreground">Views of the {modelLabel}</div>
+      <DropdownMenuItem onSelect={() => { newView(null, ids); onPick?.(); }} className="text-[12px]" data-testid="view-target-new">
+        <Plus className="w-3 h-3 mr-1.5 opacity-60" />New view with these
+      </DropdownMenuItem>
+      {views.length > 0 && <DropdownMenuSeparator />}
+      {submodelTree(views).map(({ sub, depth }) => {
+        const all = ids.every((id) => sub.members.some((m) => m.entityId === id));
+        return (
+          <DropdownMenuItem key={sub.id} disabled={all || sub.id === activeView?.id} onSelect={() => { addToView(sub.id, ids); onPick?.(); }} className="text-[12px]" style={{ paddingLeft: 8 + depth * 12 }} data-testid={`view-target-${sub.id}`}>
+            <Eye className="w-3 h-3 mr-1.5 opacity-60" />{sub.name}
+            <span className="ml-auto font-mono text-[10px] text-muted-foreground pl-3">{all ? "already in" : sub.members.length}</span>
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
 /** Floating bar over the canvas for a multi-selection (lasso / Shift-drag). */
 export function SelectionBar({ ids }: { ids: number[] }) {
-  const { activeSubmodel, dropOnSubmodel, copyToDiagram, deleteSelected, isPhysical, selectNodes } = useWb();
+  const { activeSubmodel, dropOnSubmodel, copyToDiagram, deleteSelected, isPhysical, selectNodes, activeView, ops, expandView, medallion } = useWb();
   const btn = "h-6 px-2 flex items-center gap-1 rounded-[2px] hover:bg-background/15";
   return (
     <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-0.5 bg-foreground text-background text-[11.5px] pl-2.5 pr-1 h-8 rounded-sm shadow-md whitespace-nowrap max-w-[calc(100%-16px)] overflow-x-auto" data-testid="selection-bar">
@@ -63,6 +96,21 @@ export function SelectionBar({ ids }: { ids: number[] }) {
           <MoveTargets ids={ids} />
         </DropdownMenuContent>
       </DropdownMenu>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button className={btn} data-testid="button-selection-add-view"><Eye className="w-3.5 h-3.5" />Add to view</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start" className="min-w-[220px] max-h-[320px] overflow-y-auto">
+          <ViewTargets ids={ids} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {activeView && (
+        <>
+          <button className={btn} onClick={() => expandView(activeView.id, "related", ids)} title="Add the tables linked to these by a relationship" data-testid="button-selection-view-related"><Link2 className="w-3.5 h-3.5" />Add related</button>
+          {medallion && <button className={btn} onClick={() => expandView(activeView.id, "feeders", ids)} title="Add the bronze/silver tables that load these" data-testid="button-selection-view-feeders"><ArrowLeftToLine className="w-3.5 h-3.5" />Add feeders</button>}
+          <button className={btn} onClick={() => ops.updateView(activeView.id, { removeEntityIds: ids })} title={`Take them out of view ${activeView.name} (they stay in the model)`} data-testid="button-selection-remove-view"><EyeOff className="w-3.5 h-3.5" />Remove from view</button>
+        </>
+      )}
       {activeSubmodel && (
         <button className={btn} onClick={() => dropOnSubmodel(activeSubmodel.parentId ?? null, ids)} title={`Take them out of ${activeSubmodel.name} (they stay in its parent)`} data-testid="button-selection-remove"><FolderMinus className="w-3.5 h-3.5" />Remove from <span className="max-w-[110px] truncate">{activeSubmodel.name}</span></button>
       )}

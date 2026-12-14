@@ -25,4 +25,9 @@ export interface EntityInput {
      * @nullable
      */
   submodelId?: number | null;
+  /**
+     * Also add the new entity to this view
+     * @nullable
+     */
+  viewId?: number | null;
 }

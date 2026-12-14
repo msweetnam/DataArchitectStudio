@@ -1139,6 +1139,26 @@ export interface ModelUpdate {
   keepSampleValues?: boolean;
 }
 
+export interface SubmodelMember {
+  entityId: number;
+  x: number;
+  y: number;
+}
+
+export interface View {
+  id: number;
+  /** The one diagram (logical or physical model) whose tables this view holds */
+  diagramId: number;
+  /**
+     * Parent view (organizing only); null = top level
+     * @nullable
+     */
+  parentId: number | null;
+  name: string;
+  definition: string;
+  members: SubmodelMember[];
+}
+
 export type EntityRole = typeof EntityRole[keyof typeof EntityRole];
 
 
@@ -1265,12 +1285,6 @@ export const MedallionLayer = {
   gold: 'gold',
 } as const;
 
-export interface SubmodelMember {
-  entityId: number;
-  x: number;
-  y: number;
-}
-
 export interface Submodel {
   id: number;
   diagramId: number;
@@ -1304,6 +1318,7 @@ export interface Domain {
 
 export interface Diagram {
   diagram: DiagramSummary;
+  views: View[];
   entities: Entity[];
   relationships: Relationship[];
   submodels: Submodel[];
@@ -1327,6 +1342,11 @@ export interface LayoutInput {
      * @nullable
      */
   submodelId?: number | null;
+  /**
+     * Save positions for this view's layout instead of the main diagram
+     * @nullable
+     */
+  viewId?: number | null;
   positions: LayoutInputPositionsItem[];
 }
 
@@ -1349,6 +1369,11 @@ export interface EntityInput {
      * @nullable
      */
   submodelId?: number | null;
+  /**
+     * Also add the new entity to this view
+     * @nullable
+     */
+  viewId?: number | null;
 }
 
 export type EntityUpdateOptions = {[key: string]: string};
@@ -1636,6 +1661,54 @@ export interface TransformationUpdate {
   loadPattern?: TransformationUpdateLoadPattern;
   logic?: string;
   columnMappings?: ColumnMapping[];
+}
+
+export interface ViewSummary {
+  id: number;
+  diagramId: number;
+  /** @nullable */
+  parentId: number | null;
+  name: string;
+  definition: string;
+  tableCount: number;
+}
+
+export interface ViewInput {
+  /** @minLength 1 */
+  name: string;
+  definition?: string;
+  /** @nullable */
+  parentId?: number | null;
+  entityIds?: number[];
+}
+
+export interface ViewUpdate {
+  /** @minLength 1 */
+  name?: string;
+  definition?: string;
+  /** @nullable */
+  parentId?: number | null;
+  addEntityIds?: number[];
+  removeEntityIds?: number[];
+}
+
+export type ViewExpandInputMode = typeof ViewExpandInputMode[keyof typeof ViewExpandInputMode];
+
+
+export const ViewExpandInputMode = {
+  related: 'related',
+  feeders: 'feeders',
+} as const;
+
+export interface ViewExpandInput {
+  mode: ViewExpandInputMode;
+  /** Start from these tables of the view (default every table in the view) */
+  entityIds?: number[];
+}
+
+export interface ViewExpandResult {
+  view: View;
+  addedEntityIds: number[];
 }
 
 export interface SubmodelInput {

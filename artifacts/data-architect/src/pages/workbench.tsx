@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "wouter";
+import { Link, useLocation, useParams, useSearch } from "wouter";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -14,7 +14,7 @@ import {
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Spline, Check } from "lucide-react";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Link2, ArrowLeftToLine, Check, Spline } from "lucide-react";
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
@@ -36,7 +36,7 @@ import {
 } from "@workspace/api-client-react";
 import type { Finding, Cardinality, Entity, DiagramSummary } from "@workspace/api-client-react";
 import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveReview } from "@/components/wb/ctx";
-import type { Selection, WbCtx } from "@/components/wb/ctx";
+import type { Selection, WbCtx, DropKey } from "@/components/wb/ctx";
 import { buildManualMarks, EMPTY_MARKS } from "@/components/wb/manual-marks";
 import { useDrift } from "@/components/wb/drift";
 import { EntityNode, RelEdge, NODE_W, detailAt, fullHeight } from "@/components/wb/er";
@@ -184,6 +184,7 @@ function Workbench() {
   type ConfirmState = { message: string; action: () => void; label?: string; alt?: { label: string; action: () => void } };
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [activeSubId, setActiveSubId] = useState<number | null>(null);
+  const [activeViewId, setActiveViewId] = useState<number | null>(null);
   const [domainEdit, setDomainEdit] = useState<number | "new" | null>(null);
   const [relDialog, setRelDialog] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
@@ -194,7 +195,7 @@ function Workbench() {
 
   // reset when switching diagrams
   useEffect(() => {
-    setSelection(null); setActiveSubId(null); localPos.current.clear(); fitted.current = false;
+    setSelection(null); setActiveSubId(null); setActiveViewId(null); localPos.current.clear(); fitted.current = false;
     canvas.set({ expanded: new Set() });
     layoutRun.current = 0; setLayoutBusy(false);
     gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0); stopAnim(); keptFor.current = null;
@@ -205,28 +206,44 @@ function Workbench() {
   const relationships = useMemo(() => d?.relationships ?? [], [d]);
   const domains = useMemo(() => d?.domains ?? [], [d]);
   const submodels = useMemo(() => d?.submodels ?? [], [d]);
+  const views = useMemo(() => d?.views ?? [], [d]);
+  // ?view=ID (from the model page) opens that view
+  const search = useSearch();
+  const askedView = Number(new URLSearchParams(search).get("view")) || null;
   const medallion = d?.diagram.architecture === "medallion";
   const layerSubs = useMemo(() => (["bronze", "silver", "gold"] as const).map((l) => submodels.find((x) => x.layer === l)).filter((x): x is NonNullable<typeof x> => !!x), [submodels]);
   // Medallion diagrams open on the gold layer view; the full diagram stays one click away.
   const openedLayer = useRef<number | null>(null);
   useEffect(() => {
     if (!medallion || status !== "ready" || openedLayer.current === diagramId) return;
+    if (askedView) { openedLayer.current = diagramId; return; }
     const gold = layerSubs.find((x) => x.layer === "gold");
     if (!gold) return;
     openedLayer.current = diagramId;
     setActiveSubId(gold.id);
-  }, [medallion, status, layerSubs, diagramId]);
+  }, [medallion, status, layerSubs, diagramId, askedView]);
+  const openedView = useRef<string | null>(null);
+  useEffect(() => {
+    if (!askedView || !d || openedView.current === `${diagramId}:${askedView}`) return;
+    // the cached diagram may not list a just-created view yet: wait for the refetch before giving up
+    if (views.some((v) => v.id === askedView)) { openedView.current = `${diagramId}:${askedView}`; setActiveSubId(null); setActiveViewId(askedView); fitted.current = false; }
+  }, [askedView, d, views, diagramId]);
   const activeSubmodel = useMemo(() => submodels.find((x) => x.id === activeSubId) ?? null, [submodels, activeSubId]);
+  const activeView = useMemo(() => (activeSubmodel ? null : views.find((x) => x.id === activeViewId) ?? null), [views, activeViewId, activeSubmodel]);
   const subId = activeSubmodel?.id ?? null;
-  const subIdRef = useRef(subId);
-  subIdRef.current = subId;
+  const viewId = activeView?.id ?? null;
+  /** What the canvas shows: the whole diagram, one submodel or one view, each with its own layout. */
+  const scope = activeSubmodel ?? activeView;
+  const scopeKey = activeSubmodel ? `s${activeSubmodel.id}` : activeView ? `v${activeView.id}` : "main";
+  const subIdRef = useRef(scopeKey);
+  subIdRef.current = scopeKey;
   const layoutSeq = useRef(0);
   // The canvas shows either the whole diagram or one submodel, each with its own layout.
   // tables placed at their submodel position keep their identity while neither table nor position changes
   const subPlaced = useRef(new Map<number, { src: Entity; e: Entity }>());
   const visibleEntities = useMemo(() => {
-    if (!activeSubmodel) { subPlaced.current.clear(); return entities; }
-    const pos = new Map(activeSubmodel.members.map((m) => [m.entityId, m]));
+    if (!scope) { subPlaced.current.clear(); return entities; }
+    const pos = new Map(scope.members.map((m) => [m.entityId, m]));
     const next = new Map<number, { src: Entity; e: Entity }>();
     const out = entities.filter((e) => pos.has(e.id)).map((e) => {
       const p = pos.get(e.id)!;
@@ -237,12 +254,12 @@ function Workbench() {
     });
     subPlaced.current = next;
     return out;
-  }, [entities, activeSubmodel]);
+  }, [entities, scope]);
   const visibleRels = useMemo(() => {
-    if (!activeSubmodel) return relationships;
+    if (!scope) return relationships;
     const ids = new Set(visibleEntities.map((e) => e.id));
     return relationships.filter((r) => ids.has(r.parentEntityId) && ids.has(r.childEntityId));
-  }, [relationships, visibleEntities, activeSubmodel]);
+  }, [relationships, visibleEntities, scope]);
 
   const findingsByEntity = useMemo(() => {
     const m = new Map<number, Finding[]>();
@@ -363,7 +380,7 @@ function Workbench() {
 
   // debounced layout save
   const pending = useRef(new Map<number, { x: number; y: number }>());
-  const pendingSub = useRef<number | null>(null);
+  const pendingSub = useRef<string>("main");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveMutate = useRef(saveLayout.mutate);
   saveMutate.current = saveLayout.mutate;
@@ -371,34 +388,40 @@ function Workbench() {
     if (!pending.current.size) return;
     const positions = [...pending.current.entries()].map(([entityId, p]) => ({ entityId, x: Math.round(p.x), y: Math.round(p.y) }));
     pending.current.clear();
-    saveMutate.current({ diagramId, data: { positions, submodelId: pendingSub.current } }, { onSuccess: () => qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) }) });
+    const key = pendingSub.current;
+    const data = key.startsWith("v") ? { positions, viewId: Number(key.slice(1)) } : key.startsWith("s") ? { positions, submodelId: Number(key.slice(1)) } : { positions };
+    saveMutate.current({ diagramId, data }, { onSuccess: () => qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) }) });
   }, [diagramId, qc]);
   const queuePositions = useCallback((list: { id: number; x: number; y: number }[]) => {
-    if (pendingSub.current !== subId) { flushLayout(); pendingSub.current = subId; }
+    if (pendingSub.current !== scopeKey) { flushLayout(); pendingSub.current = scopeKey; }
     list.forEach((p) => { localPos.current.set(p.id, { x: p.x, y: p.y }); pending.current.set(p.id, { x: p.x, y: p.y }); });
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(flushLayout, 700);
-  }, [flushLayout, subId]);
+  }, [flushLayout, scopeKey]);
 
-  const setActiveSubmodel = useCallback((id: number | null) => {
+  const openScope = useCallback((sub: number | null, view: number | null) => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     flushLayout();
     localPos.current.clear();
     gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0); stopAnim(); keptFor.current = null;
     fitted.current = false;
-    setActiveSubId(id);
+    setActiveSubId(sub);
+    setActiveViewId(view);
     setSelection(null);
     setNodes((ns) => withSelected(ns, new Set()));
   }, [flushLayout, setNodes]);
+  const setActiveSubmodel = useCallback((id: number | null) => openScope(id, null), [openScope]);
+  const setActiveView = useCallback((id: number | null) => openScope(null, id), [openScope]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flushLayout(); }, [flushLayout]);
 
   // Dragging tables off the canvas onto a submodel row in the explorer drops them there (and snaps them back on the canvas).
   const dragStart = useRef(new Map<string, { x: number; y: number }>());
-  const [dropHover, setDropHover] = useState<number | "main" | null>(null);
-  const dropTargetAt = (ev: MouseEvent | TouchEvent | { clientX: number; clientY: number }): number | "main" | null => {
+  const [dropHover, setDropHover] = useState<DropKey | null>(null);
+  const dropTargetAt = (ev: MouseEvent | TouchEvent | { clientX: number; clientY: number }): DropKey | null => {
     const pt = "changedTouches" in ev ? ev.changedTouches[0] : ev;
     if (!pt) return null;
-    const el = document.elementFromPoint(pt.clientX, pt.clientY)?.closest("[data-drop-submodel]") as HTMLElement | null;
+    const el = document.elementFromPoint(pt.clientX, pt.clientY)?.closest("[data-drop-submodel], [data-drop-view]") as HTMLElement | null;
+    if (el?.dataset.dropView) return `v${Number(el.dataset.dropView)}`;
     const v = el?.dataset.dropSubmodel;
     return v === "main" ? "main" : v ? Number(v) : null;
   };
@@ -413,14 +436,14 @@ function Workbench() {
     dragStart.current = new Map(moved.map((n) => [n.id, { ...n.position }]));
   }, [setNodes]);
   const onNodeDrag = useCallback((ev: MouseEvent | TouchEvent) => setDropHover(dropTargetAt(ev)), []);
-  const dropRef = useRef<(t: number | null, ids: number[]) => void>(() => {});
+  const dropRef = useRef<(t: DropKey, ids: number[]) => void>(() => {});
   const onNodeDragStop = useCallback((ev: MouseEvent | TouchEvent, __: Node, moved: Node[]) => {
     setDropHover(null);
     const target = dropTargetAt(ev);
     if (target !== null) {
       const start = dragStart.current;
       setNodes((ns) => ns.map((n) => (start.has(n.id) ? { ...n, position: start.get(n.id)! } : n)));
-      dropRef.current(target === "main" ? null : target, moved.map((n) => Number(n.id)));
+      dropRef.current(target, moved.map((n) => Number(n.id)));
       return;
     }
     const g = gather.current;
@@ -449,7 +472,7 @@ function Workbench() {
     gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0);
     stopAnim();
     setLayoutBusy(true);
-    const forSub = subId;
+    const forSub = scopeKey;
     layoutAsync({
       entities: visibleEntities.map((e) => ({ id: e.id, name: e.name, role: e.role })),
       rels: visibleRels.map((r) => ({ parentEntityId: r.parentEntityId, childEntityId: r.childEntityId })),
@@ -467,7 +490,7 @@ function Workbench() {
       .finally(() => {
         if (layoutRun.current === run) { layoutRun.current = 0; setLayoutBusy(false); }
       });
-  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, subId, toast]);
+  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, scopeKey, toast]);
 
   // ---- "selected only": related tables gather around the selection (temporary, not saved unless kept) ----
   const animateTo = useCallback((targets: Map<number, Pt>) => {
@@ -597,8 +620,8 @@ function Workbench() {
     const base = isPhysical ? "new_table" : "NewEntity";
     let i = entities.length + 1;
     while (entities.some((e) => e.name === `${base}${i}`)) i++;
-    ops.createEntity({ name: `${base}${i}`, x, y, role: "entity", submodelId: subId }, (id) => setSelection({ type: "entity", id }));
-  }, [rf, entities, isPhysical, ops, subId]);
+    ops.createEntity({ name: `${base}${i}`, x, y, role: "entity", submodelId: subId, viewId }, (id) => setSelection({ type: "entity", id }));
+  }, [rf, entities, isPhysical, ops, subId, viewId]);
 
   const newSubmodel = useCallback((parentId: number | null) => {
     const ids = rf.getNodes().filter((n) => n.selected).map((n) => Number(n.id));
@@ -648,7 +671,37 @@ function Workbench() {
     const t = subById.get(targetId);
     ops.updateSubmodel(targetId, { addEntityIds: ids }, () => toast({ title: `Moved ${n} to ${t?.name ?? "submodel"}`, description: t?.parentId != null ? `Also added to its parent submodels; removed from ${t.name}'s siblings.` : "Removed from its sibling submodels, if any." }));
   }, [entities, isPhysical, activeSubmodel, pathTo, subById, ops, toast]);
-  dropRef.current = dropOnSubmodel;
+  const noun = isPhysical ? "tables" : "entities";
+  const viewById = useMemo(() => new Map(views.map((x) => [x.id, x])), [views]);
+  const addToView = useCallback((vid: number, ids: number[]) => {
+    if (!ids.length) return;
+    const v = viewById.get(vid);
+    const have = new Set(v?.members.map((m) => m.entityId));
+    const fresh = ids.filter((x) => !have.has(x)).length;
+    ops.updateView(vid, { addEntityIds: ids }, () => toast({
+      title: fresh ? `Added ${fresh} ${fresh === 1 ? (isPhysical ? "table" : "entity") : noun} to view ${v?.name ?? ""}` : `Already in view ${v?.name ?? ""}`,
+      description: "They also stay in every other view and submodel they are in.",
+    }));
+  }, [viewById, ops, toast, isPhysical, noun]);
+  const newView = useCallback((parentId: number | null, ids: number[]) => {
+    let i = views.length + 1;
+    while (views.some((x) => x.name === `View ${i}`)) i++;
+    ops.createView({ name: `View ${i}`, entityIds: ids, parentId }, (id) => {
+      setActiveView(id);
+      toast({ title: `View ${i} created`, description: ids.length ? `${ids.length} ${noun} added. Double-click it in the explorer to rename.` : `It is empty. Drag ${noun} onto it in the explorer, or press N to create one here.` });
+    });
+  }, [views, ops, setActiveView, toast, noun]);
+  const expandViewTables = useCallback((vid: number, mode: "related" | "feeders", ids?: number[]) => {
+    ops.expandView(vid, { mode, entityIds: ids?.length ? ids : undefined }, (r) => {
+      const n = r.addedEntityIds.length;
+      const what = mode === "related" ? "related" : "feeder";
+      toast({ title: n ? `Added ${n} ${what} ${n === 1 ? (isPhysical ? "table" : "entity") : noun} to ${r.view.name}` : `No more ${what} ${noun} to add`, description: n ? (mode === "feeders" ? "Feeder tables are placed to the left, one column per layer back. Press L to tidy the layout." : "Placed beside the view's tables. Press L to tidy the layout.") : undefined });
+    });
+  }, [ops, toast, isPhysical, noun]);
+  dropRef.current = (t, ids) => {
+    if (typeof t === "string" && t.startsWith("v")) addToView(Number(t.slice(1)), ids);
+    else dropOnSubmodel(t === "main" ? null : (t as number), ids);
+  };
 
   const selectNodes = useCallback((ids: number[]) => {
     setNodes((ns) => withSelected(ns, new Set(ids.map(String))));
@@ -662,7 +715,14 @@ function Workbench() {
     if (entityIds.length) {
       const label = entityIds.length > 1 ? `${entityIds.length} entities` : entities.find((x) => x.id === entityIds[0])?.name ?? "entity";
       const del = () => { entityIds.forEach((id) => ops.deleteEntity(id)); setSelection(null); };
-      if (activeSubmodel) {
+      if (activeView) {
+        setConfirmState({
+          message: `Remove ${label} from view ${activeView.name}, or delete from the whole model?`,
+          label: "Delete from model",
+          action: del,
+          alt: { label: "Remove from view", action: () => { ops.updateView(activeView.id, { removeEntityIds: entityIds }); setSelection(null); } },
+        });
+      } else if (activeSubmodel) {
         setConfirmState({
           message: `Remove ${label} from submodel ${activeSubmodel.name}, or delete from the whole model?`,
           label: "Delete from model",
@@ -675,7 +735,7 @@ function Workbench() {
     if (!selection) return;
     if (selection.type === "attribute") confirm("Delete this attribute?", () => ops.deleteAttribute(selection.id, () => setSelection({ type: "entity", id: selection.entityId })));
     if (selection.type === "relationship") confirm("Delete this relationship?", () => ops.deleteRelationship(selection.id, () => setSelection(null)));
-  }, [rf, selection, entities, ops, confirm, activeSubmodel]);
+  }, [rf, selection, entities, ops, confirm, activeSubmodel, activeView]);
 
   // keyboard
   const keyRef = useRef({ addEntity, runAutoLayout, doUndo, deleteSelection, rf });
@@ -724,10 +784,11 @@ function Workbench() {
     (physicalDiagramId: number, entityId: number) => nav(`/models/${modelId}/compare/${physicalDiagramId}?${isPhysical ? "pe" : "le"}=${entityId}`),
     [nav, modelId, isPhysical],
   );
+  const modelLabel = isPhysical ? `Physical model · ${d?.diagram.targetName ?? d?.diagram.name ?? ""}${medallion ? " (medallion)" : ""}` : "Logical model";
 
   const ctx: WbCtx = useMemo(
-    () => ({ deleteSelected: deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, targetFamily, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare }),
-    [deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, architectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, targetFamily, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, drift, openCompare],
+    () => ({ views, activeView, setActiveView, modelLabel, addToView, newView, expandView: expandViewTables, medallion, deleteSelected: deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, targetFamily, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare }),
+    [views, activeView, setActiveView, modelLabel, addToView, newView, expandViewTables, medallion, deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, architectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, targetFamily, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, drift, openCompare],
   );
   const selectedCount = selectedIds.length;
 
@@ -865,7 +926,7 @@ function Workbench() {
           <div className="ml-auto flex items-center gap-3 font-mono text-[10.5px] text-muted-foreground">
             {ops.pending && <span className="pulse-dot">saving</span>}
             <span>{isPhysical ? `${d.diagram.targetName ?? "physical"}` : "logical"}</span>
-            <span>{activeSubmodel ? `${visibleEntities.length}/${entities.length}` : entities.length} {isPhysical ? "tables" : "entities"}</span>
+            <span>{scope ? `${visibleEntities.length}/${entities.length}` : entities.length} {isPhysical ? "tables" : "entities"}</span>
             <span>{relationships.length} rels</span>
             <span className={openFindings ? "text-primary" : ""}>{openFindings} findings</span>
           </div>
@@ -953,7 +1014,7 @@ function Workbench() {
                       </div>
                     ) : (
                       <>
-                        {medallion && layerSubs.length > 0 && (
+                        {medallion && layerSubs.length > 0 && !activeView && (
                           <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 flex items-stretch h-6 border border-foreground/80 rounded-sm overflow-hidden bg-card text-[11.5px] shadow-sm" data-testid="layer-switcher">
                             <button onClick={() => setActiveSubmodel(null)} className={`px-2.5 ${!activeSubmodel ? "bg-foreground text-background font-semibold" : "hover:bg-secondary"}`} data-testid="button-layer-all">All layers</button>
                             {layerSubs.map((x) => (
@@ -970,6 +1031,17 @@ function Workbench() {
                             <span>Submodel <b className="font-semibold">{activeSubmodel.name}</b></span>
                             <span className="font-mono text-[10px] opacity-70">{visibleEntities.length} of {entities.length}</span>
                             <button onClick={() => setActiveSubmodel(null)} title="Back to the main diagram" className="ml-1 opacity-70 hover:opacity-100" data-testid="button-exit-submodel"><X className="w-3 h-3" /></button>
+                          </div>
+                        )}
+                        {activeView && (
+                          <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5 bg-[hsl(var(--teal))] text-white text-[11.5px] pl-2 pr-1 h-6 rounded-sm max-w-[calc(100%-16px)]" data-testid="banner-view">
+                            <Eye className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[340px]" title={`View ${activeView.name} in ${modelLabel}`}>View <b className="font-semibold">{activeView.name}</b> <span className="opacity-80">in {modelLabel}</span></span>
+                            <span className="font-mono text-[10px] opacity-80 shrink-0">{visibleEntities.length} of {entities.length}</span>
+                            <span className="w-px h-3.5 bg-white/40 mx-0.5" />
+                            <button onClick={() => expandViewTables(activeView.id, "related", selectedIds.length ? selectedIds : selection?.type === "entity" ? [selection.id] : undefined)} title={`Add the ${noun} linked by a relationship to the selected ${noun} (or to every ${isPhysical ? "table" : "entity"} in the view)`} className="flex items-center gap-1 px-1 rounded-[2px] hover:bg-white/20 shrink-0" data-testid="button-view-add-related"><Link2 className="w-3 h-3" />Add related</button>
+                            {medallion && <button onClick={() => expandViewTables(activeView.id, "feeders", selectedIds.length ? selectedIds : selection?.type === "entity" ? [selection.id] : undefined)} title="Add the bronze and silver tables that load the selected tables (or every table in the view) through transformations" className="flex items-center gap-1 px-1 rounded-[2px] hover:bg-white/20 shrink-0" data-testid="button-view-add-feeders"><ArrowLeftToLine className="w-3 h-3" />Add feeders</button>}
+                            <button onClick={() => setActiveView(null)} title="Back to the main diagram" className="ml-1 opacity-80 hover:opacity-100 shrink-0" data-testid="button-exit-view"><X className="w-3 h-3" /></button>
                           </div>
                         )}
                         {status === "failed" && <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 bg-destructive text-destructive-foreground text-[11.5px] px-3 py-1 rounded-sm">{d.diagram.statusMessage ?? "Conversion failed"}</div>}
@@ -1007,6 +1079,14 @@ function Workbench() {
                             <div className="text-center max-w-[300px]">
                               <div className="font-cond text-[18px] font-semibold">Empty submodel</div>
                               <p className="text-muted-foreground text-[12px]">Drag tables onto this submodel in the explorer (from the main diagram or a parent), or press <kbd className="font-mono border px-1 rounded-sm bg-card">N</kbd> to create one here.</p>
+                            </div>
+                          </div>
+                        )}
+                        {activeView && visibleEntities.length === 0 && entities.length > 0 && (
+                          <div className="absolute inset-0 grid place-items-center pointer-events-none">
+                            <div className="text-center max-w-[320px]">
+                              <div className="font-cond text-[18px] font-semibold">Empty view</div>
+                              <p className="text-muted-foreground text-[12px]">Drag {noun} of {isPhysical ? "this physical model" : "the logical model"} onto this view in the explorer, use "Add to view" on selected {noun}, or press <kbd className="font-mono border px-1 rounded-sm bg-card">N</kbd> to create one here. A {isPhysical ? "table" : "entity"} can be in any number of views.</p>
                             </div>
                           </div>
                         )}

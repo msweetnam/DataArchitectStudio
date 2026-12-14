@@ -539,6 +539,113 @@ paths:
         "204":
           description: Deleted
 
+  /models/{modelId}/views:
+    parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listModelViews
+      tags: [diagrams]
+      summary: Every view of every diagram in the model (each view belongs to one diagram)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ViewSummary" }
+
+  /diagrams/{diagramId}/views:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: createView
+      tags: [diagrams]
+      summary: Create a view of this diagram. Tables must belong to this diagram.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ViewInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/View" }
+        "400":
+          description: Tables from another diagram, or a parent from another diagram
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /views/{viewId}:
+    parameters:
+      - name: viewId
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      operationId: updateView
+      tags: [diagrams]
+      summary: Rename, move under another view, add or remove tables
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ViewUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/View" }
+        "400":
+          description: Rejected (tables from another diagram, parent from another diagram, or a nesting loop)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    delete:
+      operationId: deleteView
+      tags: [diagrams]
+      summary: Delete the view only; tables stay in the model and nested views move up to its parent
+      responses:
+        "204":
+          description: Deleted
+
+  /views/{viewId}/expand:
+    parameters:
+      - name: viewId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: expandView
+      tags: [diagrams]
+      summary: Add the tables related to the given tables (default all of the view's tables), or for medallion diagrams the bronze/silver tables that feed them through transformations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ViewExpandInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ViewExpandResult" }
+        "400":
+          description: Not possible (feeder tables on a non-medallion diagram)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /diagrams/{diagramId}/transformations:
     parameters:
       - name: diagramId
@@ -2997,9 +3104,12 @@ components:
 
     Diagram:
       type: object
-      required: [diagram, entities, relationships, submodels, domains]
+      required: [diagram, entities, relationships, submodels, views, domains]
       properties:
         diagram: { $ref: "#/components/schemas/DiagramSummary" }
+        views:
+          type: array
+          items: { $ref: "#/components/schemas/View" }
         entities:
           type: array
           items: { $ref: "#/components/schemas/Entity" }
@@ -3023,6 +3133,7 @@ components:
       required: [positions]
       properties:
         submodelId: { type: ["integer", "null"], description: "Save positions for this submodel's layout instead of the main diagram" }
+        viewId: { type: ["integer", "null"], description: "Save positions for this view's layout instead of the main diagram" }
         positions:
           type: array
           items:
@@ -3077,6 +3188,7 @@ components:
           type: object
           additionalProperties: { type: string }
         submodelId: { type: ["integer", "null"], description: "Also add the new entity to this submodel" }
+        viewId: { type: ["integer", "null"], description: "Also add the new entity to this view" }
 
     EntityUpdate:
       type: object
@@ -3406,6 +3518,75 @@ components:
         members:
           type: array
           items: { $ref: "#/components/schemas/SubmodelMember" }
+
+    View:
+      type: object
+      required: [id, diagramId, parentId, name, definition, members]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer, description: "The one diagram (logical or physical model) whose tables this view holds" }
+        parentId: { type: ["integer", "null"], description: "Parent view (organizing only); null = top level" }
+        name: { type: string }
+        definition: { type: string }
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/SubmodelMember" }
+
+    ViewSummary:
+      type: object
+      required: [id, diagramId, parentId, name, definition, tableCount]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        parentId: { type: ["integer", "null"] }
+        name: { type: string }
+        definition: { type: string }
+        tableCount: { type: integer }
+
+    ViewInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        definition: { type: string }
+        parentId: { type: ["integer", "null"] }
+        entityIds:
+          type: array
+          items: { type: integer }
+
+    ViewUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        definition: { type: string }
+        parentId: { type: ["integer", "null"] }
+        addEntityIds:
+          type: array
+          items: { type: integer }
+        removeEntityIds:
+          type: array
+          items: { type: integer }
+
+    ViewExpandInput:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [related, feeders]
+        entityIds:
+          type: array
+          items: { type: integer }
+          description: Start from these tables of the view (default every table in the view)
+
+    ViewExpandResult:
+      type: object
+      required: [view, addedEntityIds]
+      properties:
+        view: { $ref: "#/components/schemas/View" }
+        addedEntityIds:
+          type: array
+          items: { type: integer }
 
     SubmodelInput:
       type: object

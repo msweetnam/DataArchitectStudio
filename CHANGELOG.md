@@ -3,6 +3,14 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.11.0 — 2026-12-14
+- Views: your own collections of tables, next to submodels. A table can be in any number of views, e.g. every table of a business process, plus its bronze and silver feeder tables.
+- A view belongs to one model: the logical model or one physical model (a medallion model with all its layers counts as one). Tables of another model can't be added; the explorer and the model page say which model each view belongs to.
+- Create, rename, delete and nest views in the explorer's Views section or in the new Views section on the model page. Nesting only organizes; deleting a view keeps its tables and moves nested views up.
+- Opening a view shows just its tables and the relationships between them, with its own layout. Edits there are real edits to the tables; a new table created there joins the view.
+- Add tables by dragging them (from the explorer or the canvas) onto a view, with "Add to view" on selected tables, or with "Add related" (tables linked by a relationship) and, on medallion models, "Add feeders" (the bronze and silver tables that load them through transformations).
+- Deleting a table takes it out of every view; undo puts it back.
+
 ## 1.10.0 — 2026-12-14
 - Amazon Redshift is a new platform for "Generate physical model", with its own architect and an editable knowledge pack in Settings: naming, type mappings to Redshift types, distribution styles and keys, sort keys, column encoding, compact types and informational constraints, plus the Kimball implementation practices. The Redshift architect converts, chats, reviews, and pushes and pulls through Compare like the other platforms.
 - Redshift DDL output (download and export): CREATE SCHEMA and CREATE TABLE with DISTSTYLE, DISTKEY, compound or interleaved SORTKEY and ENCODE, informational primary, unique and foreign keys, and table and column comments. Types from other platforms are translated (text becomes VARCHAR(65535), uuid CHAR(36), json SUPER). Checks and indexes, which Redshift does not have, are listed as comments; a partitionBy option becomes the sort key.
