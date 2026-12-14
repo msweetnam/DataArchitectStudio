@@ -3,6 +3,12 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.12.0 — 2026-12-14
+- Layout is now a menu: Constellation, Grid, Alphabetical and Left-to-right flow. The tick shows the last layout you chose, and L repeats it (remembered in this browser).
+- Constellation draws one star per business process from the bus matrix: the process's fact or facts in the middle, its dimensions, bridges and outriggers around them. Conformed dimensions sit between the stars that share them, and tables in no process go below. Physical diagrams use the processes of the logical facts their tables came from; diagrams without a bus matrix work the processes out from their facts. A diagram with no facts gets the left-to-right flow.
+- Grid puts the tables in an even, compact grid in their current reading order; Alphabetical does the same ordered by name.
+- Large diagrams still lay out in the background with the busy indicator, whichever layout you choose.
+
 ## 1.11.0 — 2026-12-14
 - Views: your own collections of tables, next to submodels. A table can be in any number of views, e.g. every table of a business process, plus its bronze and silver feeder tables.
 - A view belongs to one model: the logical model or one physical model (a medallion model with all its layers counts as one). Tables of another model can't be added; the explorer and the model page say which model each view belongs to.

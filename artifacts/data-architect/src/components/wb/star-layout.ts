@@ -110,9 +110,9 @@ function placeStar(st: Star, ox: number, oy: number, size: (id: number) => Size,
   return b;
 }
 
-export function starLayout(entities: StarEntity[], rels: StarRel[], size: (id: number) => Size): { pos: Map<number, Pos>; rest: number[] } | null {
+export function starLayout(entities: StarEntity[], rels: StarRel[], size: (id: number) => Size, factIds?: Set<number>): { pos: Map<number, Pos>; rest: number[] } | null {
   const ids = new Set(entities.map((e) => e.id));
-  const facts = entities.filter(isFact).map((e) => e.id);
+  const facts = entities.filter((e) => (factIds ? factIds.has(e.id) : isFact(e))).map((e) => e.id);
   if (!facts.length) return null;
   const factSet = new Set(facts);
   const adj = new Map<number, Set<number>>([...ids].map((id) => [id, new Set<number>()]));
@@ -245,4 +245,61 @@ function orderFacts(facts: number[], dimsOf: Map<number, number[]>, factsOf: Map
     order.push(left.shift()!);
   }
   return order;
+}
+
+/** A business process: the facts (table ids on this diagram) that record it. */
+export type LayoutProcess = { name: string; factIds: number[] };
+
+/**
+ * Constellation layout: one star per business process. A process with several facts has them stacked in the middle
+ * of its star; every other fact on the diagram (in no known process) is a star of its own. Built on the star layout
+ * by drawing each process's facts as one block, then placing the facts inside that block.
+ */
+export function constellationLayout(entities: StarEntity[], rels: StarRel[], size: (id: number) => Size, processes: LayoutProcess[] = []) {
+  const ids = new Set(entities.map((e) => e.id));
+  const groupOf = new Map<number, number>(); // fact → its process's key (the process's first fact)
+  const members = new Map<number, number[]>();
+  for (const p of processes) {
+    const fs = [...new Set(p.factIds)].filter((id) => ids.has(id) && !groupOf.has(id));
+    if (!fs.length) continue;
+    members.set(fs[0]!, fs);
+    for (const f of fs) groupOf.set(f, fs[0]!);
+  }
+  for (const e of entities) if (isFact(e) && !groupOf.has(e.id)) { groupOf.set(e.id, e.id); members.set(e.id, [e.id]); }
+  if (!members.size) return null;
+
+  // each process's facts, stacked: the block's size stands in for the process key
+  const block = new Map<number, Size>();
+  for (const [key, fs] of members) {
+    const ss = fs.map(size);
+    block.set(key, { w: Math.max(...ss.map((s) => s.w)), h: ss.reduce((a, s) => a + s.h, 0) + (ss.length - 1) * GAP_Y });
+  }
+  const gsize = (id: number) => block.get(id) ?? size(id);
+  const to = (id: number) => groupOf.get(id) ?? id;
+  const ents = entities.filter((e) => !groupOf.has(e.id) || groupOf.get(e.id) === e.id);
+  const seen = new Set<string>();
+  const grels: StarRel[] = [];
+  for (const r of rels) {
+    const a = to(r.parentEntityId), b = to(r.childEntityId);
+    if (a === b) continue;
+    const k = `${a}:${b}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    grels.push({ parentEntityId: a, childEntityId: b });
+  }
+  const res = starLayout(ents, grels, gsize, new Set(members.keys()));
+  if (!res) return null;
+  // put each process's facts inside its block, centred, one under the other
+  for (const [key, fs] of members) {
+    const p = res.pos.get(key);
+    if (!p) continue;
+    const bw = block.get(key)!.w;
+    let y = p.y;
+    for (const f of fs) {
+      const s = size(f);
+      res.pos.set(f, { x: p.x + (bw - s.w) / 2, y });
+      y += s.h + GAP_Y;
+    }
+  }
+  return { pos: res.pos, rest: entities.map((e) => e.id).filter((id) => !res.pos.has(id)) };
 }

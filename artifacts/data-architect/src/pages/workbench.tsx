@@ -14,7 +14,7 @@ import {
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Link2, ArrowLeftToLine, Check, Spline } from "lucide-react";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Link2, ArrowLeftToLine, Check, Spline, ChevronDown } from "lucide-react";
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
@@ -33,8 +33,9 @@ import {
   useListManualChanges,
   getListManualChangesQueryKey,
   getListDiagramJobsQueryKey,
+  getGetDesignQueryOptions,
 } from "@workspace/api-client-react";
-import type { Finding, Cardinality, Entity, DiagramSummary } from "@workspace/api-client-react";
+import type { Finding, Cardinality, Entity, DiagramSummary, DesignView } from "@workspace/api-client-react";
 import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveReview } from "@/components/wb/ctx";
 import type { Selection, WbCtx, DropKey } from "@/components/wb/ctx";
 import { buildManualMarks, EMPTY_MARKS } from "@/components/wb/manual-marks";
@@ -45,6 +46,9 @@ import type { CanvasActions } from "@/components/wb/canvas-store";
 import { layoutAsync } from "@/components/wb/layout-runner";
 import { gatherRelated, savedRelMode, rememberRelMode, REL_MODES } from "@/components/wb/gather";
 import type { RelMode, Rect, Pt } from "@/components/wb/gather";
+import { LAYOUT_KINDS } from "@/components/wb/layout";
+import type { LayoutKind, LayoutProcess } from "@/components/wb/layout";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
 import { SelectionBar, CopyDialog } from "@/components/wb/selection";
@@ -58,7 +62,6 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 
 const nodeTypes = { entity: EntityNode };
@@ -86,6 +89,34 @@ function withSelected<N extends { id: string; selected?: boolean }>(ns: N[], ids
   return changed ? out : ns;
 }
 const NO_DIAGRAMS: DiagramSummary[] = [];
+const LAYOUT_KEY = "da-layout-kind";
+function storedLayout(): LayoutKind {
+  try {
+    const v = localStorage.getItem(LAYOUT_KEY);
+    return LAYOUT_KINDS.some((k) => k.kind === v) ? (v as LayoutKind) : "constellation";
+  } catch {
+    return "constellation";
+  }
+}
+
+/**
+ * Business processes from the bus matrix, as tables on this diagram: the logical facts directly, physical facts
+ * through the logical table they came from. Facts sharing a process name are one process.
+ */
+function processesFor(design: DesignView | undefined, shown: Entity[], physical: boolean): LayoutProcess[] {
+  const byName = new Map<string, { name: string; logical: Set<number> }>();
+  for (const r of design?.busMatrix.rows ?? []) {
+    const k = r.process.trim().toLowerCase() || `#${r.factEntityId}`;
+    const p = byName.get(k) ?? { name: r.process, logical: new Set<number>() };
+    p.logical.add(r.factEntityId);
+    byName.set(k, p);
+  }
+  return [...byName.values()].map((p) => ({
+    name: p.name,
+    // a physical table belongs to its logical fact's process only if it is a fact itself (not a bronze/silver copy)
+    factIds: shown.filter((e) => (physical ? e.sourceEntityId != null && p.logical.has(e.sourceEntityId) && (e.role === "fact" || /^fact_|^f_/i.test(e.name)) : p.logical.has(e.id))).map((e) => e.id),
+  })).filter((p) => p.factIds.length);
+}
 const edgeTypes = { rel: RelEdge };
 
 function ToolBtn({ onClick, title, children, testId, disabled }: { onClick: () => void; title: string; children: React.ReactNode; testId: string; disabled?: boolean }) {
@@ -457,8 +488,14 @@ function Workbench() {
   // Auto layout runs off the page's main work (in a worker on large diagrams) and can't be started twice.
   const [layoutBusy, setLayoutBusy] = useState(false);
   const layoutRun = useRef(0);
-  const runAutoLayout = useCallback(() => {
+  const [layoutKind, setLayoutKind] = useState<LayoutKind>(storedLayout);
+  const runAutoLayout = useCallback((choice?: LayoutKind) => {
     if (layoutRun.current) return;
+    const kind = choice ?? layoutKind;
+    if (choice) {
+      setLayoutKind(choice);
+      try { localStorage.setItem(LAYOUT_KEY, choice); } catch { /* private mode: remembered for this page only */ }
+    }
     const full = detailAt(rf.getZoom()) === "full";
     const expanded = canvas.get().expanded;
     const measured = new Map(rf.getNodes().map((n) => [Number(n.id), n.measured]));
@@ -473,11 +510,19 @@ function Workbench() {
     stopAnim();
     setLayoutBusy(true);
     const forSub = scopeKey;
-    layoutAsync({
-      entities: visibleEntities.map((e) => ({ id: e.id, name: e.name, role: e.role })),
-      rels: visibleRels.map((r) => ({ parentEntityId: r.parentEntityId, childEntityId: r.childEntityId })),
-      sizes,
-    })
+    const shown = visibleEntities;
+    // the bus matrix is only needed for the constellation; without it the processes are worked out from the facts
+    const processes: Promise<LayoutProcess[]> = kind === "constellation"
+      ? qc.fetchQuery({ ...getGetDesignQueryOptions(modelId), staleTime: 30_000 }).then((dv) => processesFor(dv, shown, isPhysical), () => [])
+      : Promise.resolve([]);
+    processes
+      .then((procs) => layoutAsync({
+        kind,
+        entities: shown.map((e) => { const p = localPos.current.get(e.id); return { id: e.id, name: e.name, role: e.role, x: p?.x ?? e.x, y: p?.y ?? e.y }; }),
+        rels: visibleRels.map((r) => ({ parentEntityId: r.parentEntityId, childEntityId: r.childEntityId })),
+        sizes,
+        processes: procs,
+      }))
       .then((result) => {
         // the user switched diagram or submodel meanwhile: the result is for another canvas
         if (layoutRun.current !== run || subIdRef.current !== forSub) return;
@@ -490,7 +535,7 @@ function Workbench() {
       .finally(() => {
         if (layoutRun.current === run) { layoutRun.current = 0; setLayoutBusy(false); }
       });
-  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, scopeKey, toast]);
+  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, scopeKey, toast, layoutKind, qc, modelId, isPhysical]);
 
   // ---- "selected only": related tables gather around the selection (temporary, not saved unless kept) ----
   const animateTo = useCallback((targets: Map<number, Pt>) => {
@@ -749,7 +794,7 @@ function Workbench() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "n" || e.key === "N") { e.preventDefault(); k.addEntity(); }
       else if (e.key === "r" || e.key === "R") { e.preventDefault(); setRelDialog(true); }
-      else if (e.key === "l" || e.key === "L") k.runAutoLayout();
+      else if (e.key === "l" || e.key === "L") k.runAutoLayout(); // repeats the last layout chosen
       else if (e.key === "f" || e.key === "F") k.rf.fitView({ padding: 0.12, duration: 250 });
       else if (e.key === "Delete" || e.key === "Backspace") k.deleteSelection();
       else if (e.key === "Escape") { setSelection(null); k.rf.setNodes((ns) => withSelected(ns, new Set())); }
@@ -887,9 +932,27 @@ function Workbench() {
           <ToolBtn onClick={addEntity} title="New entity (N)" testId="button-add-entity" disabled={status !== "ready"}><Plus className="w-3.5 h-3.5" />{isPhysical ? "Table" : "Entity"}</ToolBtn>
           <ToolBtn onClick={() => setRelDialog(true)} title="New relationship (R) or drag from an entity's right edge" testId="button-add-relationship" disabled={entities.length < 1}><GitBranch className="w-3.5 h-3.5" />Relationship</ToolBtn>
           <span className="w-px h-4 bg-border mx-1" />
-          <ToolBtn onClick={runAutoLayout} title={layoutBusy ? "Laying out the diagram…" : "Auto layout (L)"} testId="button-auto-layout" disabled={layoutBusy}>
-            {layoutBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LayoutGrid className="w-3.5 h-3.5" />}{layoutBusy ? "Laying out…" : "Layout"}
-          </ToolBtn>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild disabled={layoutBusy}>
+              <button title={layoutBusy ? "Laying out the diagram…" : "Choose a layout (L repeats the last one)"} data-testid="button-auto-layout" disabled={layoutBusy} className="h-6 px-1.5 rounded-[2px] flex items-center gap-1 text-[11.5px] text-foreground/80 hover:bg-secondary hover:text-foreground disabled:opacity-35">
+                {layoutBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LayoutGrid className="w-3.5 h-3.5" />}{layoutBusy ? "Laying out…" : "Layout"}
+                {!layoutBusy && <ChevronDown className="w-3 h-3 opacity-60" />}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-72">
+              <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">Lay out {activeSubmodel ? `submodel ${activeSubmodel.name}` : "the diagram"} · L repeats the last one</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {LAYOUT_KINDS.map((k) => (
+                <DropdownMenuItem key={k.kind} onSelect={() => runAutoLayout(k.kind)} data-testid={`menu-layout-${k.kind}`} className="items-start gap-2">
+                  <Check className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${layoutKind === k.kind ? "text-primary" : "invisible"}`} />
+                  <span className="flex flex-col">
+                    <span className="text-[12px]">{k.label}</span>
+                    <span className="text-[10.5px] text-muted-foreground leading-snug">{k.hint}</span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <ToolBtn onClick={() => rf.fitView({ padding: 0.12, duration: 250 })} title="Fit (F)" testId="button-fit"><Maximize className="w-3.5 h-3.5" /></ToolBtn>
           <ToolBtn onClick={() => rf.zoomIn({ duration: 150 })} title="Zoom in" testId="button-zoom-in"><ZoomIn className="w-3.5 h-3.5" /></ToolBtn>
           <ToolBtn onClick={() => rf.zoomOut({ duration: 150 })} title="Zoom out" testId="button-zoom-out"><ZoomOut className="w-3.5 h-3.5" /></ToolBtn>

@@ -9,3 +9,5 @@ Table nodes, column rows, edges and drift/manual markers must read shared state 
 Edges need node Handles to attach, so handles stay rendered at every zoom detail level (only connectable at full detail).
 Auto-layout while zoomed out must use estimated full-detail heights, not drawn sizes, or tables overlap when zooming in.
 Perf check recipe: playwright-core + /repl/tools/bin/chromium, count PerformanceObserver longtask entries; headless has no GPU, so remaining long tasks during drag/zoom are mostly paint, not script.
+Constellation layout reads business processes from the existing design endpoint (bus matrix) on demand, not a new API; that endpoint takes ~6s on a 550-table model, so it is fetched only when the constellation runs and cached briefly.
+**Why:** loading the whole design on every diagram open would slow large workbenches.

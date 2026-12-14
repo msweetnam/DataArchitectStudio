@@ -211,7 +211,7 @@ export function Properties({ entities, relationships }: { entities: Entity[]; re
     <div className="text-muted-foreground text-[12px] leading-relaxed">
       Select an entity, attribute or relationship.
       <div className="mt-3 font-mono text-[10.5px] space-y-0.5">
-        {[["N", "new entity"], ["R", "new relationship"], ["L", "auto layout"], ["F", "fit to screen"], ["Del", "delete selection"], ["Ctrl Z", "undo"], ["Shift drag", "box select"]].map(([k, d]) => (
+        {[["N", "new entity"], ["R", "new relationship"], ["L", "repeat last layout"], ["F", "fit to screen"], ["Del", "delete selection"], ["Ctrl Z", "undo"], ["Shift drag", "box select"]].map(([k, d]) => (
           <div key={k}><kbd className="inline-block min-w-[52px] border rounded-[2px] px-1 bg-card text-foreground">{k}</kbd> {d}</div>
         ))}
       </div>
