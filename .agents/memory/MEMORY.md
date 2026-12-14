@@ -6,3 +6,4 @@
 - [App versioning](versioning.md) — bump version + CHANGELOG on every functional change (user rule).
 - [Stepped architect jobs](stepped-jobs.md) — resumable stepped jobs; cut-off replies never applied; shared adaptive concurrency + calibrated estimates; test stubs.
 - [Diagram rendering performance](diagram-perf.md) — canvas parts read the canvas store, not workbench context; handles at all detail levels; layout uses full heights.
+- [Roadmap decisions](roadmap-decisions.md) — views = one model only, beside submodels; design style order starts with Kimball star schema (user-specified).

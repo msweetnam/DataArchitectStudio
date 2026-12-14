@@ -1,0 +1,9 @@
+---
+name: Roadmap decisions (views, design styles)
+description: User-stated rules for views and logical design styles, given while planning the Dec 2026 feature list.
+---
+- Views sit next to submodels; they do not replace them.
+- A view's tables come from ONE model only (the logical model, or one physical model incl. all its medallion layers). Never mix e.g. a medallion physical model and an OLTP physical model of the same solution. User noted "model" is overloaded in the app — keep the UI clear about which model.
+- Logical design styles, in order: Star schema (OLAP, presided over by the existing Kimball architect), then OLTP, Lakehouse, Data lake, Time series, Document, Key-value.
+**Why:** the user said so (2026-12-14).
+**How to apply:** any work on views or design styles.
