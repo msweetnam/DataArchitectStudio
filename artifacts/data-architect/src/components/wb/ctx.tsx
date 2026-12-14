@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCreateEntity,
@@ -210,7 +210,7 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
   r.current = { ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds };
   const cbs = useRef({ invalidate, onEdit, onError });
   cbs.current = { invalidate, onEdit, onError };
-  const done = <T,>(after?: (v: T) => void, review = true) => ({
+  const done = useCallback(<T,>(after?: (v: T) => void, review = true) => ({
     onSuccess: (v: T) => {
       cbs.current.invalidate();
       if (review) cbs.current.onEdit();
@@ -220,10 +220,11 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
       cbs.current.onError(apiError(e));
       cbs.current.invalidate();
     },
-  });
+  }), []);
   const pending = [ce, ue, de, ca, ua, da, cr, ur, dr, ck, uk, dk, cd, ud, dd, cs, us, ds].some((m) => m.isPending);
-  return {
-    pending,
+  // The operations read the latest mutations through refs, so they keep one identity per diagram: components that
+  // only call them do not re-render on every workbench render.
+  const fns = useMemo(() => ({
     createEntity: (data: EntityInput, after?: (id: number) => void) => r.current.ce.mutate({ diagramId, data }, done((e: { id: number }) => after?.(e.id))),
     updateEntity: (entityId: number, data: EntityUpdate) => r.current.ue.mutate({ entityId, data }, done()),
     deleteEntity: (entityId: number, after?: () => void) => r.current.de.mutate({ entityId }, done(() => after?.())),
@@ -242,7 +243,8 @@ export function useDiagramOps(diagramId: number, invalidate: () => void, onEdit:
     createSubmodel: (data: SubmodelInput, after?: (id: number) => void) => r.current.cs.mutate({ diagramId, data }, done((x: { id: number }) => after?.(x.id), false)),
     updateSubmodel: (submodelId: number, data: SubmodelUpdate, after?: () => void) => r.current.us.mutate({ submodelId, data }, done(() => after?.(), false)),
     deleteSubmodel: (submodelId: number, after?: () => void) => r.current.ds.mutate({ submodelId }, done(() => after?.(), false)),
-  };
+  }), [diagramId, done]);
+  return useMemo(() => ({ pending, ...fns }), [pending, fns]);
 }
 
 export const ROLE_COLOR: Record<string, string> = {

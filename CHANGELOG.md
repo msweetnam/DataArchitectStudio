@@ -3,6 +3,13 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.8.0 — 2026-12-14
+- The diagram stays responsive on large models (hundreds of tables, thousands of columns): selecting, dragging, panning and zooming redraw only the tables and lines that change.
+- Zoomed out, tables show their name, markers and column count; zoomed out further they become named boxes. Full column lists come back once you zoom in far enough to read them.
+- Tables with many columns show their keys and the first 20 other columns, with "+N more" to show the rest (remembered while the diagram is open). A selected column always stays visible.
+- Layout (L) on a large diagram runs in the background with a busy indicator, and can't be started twice.
+- The overview map starts hidden on diagrams with more than 250 tables; the map button in the toolbar shows or hides it.
+
 ## 1.7.0 — 2026-12-13
 - Layout (L) draws dimensional models as stars: each fact in the middle of its dimensions, spread around it to stay compact. Dimensions shared by several facts sit between the facts that use them, and facts that share the most dimensions sit next to each other. Bridges and outriggers sit just outside their dimension. Works on Kimball logical models, gold layers and physical star schemas; other diagrams keep the left-to-right layout.
 

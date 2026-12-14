@@ -5,3 +5,4 @@
 - [Logical model from sources](logical-from-sources.md) — Kimball from sources; flagged auto updates; manual edits locked; sources→logical→physical button flow (user-specified).
 - [App versioning](versioning.md) — bump version + CHANGELOG on every functional change (user rule).
 - [Stepped architect jobs](stepped-jobs.md) — resumable stepped jobs; cut-off replies never applied; shared adaptive concurrency + calibrated estimates; test stubs.
+- [Diagram rendering performance](diagram-perf.md) — canvas parts read the canvas store, not workbench context; handles at all detail levels; layout uses full heights.

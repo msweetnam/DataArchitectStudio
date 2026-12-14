@@ -69,8 +69,7 @@ export function buildManualMarks(v: ManualChanges | undefined, diagramId: number
  * Lock marker for a table or column; amber when a source disagrees. Click opens the changes and conflicts.
  * When the only change here was handed to the sources, the marker is a muted, dashed open lock.
  */
-export function ManualMarker({ mark, entityId, attributeId, label }: { mark: ManualMark; entityId: number; attributeId?: number; label: string }) {
-  const { modelId } = useWb();
+export function ManualMarker({ mark, modelId, entityId, attributeId, label }: { mark: ManualMark; modelId: number; entityId: number; attributeId?: number; label: string }) {
   const a = useManualActions(modelId);
   const [open, setOpen] = useState(false);
   const amber = mark.open > 0;

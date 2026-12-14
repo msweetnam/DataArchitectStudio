@@ -1,19 +1,47 @@
-import { memo } from "react";
-import { Handle, Position, useInternalNode } from "@xyflow/react";
+import { memo, useMemo } from "react";
+import { Handle, Position, useInternalNode, useViewportStore } from "@xyflow/react";
 import type { Node, NodeProps, Edge, EdgeProps, InternalNode } from "@xyflow/react";
-import { starLayout } from "./star-layout";
-import dagre from "@dagrejs/dagre";
 import { AlertTriangle, Plus } from "lucide-react";
 import type { Entity, Relationship, Attribute, Finding } from "@workspace/api-client-react";
-import { useWb, ROLE_COLOR } from "./ctx";
+import { ROLE_COLOR } from "./ctx";
 import { keyMarkers } from "./keys";
 import { ManualMarker } from "./manual-marks";
 import { EntityDriftMarker, AttrDriftMarker } from "./drift";
+import { useCanvas, useCanvasActions, sameList, sameMark } from "./canvas-store";
 
 export type EntityNodeT = Node<{ entity: Entity }, "entity">;
 export type RelEdgeT = Edge<{ rel: Relationship }, "rel">;
 
 export const NODE_W = 248;
+
+/** How much of each table is drawn, by zoom: full column list, header with a column count, or a named box. */
+export type Detail = "full" | "compact" | "min";
+export const DETAIL_FULL_ZOOM = 0.45;
+export const DETAIL_COMPACT_ZOOM = 0.2;
+export function detailAt(zoom: number): Detail {
+  return zoom >= DETAIL_FULL_ZOOM ? "full" : zoom >= DETAIL_COMPACT_ZOOM ? "compact" : "min";
+}
+export function useDetail(): Detail {
+  return useViewportStore((s) => detailAt(s.transform[2]));
+}
+
+/** Non-key columns shown in the full view before "+N more"; small overflows are shown in full. */
+export const COL_CAP = 20;
+const CAP_SLACK = 4;
+
+const ROW_H = 19;
+/** Height of a table in the full view (for layout while zoomed out, when the drawn size is smaller). */
+export function fullHeight(e: Entity, expanded: boolean): number {
+  const pk = e.attributes.filter((a) => a.isPrimaryKey).length;
+  const rest = e.attributes.length - pk;
+  const fk = e.attributes.filter((a) => !a.isPrimaryKey && a.isForeignKey).length;
+  const plain = rest - fk;
+  const capped = !expanded && plain > COL_CAP + CAP_SLACK;
+  const rows = pk + (capped ? fk + COL_CAP : rest);
+  return 26 + Math.max(10, pk * ROW_H) + 4 + Math.max(12, (rows - pk) * ROW_H) + (capped || (expanded && plain > COL_CAP + CAP_SLACK) ? 20 : 0);
+}
+
+const NO_KEYS: string[] = [];
 
 function worst(fs: Finding[] | undefined) {
   if (!fs?.length) return null;
@@ -21,11 +49,12 @@ function worst(fs: Finding[] | undefined) {
 }
 const SEV = { critical: "hsl(352 70% 44%)", warning: "hsl(38 85% 45%)", info: "hsl(190 60% 32%)" } as const;
 
-function AttrRow({ a, entityId, keys }: { a: Attribute; entityId: number; keys: string[] }) {
-  const { selection, select, findingsByAttr, manual } = useWb();
-  const mm = manual.byAttr.get(a.id);
-  const sel = selection?.type === "attribute" && selection.id === a.id;
-  const w = worst(findingsByAttr.get(a.id));
+const AttrRow = memo(function AttrRow({ a, entityId, keys, modelId }: { a: Attribute; entityId: number; keys: string[]; modelId: number }) {
+  const { select } = useCanvasActions();
+  const sel = useCanvas((s) => s.selection?.type === "attribute" && s.selection.id === a.id);
+  const fs = useCanvas((s) => s.findingsByAttr.get(a.id), sameList);
+  const mm = useCanvas((s) => s.manual.byAttr.get(a.id), sameMark);
+  const w = worst(fs);
   const marks: { t: string; c: string }[] = [
     ...(a.isPrimaryKey ? [{ t: "PK", c: "text-primary" }] : []),
     ...(a.isForeignKey ? [{ t: "FK", c: "text-[hsl(var(--teal))]" }] : []),
@@ -37,7 +66,7 @@ function AttrRow({ a, entityId, keys }: { a: Attribute; entityId: number; keys: 
     <div
       onClick={(e) => { e.stopPropagation(); select({ type: "attribute", id: a.id, entityId }); }}
       data-testid={`node-attr-${a.id}`}
-      title={findingsByAttr.get(a.id)?.map((f) => f.message).join("\n")}
+      title={fs?.map((f) => f.message).join("\n")}
       className={`grid grid-cols-[26px_1fr_auto_22px] items-center gap-1 px-1.5 h-[19px] text-[11.5px] cursor-default ${sel ? "bg-primary/12 shadow-[inset_2px_0_0_hsl(var(--vermilion))]" : "hover:bg-secondary/70"}`}
       style={w ? { boxShadow: `inset 0 -1.5px 0 ${SEV[w]}` } : undefined}
     >
@@ -48,56 +77,117 @@ function AttrRow({ a, entityId, keys }: { a: Attribute; entityId: number; keys: 
         {a.name}
         {hasRule && <span className="ml-1 font-mono text-[8px] text-[hsl(var(--teal))]" title={[a.checkExpression && `CHECK ${a.checkExpression}`, a.allowedValues.length && `IN (${a.allowedValues.join(", ")})`].filter(Boolean).join("\n")}>ck</span>}
         {w && <AlertTriangle className="inline w-2.5 h-2.5 ml-1 -mt-0.5" style={{ color: SEV[w] }} />}
-        {mm && <span className="ml-1 inline-flex align-middle -mt-0.5"><ManualMarker mark={mm} entityId={entityId} attributeId={a.id} label={a.name} /></span>}
+        {mm && <span className="ml-1 inline-flex align-middle -mt-0.5"><ManualMarker mark={mm} modelId={modelId} entityId={entityId} attributeId={a.id} label={a.name} /></span>}
         <AttrDriftMarker attributeId={a.id} />
       </span>
       <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[96px]">{a.dataType}</span>
       <span className={`font-mono text-[8.5px] text-right ${a.nullable ? "text-muted-foreground/60" : "text-foreground font-semibold"}`}>{a.nullable ? "N" : "NN"}</span>
     </div>
   );
+});
+
+/** Columns of one table split for drawing: keys first, then the rest in order; worked out once per table change. */
+function useColumns(e: Entity) {
+  return useMemo(() => {
+    const attrs = [...e.attributes].sort((a, b) => a.ordinal - b.ordinal);
+    const pk = attrs.filter((a) => a.isPrimaryKey);
+    const rest = attrs.filter((a) => !a.isPrimaryKey);
+    const plain = rest.filter((a) => !a.isForeignKey).length;
+    return { attrs, pk, rest, capped: plain > COL_CAP + CAP_SLACK, km: keyMarkers(e) };
+  }, [e]);
 }
 
 export const EntityNode = memo(function EntityNode({ data }: NodeProps<EntityNodeT>) {
   const e = data.entity;
-  const { findingsByEntity, ops, select, isPhysical, manual } = useWb();
-  const mm = manual.byEntity.get(e.id);
-  const attrs = [...e.attributes].sort((a, b) => a.ordinal - b.ordinal);
-  const pk = attrs.filter((a) => a.isPrimaryKey);
-  const rest = attrs.filter((a) => !a.isPrimaryKey);
-  const fs = findingsByEntity.get(e.id);
+  const detail = useDetail();
+  const { addAttribute, toggleExpanded } = useCanvasActions();
+  const modelId = useCanvas((s) => s.modelId);
+  const fs = useCanvas((s) => s.findingsByEntity.get(e.id), sameList);
+  const mm = useCanvas((s) => s.manual.byEntity.get(e.id), sameMark);
+  const hasDrift = useCanvas((s) => !!s.drift.byEntity.get(e.id)?.length);
+  const expanded = useCanvas((s) => s.expanded.has(e.id));
+  // a selected column stays visible even when it is past the column cap
+  const selAttr = useCanvas((s) => (s.selection?.type === "attribute" && s.selection.entityId === e.id ? s.selection.id : null));
+  const cols = useColumns(e);
   const w = worst(fs);
   const role = ROLE_COLOR[e.role] ?? ROLE_COLOR.entity;
-  const km = keyMarkers(e);
-  const row = (a: Attribute) => <AttrRow key={a.id} a={a} entityId={e.id} keys={km.get(a.id) ?? []} />;
+  const full = detail === "full";
+
+  const shownRest = useMemo(() => {
+    if (!cols.capped || expanded) return cols.rest;
+    let n = 0;
+    return cols.rest.filter((a) => a.isForeignKey || a.id === selAttr || n++ < COL_CAP);
+  }, [cols, expanded, selAttr]);
+  const hidden = cols.rest.length - shownRest.length;
+
+  const handles = (
+    <>
+      <Handle type="target" position={Position.Left} className="!w-2 !h-2 !min-w-0 !bg-transparent !border-0" style={{ top: 12 }} isConnectable={full} />
+      <Handle type="source" position={Position.Right} isConnectable={full}
+        className={`!w-2.5 !h-2.5 !min-w-0 !rounded-full !bg-card !border-[1.5px] !border-primary opacity-0 ${full ? "group-hover:opacity-100" : "pointer-events-none"}`}
+        style={{ top: 12 }} title={full ? "Drag to another entity to relate" : undefined} />
+    </>
+  );
+
+  if (detail === "min") {
+    return (
+      <div className="er-entity bg-card border-2 border-foreground/70 rounded-[3px] flex items-center gap-2 px-3 py-2 min-h-[64px]" style={{ width: NODE_W, background: `linear-gradient(hsl(${role} / 0.1), hsl(${role} / 0.1)), hsl(var(--card))`, boxShadow: `inset 6px 0 0 hsl(${role})` }} data-testid={`node-entity-${e.id}`} data-detail="min" title={`${e.schemaName ? `${e.schemaName}.` : ""}${e.name} · ${e.attributes.length} columns`}>
+        {handles}
+        <span className="font-cond font-semibold text-[26px] leading-[1.05] break-all line-clamp-2 pl-1 flex-1 min-w-0">{e.name}</span>
+        <span className="flex flex-col gap-1.5 shrink-0">
+          {hasDrift && <span className="w-3.5 h-3.5 rounded-full bg-[hsl(var(--amber))]" title="Out of sync" data-testid={`min-drift-${e.id}`} />}
+          {mm && <span className={`w-3.5 h-3.5 rounded-[2px] ${mm.open ? "bg-[hsl(var(--amber))]" : "bg-foreground/60"}`} title="Your changes" />}
+          {w && <span className="w-3.5 h-3.5 rotate-45" style={{ background: SEV[w] }} title={`${fs?.length} findings`} />}
+        </span>
+      </div>
+    );
+  }
+
   return (
-    <div className="er-entity bg-card border border-foreground/70 rounded-[3px] shadow-[0_1px_0_hsl(var(--foreground)/0.08),0_6px_16px_-10px_hsl(var(--foreground)/0.35)] group" style={{ width: NODE_W }} data-testid={`node-entity-${e.id}`}>
-      <Handle type="target" position={Position.Left} className="!w-2 !h-2 !min-w-0 !bg-transparent !border-0" style={{ top: 12 }} />
-      <div className="flex items-center gap-1.5 h-6 px-1.5 border-b border-foreground/70" style={{ background: `hsl(${role} / 0.09)`, boxShadow: `inset 3px 0 0 hsl(${role})` }}>
-        <span className="font-cond font-semibold text-[12.5px] truncate pl-1">
+    <div className="er-entity bg-card border border-foreground/70 rounded-[3px] shadow-[0_1px_0_hsl(var(--foreground)/0.08),0_6px_16px_-10px_hsl(var(--foreground)/0.35)] group" style={{ width: NODE_W }} data-testid={`node-entity-${e.id}`} data-detail={detail}>
+      {handles}
+      <div className={`flex items-center gap-1.5 px-1.5 border-b border-foreground/70 ${full ? "h-6" : "h-8"}`} style={{ background: `hsl(${role} / 0.09)`, boxShadow: `inset 3px 0 0 hsl(${role})` }}>
+        <span className={`font-cond font-semibold truncate pl-1 ${full ? "text-[12.5px]" : "text-[16px]"}`}>
           {e.schemaName && <span className="text-muted-foreground font-normal">{e.schemaName}.</span>}
           {e.name}
         </span>
         {e.role !== "entity" && <span className="font-mono text-[8.5px] uppercase tracking-wider px-1 rounded-[2px]" style={{ color: `hsl(${role})`, border: `1px solid hsl(${role} / 0.5)` }}>{e.role}</span>}
         <span className="ml-auto flex items-center gap-1">
-          {mm && <ManualMarker mark={mm} entityId={e.id} label={e.name} />}
+          {mm && <ManualMarker mark={mm} modelId={modelId} entityId={e.id} label={e.name} />}
           <EntityDriftMarker entityId={e.id} />
           {w && <span className="flex items-center gap-0.5 font-mono text-[9px] font-semibold" style={{ color: SEV[w] }} title={fs?.map((f) => f.message).join("\n")}><AlertTriangle className="w-3 h-3" />{fs?.length}</span>}
-          <button
-            className="opacity-0 group-hover:opacity-100 nodrag text-muted-foreground hover:text-primary"
-            title="Add attribute"
-            data-testid={`button-node-add-attr-${e.id}`}
-            onClick={(ev) => {
-              ev.stopPropagation();
-              ops.createAttribute(e.id, { name: `new_column_${attrs.length + 1}`, dataType: isPhysical ? "varchar(100)" : "String(100)", nullable: true, ordinal: attrs.length + 1 }, (id) => select({ type: "attribute", id, entityId: e.id }));
-            }}
-          >
-            <Plus className="w-3 h-3" />
-          </button>
+          {full && (
+            <button
+              className="opacity-0 group-hover:opacity-100 nodrag text-muted-foreground hover:text-primary"
+              title="Add attribute"
+              data-testid={`button-node-add-attr-${e.id}`}
+              onClick={(ev) => { ev.stopPropagation(); addAttribute(e.id, cols.attrs.length); }}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          )}
         </span>
       </div>
-      <div className="py-px min-h-[10px]">{pk.map(row)}</div>
-      <div className="border-t border-foreground/50 py-px min-h-[12px]">{rest.map(row)}</div>
-      <Handle type="source" position={Position.Right} className="!w-2.5 !h-2.5 !min-w-0 !rounded-full !bg-card !border-[1.5px] !border-primary opacity-0 group-hover:opacity-100" style={{ top: 12 }} title="Drag to another entity to relate" />
+      {full ? (
+        <>
+          <div className="py-px min-h-[10px]">{cols.pk.map((a) => <AttrRow key={a.id} a={a} entityId={e.id} keys={cols.km.get(a.id) ?? NO_KEYS} modelId={modelId} />)}</div>
+          <div className="border-t border-foreground/50 py-px min-h-[12px]">{shownRest.map((a) => <AttrRow key={a.id} a={a} entityId={e.id} keys={cols.km.get(a.id) ?? NO_KEYS} modelId={modelId} />)}</div>
+          {cols.capped && (
+            <button
+              className="nodrag w-full h-5 border-t border-foreground/30 font-mono text-[10px] text-muted-foreground hover:text-primary hover:bg-secondary/60"
+              onClick={(ev) => { ev.stopPropagation(); toggleExpanded(e.id); }}
+              data-testid={`button-node-more-${e.id}`}
+            >
+              {expanded ? "show less" : `+${hidden} more`}
+            </button>
+          )}
+        </>
+      ) : (
+        <div className="px-2.5 h-7 flex items-center gap-2 font-mono text-[13px] text-muted-foreground" data-testid={`node-count-${e.id}`}>
+          <span>{cols.attrs.length} col{cols.attrs.length === 1 ? "" : "s"}</span>
+          {cols.pk.length > 0 && <span className="text-primary">{cols.pk.length} PK</span>}
+        </div>
+      )}
     </div>
   );
 });
@@ -131,7 +221,7 @@ function endMarks(p: Pt, u: Pt, kind: "zero-or-more" | "one-or-more" | "zero-or-
   return { d, circle: null };
 }
 
-export function RelEdge({ id, source, target, data, selected }: EdgeProps<RelEdgeT>) {
+export const RelEdge = memo(function RelEdge({ id, source, target, data, selected }: EdgeProps<RelEdgeT>) {
   const sn = useInternalNode(source);
   const tn = useInternalNode(target);
   if (!sn || !tn || !data) return null;
@@ -162,47 +252,4 @@ export function RelEdge({ id, source, target, data, selected }: EdgeProps<RelEdg
       )}
     </g>
   );
-}
-
-/**
- * Auto layout. Dimensional models (any fact table among the tables shown) are drawn as stars, each fact in the
- * middle of its dimensions; other tables go below them. Everything else uses a left-to-right flow (dagre).
- */
-export function autoLayout(entities: Entity[], rels: Relationship[], sizes: Map<string, { w: number; h: number }>) {
-  const size = (id: number) => sizes.get(String(id)) ?? { w: NODE_W, h: 34 + (entities.find((e) => e.id === id)?.attributes.length ?? 0) * 19 };
-  const stars = starLayout(entities, rels, size);
-  // only when the stars hold most of the tables (an "all layers" medallion view is mostly bronze/silver)
-  if (stars && stars.pos.size >= entities.length / 2) {
-    const out = new Map<number, { x: number; y: number }>();
-    let bottom = 0;
-    for (const [id, p] of stars.pos) {
-      out.set(id, { x: Math.round(p.x + 20), y: Math.round(p.y + 20) });
-      bottom = Math.max(bottom, p.y + 20 + size(id).h);
-    }
-    if (stars.rest.length) {
-      const restIds = new Set(stars.rest);
-      const rest = flowLayout(entities.filter((e) => restIds.has(e.id)), rels.filter((r) => restIds.has(r.parentEntityId) && restIds.has(r.childEntityId)), sizes);
-      for (const [id, p] of rest) out.set(id, { x: p.x, y: Math.round(p.y + bottom + 120) });
-    }
-    return out;
-  }
-  return flowLayout(entities, rels, sizes);
-}
-
-function flowLayout(entities: Entity[], rels: Relationship[], sizes: Map<string, { w: number; h: number }>) {
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: "LR", nodesep: 36, ranksep: 90, marginx: 20, marginy: 20 });
-  g.setDefaultEdgeLabel(() => ({}));
-  entities.forEach((e) => {
-    const s = sizes.get(String(e.id)) ?? { w: NODE_W, h: 34 + e.attributes.length * 19 };
-    g.setNode(String(e.id), { width: s.w, height: s.h });
-  });
-  rels.forEach((r) => r.parentEntityId !== r.childEntityId && g.setEdge(String(r.parentEntityId), String(r.childEntityId)));
-  dagre.layout(g);
-  const out = new Map<number, { x: number; y: number }>();
-  entities.forEach((e) => {
-    const n = g.node(String(e.id));
-    if (n) out.set(e.id, { x: Math.round(n.x - n.width / 2), y: Math.round(n.y - n.height / 2) });
-  });
-  return out;
-}
+});

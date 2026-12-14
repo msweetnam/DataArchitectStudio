@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import {
   ReactFlow,
@@ -14,7 +14,7 @@ import {
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight } from "lucide-react";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2 } from "lucide-react";
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
@@ -39,7 +39,10 @@ import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveRe
 import type { Selection, WbCtx } from "@/components/wb/ctx";
 import { buildManualMarks, EMPTY_MARKS } from "@/components/wb/manual-marks";
 import { useDrift } from "@/components/wb/drift";
-import { EntityNode, RelEdge, autoLayout, NODE_W } from "@/components/wb/er";
+import { EntityNode, RelEdge, NODE_W, detailAt, fullHeight } from "@/components/wb/er";
+import { CanvasStoreContext, CanvasActionsContext, createCanvasStore } from "@/components/wb/canvas-store";
+import type { CanvasActions } from "@/components/wb/canvas-store";
+import { layoutAsync } from "@/components/wb/layout-runner";
 import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
 import { SelectionBar, CopyDialog } from "@/components/wb/selection";
@@ -56,6 +59,29 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 
 const nodeTypes = { entity: EntityNode };
+/** Above this many tables on the canvas the overview map starts hidden (it redraws every table on each move). */
+const MINIMAP_MAX = 250;
+const minimapNodeColor = () => "hsl(222 47% 13% / 0.55)";
+const minimapStyle = { width: 160, height: 100, background: "hsl(42 40% 98%)" };
+const connectionLineStyle = { stroke: "hsl(11 88% 50%)", strokeWidth: 1.5, strokeDasharray: "4 3" };
+const proOptions = { hideAttribution: true };
+// The side panels skip re-rendering while the canvas changes (dragging, zooming) unless their own inputs change.
+const ExplorerM = memo(Explorer);
+const PropertiesM = memo(Properties);
+const ArchitectPanelM = memo(ArchitectPanel);
+const BottomPanelM = memo(BottomPanel);
+
+/** Mark exactly these nodes selected; nodes whose selection does not change keep their identity (no redraw). */
+function withSelected<N extends { id: string; selected?: boolean }>(ns: N[], ids: Set<string>): N[] {
+  let changed = false;
+  const out = ns.map((n) => {
+    const want = ids.has(n.id);
+    if (!!n.selected === want) return n;
+    changed = true;
+    return { ...n, selected: want };
+  });
+  return changed ? out : ns;
+}
 const NO_DIAGRAMS: DiagramSummary[] = [];
 const edgeTypes = { rel: RelEdge };
 
@@ -139,6 +165,7 @@ function Workbench() {
   const deleteDiagram = useDeleteDiagram();
 
   const [selection, setSelection] = useState<Selection>(null);
+  const [canvas] = useState(() => createCanvasStore());
   type ConfirmState = { message: string; action: () => void; label?: string; alt?: { label: string; action: () => void } };
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [activeSubId, setActiveSubId] = useState<number | null>(null);
@@ -151,7 +178,11 @@ function Workbench() {
   const [architectBusy, setArchitectBusy] = useState(false);
 
   // reset when switching diagrams
-  useEffect(() => { setSelection(null); setActiveSubId(null); localPos.current.clear(); fitted.current = false; }, [diagramId]);
+  useEffect(() => {
+    setSelection(null); setActiveSubId(null); localPos.current.clear(); fitted.current = false;
+    canvas.set({ expanded: new Set() });
+    layoutRun.current = 0; setLayoutBusy(false);
+  }, [diagramId, canvas]);
 
   const entities = useMemo(() => d?.entities ?? [], [d]);
   const relationships = useMemo(() => d?.relationships ?? [], [d]);
@@ -170,11 +201,25 @@ function Workbench() {
   }, [medallion, status, layerSubs, diagramId]);
   const activeSubmodel = useMemo(() => submodels.find((x) => x.id === activeSubId) ?? null, [submodels, activeSubId]);
   const subId = activeSubmodel?.id ?? null;
+  const subIdRef = useRef(subId);
+  subIdRef.current = subId;
+  const layoutSeq = useRef(0);
   // The canvas shows either the whole diagram or one submodel, each with its own layout.
+  // tables placed at their submodel position keep their identity while neither table nor position changes
+  const subPlaced = useRef(new Map<number, { src: Entity; e: Entity }>());
   const visibleEntities = useMemo(() => {
-    if (!activeSubmodel) return entities;
+    if (!activeSubmodel) { subPlaced.current.clear(); return entities; }
     const pos = new Map(activeSubmodel.members.map((m) => [m.entityId, m]));
-    return entities.filter((e) => pos.has(e.id)).map((e) => ({ ...e, x: pos.get(e.id)!.x, y: pos.get(e.id)!.y }));
+    const next = new Map<number, { src: Entity; e: Entity }>();
+    const out = entities.filter((e) => pos.has(e.id)).map((e) => {
+      const p = pos.get(e.id)!;
+      const prev = subPlaced.current.get(e.id);
+      const placed = prev && prev.src === e && prev.e.x === p.x && prev.e.y === p.y ? prev.e : { ...e, x: p.x, y: p.y };
+      next.set(e.id, { src: e, e: placed });
+      return placed;
+    });
+    subPlaced.current = next;
+    return out;
   }, [entities, activeSubmodel]);
   const visibleRels = useMemo(() => {
     if (!activeSubmodel) return relationships;
@@ -200,15 +245,17 @@ function Workbench() {
   const [nodes, setNodes, onNodesChange] = useNodesState<EntityNodeT>([]);
   const fitted = useRef(false);
   useEffect(() => {
+    // After a refetch only tables that changed get a new node; the rest keep their node (and are not redrawn).
     setNodes((prev) => {
-      const sel = new Set(prev.filter((n) => n.selected).map((n) => n.id));
-      return visibleEntities.map((e) => ({
-        id: String(e.id),
-        type: "entity" as const,
-        position: localPos.current.get(e.id) ?? { x: e.x, y: e.y },
-        data: { entity: e },
-        selected: sel.has(String(e.id)),
-      }));
+      const byId = new Map(prev.map((n) => [n.id, n]));
+      return visibleEntities.map((e) => {
+        const id = String(e.id);
+        const old = byId.get(id);
+        const position = localPos.current.get(e.id) ?? { x: e.x, y: e.y };
+        if (old && old.data.entity === e && old.position.x === position.x && old.position.y === position.y) return old;
+        if (old) return { ...old, position, data: { entity: e } };
+        return { id, type: "entity" as const, position, data: { entity: e }, selected: false };
+      });
     });
     if (!fitted.current && visibleEntities.length) {
       fitted.current = true;
@@ -216,18 +263,24 @@ function Workbench() {
     }
   }, [visibleEntities, setNodes, rf]);
 
-  const edges: RelEdgeT[] = useMemo(
-    () =>
-      visibleRels.map((r) => ({
-        id: String(r.id),
-        type: "rel" as const,
-        source: String(r.parentEntityId),
-        target: String(r.childEntityId),
-        data: { rel: r },
-        selected: selection?.type === "relationship" && selection.id === r.id,
-      })),
-    [visibleRels, selection],
-  );
+  // Edges keep their identity unless their relationship or highlight changes, so a selection change redraws only
+  // the line that gains or loses the highlight.
+  const selectedRelId = selection?.type === "relationship" ? selection.id : null;
+  const edgeCache = useRef(new Map<number, RelEdgeT>());
+  const edges: RelEdgeT[] = useMemo(() => {
+    const next = new Map<number, RelEdgeT>();
+    const out = visibleRels.map((r) => {
+      const selected = selectedRelId === r.id;
+      const old = edgeCache.current.get(r.id);
+      const ed = old && old.data?.rel === r && !!old.selected === selected
+        ? old
+        : { id: String(r.id), type: "rel" as const, source: String(r.parentEntityId), target: String(r.childEntityId), data: { rel: r }, selected };
+      next.set(r.id, ed);
+      return ed;
+    });
+    edgeCache.current = next;
+    return out;
+  }, [visibleRels, selectedRelId]);
 
   // debounced layout save
   const pending = useRef(new Map<number, { x: number; y: number }>());
@@ -255,7 +308,7 @@ function Workbench() {
     fitted.current = false;
     setActiveSubId(id);
     setSelection(null);
-    setNodes((ns) => ns.map((x) => (x.selected ? { ...x, selected: false } : x)));
+    setNodes((ns) => withSelected(ns, new Set()));
   }, [flushLayout, setNodes]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flushLayout(); }, [flushLayout]);
 
@@ -286,25 +339,52 @@ function Workbench() {
     queuePositions(moved.map((n) => ({ id: Number(n.id), x: n.position.x, y: n.position.y })));
   }, [queuePositions, setNodes]);
 
+  // Auto layout runs off the page's main work (in a worker on large diagrams) and can't be started twice.
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const layoutRun = useRef(0);
   const runAutoLayout = useCallback(() => {
-    const sizes = new Map<string, { w: number; h: number }>();
-    rf.getNodes().forEach((n) => sizes.set(n.id, { w: n.measured?.width ?? NODE_W, h: n.measured?.height ?? 60 }));
-    const pos = autoLayout(visibleEntities, visibleRels, sizes);
-    setNodes((ns) => ns.map((n) => ({ ...n, position: pos.get(Number(n.id)) ?? n.position })));
-    queuePositions([...pos.entries()].map(([id, p]) => ({ id, ...p })));
-    setTimeout(() => rf.fitView({ padding: 0.12, duration: 300 }), 50);
-  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions]);
+    if (layoutRun.current) return;
+    const full = detailAt(rf.getZoom()) === "full";
+    const expanded = canvas.get().expanded;
+    const measured = new Map(rf.getNodes().map((n) => [Number(n.id), n.measured]));
+    // zoomed out, tables are drawn smaller than they are when read: lay out for their full size
+    const sizes: [number, { w: number; h: number }][] = visibleEntities.map((e) => {
+      const m = measured.get(e.id);
+      return [e.id, full && m?.width && m.height ? { w: m.width, h: m.height } : { w: NODE_W, h: fullHeight(e, expanded.has(e.id)) }];
+    });
+    const run = ++layoutSeq.current;
+    layoutRun.current = run;
+    setLayoutBusy(true);
+    const forSub = subId;
+    layoutAsync({
+      entities: visibleEntities.map((e) => ({ id: e.id, name: e.name, role: e.role })),
+      rels: visibleRels.map((r) => ({ parentEntityId: r.parentEntityId, childEntityId: r.childEntityId })),
+      sizes,
+    })
+      .then((result) => {
+        // the user switched diagram or submodel meanwhile: the result is for another canvas
+        if (layoutRun.current !== run || subIdRef.current !== forSub) return;
+        const pos = new Map(result);
+        setNodes((ns) => ns.map((n) => { const p = pos.get(Number(n.id)); return p && (p.x !== n.position.x || p.y !== n.position.y) ? { ...n, position: p } : n; }));
+        queuePositions(result.map(([id, p]) => ({ id, ...p })));
+        setTimeout(() => rf.fitView({ padding: 0.12, duration: 300 }), 50);
+      })
+      .catch((e) => toast({ title: "Layout failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" }))
+      .finally(() => {
+        if (layoutRun.current === run) { layoutRun.current = 0; setLayoutBusy(false); }
+      });
+  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, subId, toast]);
 
   const focusEntity = useCallback((id: number) => {
     const n = rf.getNode(String(id));
     if (!n) return;
     rf.setCenter(n.position.x + (n.measured?.width ?? NODE_W) / 2, n.position.y + (n.measured?.height ?? 80) / 2, { zoom: Math.max(rf.getZoom(), 0.9), duration: 300 });
-    setNodes((ns) => ns.map((x) => ({ ...x, selected: x.id === String(id) })));
+    setNodes((ns) => withSelected(ns, new Set([String(id)])));
   }, [rf, setNodes]);
 
   const select = useCallback((s: Selection) => {
     setSelection(s);
-    if (s?.type === "entity") setNodes((ns) => ns.map((x) => ({ ...x, selected: x.id === String(s.id) })));
+    if (s?.type === "entity") setNodes((ns) => withSelected(ns, new Set([String(s.id)])));
   }, [setNodes]);
 
   const addEntity = useCallback(() => {
@@ -329,12 +409,14 @@ function Workbench() {
     });
   }, [rf, selection, submodels, ops, setActiveSubmodel, toast]);
 
+  const undoMutate = useRef(undo.mutate);
+  undoMutate.current = undo.mutate;
   const doUndo = useCallback(() => {
-    undo.mutate({ diagramId }, {
+    undoMutate.current({ diagramId }, {
       onSuccess: () => { invalidate(); localPos.current.clear(); },
       onError: (e) => toast({ title: "Nothing to undo", description: (e as { data?: { error?: string } }).data?.error }),
     });
-  }, [undo, diagramId, invalidate, toast]);
+  }, [diagramId, invalidate, toast]);
 
   const confirm = useCallback((message: string, action: () => void) => setConfirmState({ message, action }), []);
 
@@ -367,8 +449,7 @@ function Workbench() {
   dropRef.current = dropOnSubmodel;
 
   const selectNodes = useCallback((ids: number[]) => {
-    const set = new Set(ids.map(String));
-    setNodes((ns) => ns.map((x) => ({ ...x, selected: set.has(x.id) })));
+    setNodes((ns) => withSelected(ns, new Set(ids.map(String))));
     setSelection(ids.length === 1 ? { type: "entity", id: ids[0]! } : null);
   }, [setNodes]);
   const [copyIds, setCopyIds] = useState<number[] | null>(null);
@@ -409,7 +490,7 @@ function Workbench() {
       else if (e.key === "l" || e.key === "L") k.runAutoLayout();
       else if (e.key === "f" || e.key === "F") k.rf.fitView({ padding: 0.12, duration: 250 });
       else if (e.key === "Delete" || e.key === "Backspace") k.deleteSelection();
-      else if (e.key === "Escape") { setSelection(null); k.rf.setNodes((ns) => ns.map((x) => (x.selected ? { ...x, selected: false } : x))); }
+      else if (e.key === "Escape") { setSelection(null); k.rf.setNodes((ns) => withSelected(ns, new Set())); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -440,9 +521,39 @@ function Workbench() {
     [nav, modelId, isPhysical],
   );
 
-  const selectedIds = useMemo(() => nodes.filter((n) => n.selected).map((n) => Number(n.id)), [nodes]);
-  const ctx: WbCtx = { deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare };
+  // same list (by content) while the selection does not change, e.g. while tables are dragged
+  const selectedKey = nodes.filter((n) => n.selected).map((n) => n.id).join(",");
+  const selectedIds = useMemo(() => (selectedKey ? selectedKey.split(",").map(Number) : []), [selectedKey]);
+  const ctx: WbCtx = useMemo(
+    () => ({ deleteSelected: deleteSelection, selectedIds, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare }),
+    [deleteSelection, selectedIds, selectNodes, dropOnSubmodel, dropHover, architectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, drift, openCompare],
+  );
   const selectedCount = selectedIds.length;
+
+  // The diagram's tables and columns read from the canvas store, so they redraw only when their own slice changes.
+  useLayoutEffect(() => {
+    canvas.set({ modelId, isPhysical, selection, findingsByEntity, findingsByAttr, manual, drift });
+  }, [canvas, modelId, isPhysical, selection, findingsByEntity, findingsByAttr, manual, drift]);
+  const canvasRefs = useRef({ select, ops, openCompare });
+  canvasRefs.current = { select, ops, openCompare };
+  const canvasActions = useMemo<CanvasActions>(() => ({
+    select: (s) => canvasRefs.current.select(s),
+    openCompare: (pd, eid) => canvasRefs.current.openCompare(pd, eid),
+    addAttribute: (entityId, count) => {
+      const phys = canvas.get().isPhysical;
+      canvasRefs.current.ops.createAttribute(entityId, { name: `new_column_${count + 1}`, dataType: phys ? "varchar(100)" : "String(100)", nullable: true, ordinal: count + 1 }, (id) => canvasRefs.current.select({ type: "attribute", id, entityId }));
+    },
+    toggleExpanded: (entityId) => {
+      const next = new Set(canvas.get().expanded);
+      if (next.has(entityId)) next.delete(entityId); else next.add(entityId);
+      canvas.set({ expanded: next });
+    },
+  }), [canvas]);
+
+  const bigCanvas = visibleEntities.length > MINIMAP_MAX;
+  const [mapChoice, setMapChoice] = useState<boolean | null>(null);
+  const showMap = mapChoice ?? !bigCanvas;
+  const onPaneClick = useCallback(() => setSelection(null), []);
 
   if (diagramQ.isLoading) {
     return <div className="h-full p-3 grid grid-cols-[220px_1fr_300px] gap-3"><Skeleton className="h-full" /><Skeleton className="h-full" /><Skeleton className="h-full" /></div>;
@@ -456,6 +567,8 @@ function Workbench() {
 
   return (
     <WorkbenchContext.Provider value={ctx}>
+     <CanvasStoreContext.Provider value={canvas}>
+     <CanvasActionsContext.Provider value={canvasActions}>
       <div className="h-full flex flex-col">
         {/* title + diagram tabs */}
         <div className="h-9 flex items-stretch border-b bg-card/70 shrink-0">
@@ -512,10 +625,15 @@ function Workbench() {
           <ToolBtn onClick={addEntity} title="New entity (N)" testId="button-add-entity" disabled={status !== "ready"}><Plus className="w-3.5 h-3.5" />{isPhysical ? "Table" : "Entity"}</ToolBtn>
           <ToolBtn onClick={() => setRelDialog(true)} title="New relationship (R) or drag from an entity's right edge" testId="button-add-relationship" disabled={entities.length < 1}><GitBranch className="w-3.5 h-3.5" />Relationship</ToolBtn>
           <span className="w-px h-4 bg-border mx-1" />
-          <ToolBtn onClick={runAutoLayout} title="Auto layout (L)" testId="button-auto-layout"><LayoutGrid className="w-3.5 h-3.5" />Layout</ToolBtn>
+          <ToolBtn onClick={runAutoLayout} title={layoutBusy ? "Laying out the diagram…" : "Auto layout (L)"} testId="button-auto-layout" disabled={layoutBusy}>
+            {layoutBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LayoutGrid className="w-3.5 h-3.5" />}{layoutBusy ? "Laying out…" : "Layout"}
+          </ToolBtn>
           <ToolBtn onClick={() => rf.fitView({ padding: 0.12, duration: 250 })} title="Fit (F)" testId="button-fit"><Maximize className="w-3.5 h-3.5" /></ToolBtn>
           <ToolBtn onClick={() => rf.zoomIn({ duration: 150 })} title="Zoom in" testId="button-zoom-in"><ZoomIn className="w-3.5 h-3.5" /></ToolBtn>
           <ToolBtn onClick={() => rf.zoomOut({ duration: 150 })} title="Zoom out" testId="button-zoom-out"><ZoomOut className="w-3.5 h-3.5" /></ToolBtn>
+          <ToolBtn onClick={() => setMapChoice(!showMap)} title={showMap ? "Hide the overview map" : bigCanvas ? "Show the overview map (hidden by default on large diagrams)" : "Show the overview map"} testId="button-toggle-minimap">
+            <MapIcon className={`w-3.5 h-3.5 ${showMap ? "text-primary" : ""}`} />
+          </ToolBtn>
           <span className="w-px h-4 bg-border mx-1" />
           <ToolBtn onClick={doUndo} title="Undo (Ctrl Z)" testId="button-undo" disabled={undo.isPending}><Undo2 className="w-3.5 h-3.5" />Undo</ToolBtn>
           {isPhysical && d.diagram.sourceDiagramId && (
@@ -537,7 +655,7 @@ function Workbench() {
         <div className="flex-1 min-h-0">
           <ResizablePanelGroup direction="horizontal" autoSaveId="da-wb-h">
             <ResizablePanel defaultSize={17} minSize={11} className="border-r">
-              <Explorer entities={entities} relationships={relationships} onAddEntity={addEntity} onNewSubmodel={newSubmodel} />
+              <ExplorerM entities={entities} relationships={relationships} onAddEntity={addEntity} onNewSubmodel={newSubmodel} />
             </ResizablePanel>
             <ResizableHandle />
             <ResizablePanel defaultSize={56} minSize={30}>
@@ -648,21 +766,21 @@ function Workbench() {
                           onNodeDragStop={onNodeDragStop}
                           onNodeClick={onNodeClick}
                           onEdgeClick={onEdgeClick}
-                          onPaneClick={() => setSelection(null)}
+                          onPaneClick={onPaneClick}
                           onConnectEnd={onConnectEnd}
                           connectionMode={ConnectionMode.Loose}
-                          connectionLineStyle={{ stroke: "hsl(11 88% 50%)", strokeWidth: 1.5, strokeDasharray: "4 3" }}
+                          connectionLineStyle={connectionLineStyle}
                           deleteKeyCode={null}
                           selectionKeyCode="Shift"
                           selectionMode={SelectionMode.Partial}
                           multiSelectionKeyCode={["Meta", "Control"]}
                           minZoom={0.1}
                           maxZoom={2.5}
-                          proOptions={{ hideAttribution: true }}
+                          proOptions={proOptions}
                           data-testid="canvas-diagram"
                         >
                           <Background variant={BackgroundVariant.Lines} gap={24} color="hsl(38 18% 88%)" />
-                          <MiniMap pannable zoomable nodeColor={() => "hsl(222 47% 13% / 0.55)"} maskColor="hsl(42 33% 95% / 0.7)" style={{ width: 160, height: 100, background: "hsl(42 40% 98%)" }} />
+                          {showMap && <MiniMap pannable zoomable nodeColor={minimapNodeColor} nodeBorderRadius={0} maskColor="hsl(42 33% 95% / 0.7)" style={minimapStyle} data-testid="minimap" />}
                         </ReactFlow>
                         {activeSubmodel && visibleEntities.length === 0 && entities.length > 0 && (
                           <div className="absolute inset-0 grid place-items-center pointer-events-none">
@@ -682,6 +800,11 @@ function Workbench() {
                           </div>
                         )}
                         {selectedCount > 1 && <SelectionBar ids={selectedIds} />}
+                        {layoutBusy && (
+                          <div className="absolute top-10 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-card border rounded-sm px-3 py-1.5 text-[12px] shadow-sm" data-testid="status-layout-busy">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />Laying out {visibleEntities.length} {isPhysical ? "tables" : "entities"}…
+                          </div>
+                        )}
                         <div className="absolute left-2 bottom-2 font-mono text-[9.5px] text-muted-foreground bg-card/80 border px-1.5 py-0.5 rounded-sm flex gap-2 pointer-events-none">
                           <span>solid identifying</span><span>dashed non-identifying</span><span>N nullable · NN not null</span>
                         </div>
@@ -691,7 +814,7 @@ function Workbench() {
                 </ResizablePanel>
                 <ResizableHandle />
                 <ResizablePanel defaultSize={30} minSize={8} className="border-t">
-                  <BottomPanel ready={status === "ready"} onUndo={doUndo} undoing={undo.isPending} medallion={medallion} entities={entities} />
+                  <BottomPanelM ready={status === "ready"} onUndo={doUndo} undoing={undo.isPending} medallion={medallion} entities={entities} />
                 </ResizablePanel>
               </ResizablePanelGroup>
             </ResizablePanel>
@@ -699,11 +822,11 @@ function Workbench() {
             <ResizablePanel defaultSize={27} minSize={18} className="border-l">
               <ResizablePanelGroup direction="vertical" autoSaveId="da-wb-r">
                 <ResizablePanel defaultSize={42} minSize={15}>
-                  <Properties entities={entities} relationships={relationships} />
+                  <PropertiesM entities={entities} relationships={relationships} />
                 </ResizablePanel>
                 <ResizableHandle />
                 <ResizablePanel defaultSize={58} minSize={20} className="border-t">
-                  <ArchitectPanel targetName={d.diagram.targetName ?? "Modeling"} entities={entities} reviewing={review.reviewing} onApplied={invalidate} />
+                  <ArchitectPanelM targetName={d.diagram.targetName ?? "Modeling"} entities={entities} reviewing={review.reviewing} onApplied={invalidate} />
                 </ResizablePanel>
               </ResizablePanelGroup>
             </ResizablePanel>
@@ -734,6 +857,8 @@ function Workbench() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+     </CanvasActionsContext.Provider>
+     </CanvasStoreContext.Provider>
     </WorkbenchContext.Provider>
   );
 }

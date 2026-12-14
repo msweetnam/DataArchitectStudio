@@ -3,7 +3,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftRight } from "lucide-react";
 import { getCompareDiagramQueryOptions, getCompareDiagramQueryKey } from "@workspace/api-client-react";
 import type { DiagramSummary, DiffItem } from "@workspace/api-client-react";
-import { useWb } from "./ctx";
+import { useCanvas, useCanvasActions, sameHits } from "./canvas-store";
 
 /** One physical diagram the current canvas is compared against. */
 export type DriftTarget = { physicalDiagramId: number; short: string; title: string };
@@ -104,10 +104,10 @@ function hitTitle(h: DriftHit, multi: boolean) {
 
 /** Marker in a table header: one chip per physical diagram with drift on this table. */
 export function EntityDriftMarker({ entityId }: { entityId: number }) {
-  const { drift, openCompare } = useWb();
-  const hits = drift.byEntity.get(entityId);
+  const { openCompare } = useCanvasActions();
+  const hits = useCanvas((s) => s.drift.byEntity.get(entityId), sameHits);
+  const multi = useCanvas((s) => s.drift.targets.length > 1);
   if (!hits?.length) return null;
-  const multi = drift.targets.length > 1;
   return (
     <>
       {hits.map((h) => (
@@ -131,10 +131,10 @@ export function EntityDriftMarker({ entityId }: { entityId: number }) {
 
 /** Small marker after a column name when that column has drift. */
 export function AttrDriftMarker({ attributeId }: { attributeId: number }) {
-  const { drift, openCompare } = useWb();
-  const hits = drift.byAttr.get(attributeId);
+  const { openCompare } = useCanvasActions();
+  const hits = useCanvas((s) => s.drift.byAttr.get(attributeId), sameHits);
+  const multi = useCanvas((s) => s.drift.targets.length > 1);
   if (!hits?.length) return null;
-  const multi = drift.targets.length > 1;
   return (
     <>
       {hits.map((h) => (
