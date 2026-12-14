@@ -2767,8 +2767,8 @@ components:
         update: { type: boolean, description: When a design exists, work in only what is new in the sources and demand }
         style:
           type: string
-          enum: [star, oltp]
-          description: Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style.
+          enum: [star, oltp, lakehouse, datalake]
+          description: Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style.
 
     PhysicalUpdateStart:
       type: object
@@ -2862,7 +2862,7 @@ components:
 
     DesignTable:
       type: object
-      required: [entityId, name, role, definition, grain, history, process, designed, sources, joins, filters, notes, serves, columns, assumptionIds, problems]
+      required: [entityId, name, role, definition, grain, history, process, zone, format, partitionBy, mergeKeys, schemaOnRead, consumers, designed, sources, joins, filters, notes, serves, columns, assumptionIds, problems]
       properties:
         entityId: { type: integer }
         name: { type: string }
@@ -2872,6 +2872,12 @@ components:
         history: { type: ["string", "null"] }
         process: { type: ["string", "null"] }
         subjectArea: { type: ["string", "null"], description: "OLTP designs: the subject area the entity belongs to" }
+        zone: { type: ["string", "null"], description: "Lakehouse (raw, cleaned, serving) and Data lake (raw, curated) designs: the table's zone or layer" }
+        format: { type: ["string", "null"], description: "Data lake designs: the dataset's file format" }
+        partitionBy: { type: ["string", "null"], description: "Lakehouse and Data lake designs: partition columns" }
+        mergeKeys: { type: ["string", "null"], description: "Lakehouse designs: the columns an upsert matches on" }
+        schemaOnRead: { type: ["string", "null"], description: "Data lake designs: how raw files are read and typed" }
+        consumers: { type: ["string", "null"], description: "Lakehouse serving tables: who reads them" }
         designed: { type: boolean }
         sources:
           type: array
@@ -2966,12 +2972,12 @@ components:
 
     DesignView:
       type: object
-      required: [modelId, diagramId, status, statusMessage, summary, designedAt, style, styleLabel, styles, subjectAreas, styleChecks, processes, tables, busMatrix, assumptions, coverage, problems, proposals, sourceTables, links, pending]
+      required: [modelId, diagramId, status, statusMessage, summary, designedAt, style, styleLabel, styles, subjectAreas, zones, styleChecks, processes, tables, busMatrix, assumptions, coverage, problems, proposals, sourceTables, links, pending]
       properties:
         modelId: { type: integer }
         style:
           type: string
-          enum: [star, oltp]
+          enum: [star, oltp, lakehouse, datalake]
           description: The design style of the logical model (star when nothing is designed yet)
         styleLabel: { type: string }
         styles:
@@ -2981,7 +2987,7 @@ components:
             type: object
             required: [id, label, description, architectId]
             properties:
-              id: { type: string, enum: [star, oltp] }
+              id: { type: string, enum: [star, oltp, lakehouse, datalake] }
               label: { type: string }
               description: { type: string }
               architectId: { type: string }
@@ -2993,6 +2999,17 @@ components:
             required: [name, entityIds]
             properties:
               name: { type: string }
+              entityIds: { type: array, items: { type: integer } }
+        zones:
+          type: array
+          description: Lakehouse and Data lake designs only (empty otherwise). Tables by zone in flow order (raw first); "none" lists tables without a zone.
+          items:
+            type: object
+            required: [id, label, definition, entityIds]
+            properties:
+              id: { type: string }
+              label: { type: string }
+              definition: { type: string }
               entityIds: { type: array, items: { type: integer } }
         styleChecks:
           type: array
@@ -3319,7 +3336,7 @@ components:
           description: Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
         designStyle:
           type: ["string", "null"]
-          description: Logical diagrams with a design only. The design style (star schema or OLTP).
+          description: Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).
         updatedAt: { type: string, format: date-time }
 
     Diagram:

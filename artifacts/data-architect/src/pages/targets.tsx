@@ -36,7 +36,7 @@ export default function Targets() {
         {logical.length > 0 && (
           <section>
             <h2 className="eyebrow mb-1">Logical model architects</h2>
-            <p className="text-[12px] text-muted-foreground mb-2">Design each model's logical model from its sources and demand, one architect per design style: the Kimball architect for star schemas, the OLTP architect for normalized models.</p>
+            <p className="text-[12px] text-muted-foreground mb-2">Design each model's logical model from its sources and demand, one architect per design style: the Kimball architect for star schemas, the OLTP architect for normalized models, the Lakehouse architect for layered lakehouses and the Data lake architect for raw and curated zones.</p>
             <div className="border-t">{logical.map((t) => <Row key={t.id} t={t} />)}</div>
           </section>
         )}

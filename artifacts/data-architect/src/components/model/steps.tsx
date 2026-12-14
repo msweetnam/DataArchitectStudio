@@ -15,7 +15,7 @@ import { Btn } from "@/components/shell";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { apiError } from "@/components/wb/ctx";
-import { StyleBadge, StylePicker, type DesignStyleId } from "./design-style";
+import { StyleBadge, StylePicker, styleArchitect, styleGuidanceExample, type DesignStyleId } from "./design-style";
 
 export const DESIGN_BUSY = ["designing", "revising", "proposing"];
 
@@ -95,7 +95,15 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
       });
   };
   const primary = () => (designed && hasTables ? run({ update: true }) : setDialog("generate"));
-  const architect = (id: string | undefined) => (id === "oltp" ? "OLTP architect" : "Kimball architect");
+  const architect = styleArchitect;
+  const lake = v.style === "lakehouse" || v.style === "datalake";
+  const designedAs: Record<string, string> = {
+    star: "Star schema design by the Kimball architect.",
+    oltp: "Normalized (OLTP) design by the OLTP architect.",
+    lakehouse: "Layered lakehouse design (raw, cleaned, serving) by the Lakehouse architect.",
+    datalake: "Data lake design (raw and curated zones) by the Data lake architect.",
+  };
+  const lakeIssues = v.styleChecks.filter((c) => c.severity !== "info").length;
 
   return (
     <Step
@@ -103,7 +111,7 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
       testid="step-logical"
       title={(<span className="flex items-center gap-2">Logical model {designed && <StyleBadge style={v.style} />}</span>)}
       done={designed && hasTables}
-      hint={designed ? `${oltp ? "Normalized (OLTP) design by the OLTP architect." : "Star schema design by the Kimball architect."} Update works in what is new in the sources and demand; each change is flagged for you to accept or undo.` : "Choose a design style: a star schema (facts, conformed dimensions and a bus matrix) or a normalized OLTP model, designed from every source and demand file."}
+      hint={designed ? `${designedAs[v.style] ?? designedAs.star} Update works in what is new in the sources and demand; each change is flagged for you to accept or undo.` : "Choose a design style: a star schema (facts, conformed dimensions and a bus matrix), a normalized OLTP model, a layered lakehouse or a data lake of raw and curated zones, designed from every source and demand file."}
       actions={
         <>
           {designed && hasTables && (
@@ -128,7 +136,14 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
             </span>
           ) : designed ? (
             <div className="flex flex-wrap items-baseline gap-5">
-              {oltp ? (
+              {lake ? (
+                <>
+                  {v.zones.filter((z) => z.id !== "none").map((z) => (
+                    <span key={z.id} data-testid={`count-zone-${z.id}`}><b className="font-mono">{z.entityIds.length}</b> {z.label.replace(/ zone$/, "").toLowerCase()}</span>
+                  ))}
+                  <span className={lakeIssues ? "text-[hsl(var(--amber))]" : "text-muted-foreground"}><b className="font-mono">{lakeIssues}</b> {v.style === "lakehouse" ? "layer" : "zone"} issues</span>
+                </>
+              ) : oltp ? (
                 <>
                   <span><b className="font-mono">{v.subjectAreas.length}</b> {v.subjectAreas.length === 1 ? "subject area" : "subject areas"}</span>
                   <span><b className="font-mono">{entities}</b> {entities === 1 ? "entity" : "entities"}</span>
@@ -182,7 +197,7 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
                 This replaces the {plural(v.tables.length, "table")} in the logical model (you can undo it in the diagram). Your locked manual changes are applied again afterwards. Physical models are not changed until you update them in step 3.
               </div>
             )}
-            <label className="block"><span className="eyebrow">Guidance for the architect · optional</span><Textarea className="mt-1 text-[12.5px]" rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder={chosen === "oltp" ? "e.g. customers can have several addresses; keep order status as a reference table" : "e.g. focus on sales and returns; keep customer history (SCD2)"} data-testid="input-design-instructions" /></label>
+            <label className="block"><span className="eyebrow">Guidance for the architect · optional</span><Textarea className="mt-1 text-[12.5px]" rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder={styleGuidanceExample(chosen)} data-testid="input-design-instructions" /></label>
             {error && <div className="text-destructive text-[12px]">{error}</div>}
           </div>
           <DialogFooter>

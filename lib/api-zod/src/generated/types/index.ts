@@ -104,6 +104,7 @@ export * from './designViewStyleChecksItemSeverity';
 export * from './designViewStylesItem';
 export * from './designViewStylesItemId';
 export * from './designViewSubjectAreasItem';
+export * from './designViewZonesItem';
 export * from './diagram';
 export * from './diagramSummary';
 export * from './diagramSummaryArchitecture';

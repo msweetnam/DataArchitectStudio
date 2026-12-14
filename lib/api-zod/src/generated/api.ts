@@ -103,7 +103,7 @@ export const CreateModelResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -143,7 +143,7 @@ export const GetModelResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -187,7 +187,7 @@ export const UpdateModelResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -233,7 +233,7 @@ export const CreatePhysicalDiagramResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -273,7 +273,7 @@ export const GetDiagramResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).'),
   "updatedAt": zod.coerce.date()
 }),
   "views": zod.array(zod.object({
@@ -396,7 +396,7 @@ export const UpdateDiagramResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -1486,7 +1486,7 @@ export const CancelConversionResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
-  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -3019,10 +3019,10 @@ export const GetDesignParams = zod.object({
 
 export const GetDesignResponse = zod.object({
   "modelId": zod.int(),
-  "style": zod.enum(['star', 'oltp']).describe('The design style of the logical model (star when nothing is designed yet)'),
+  "style": zod.enum(['star', 'oltp', 'lakehouse', 'datalake']).describe('The design style of the logical model (star when nothing is designed yet)'),
   "styleLabel": zod.string(),
   "styles": zod.array(zod.object({
-  "id": zod.enum(['star', 'oltp']),
+  "id": zod.enum(['star', 'oltp', 'lakehouse', 'datalake']),
   "label": zod.string(),
   "description": zod.string(),
   "architectId": zod.string()
@@ -3031,6 +3031,12 @@ export const GetDesignResponse = zod.object({
   "name": zod.string(),
   "entityIds": zod.array(zod.int())
 })).describe('OLTP designs only (empty for star schema). Entities grouped by subject area.'),
+  "zones": zod.array(zod.object({
+  "id": zod.string(),
+  "label": zod.string(),
+  "definition": zod.string(),
+  "entityIds": zod.array(zod.int())
+})).describe('Lakehouse and Data lake designs only (empty otherwise). Tables by zone in flow order (raw first); "none" lists tables without a zone.'),
   "styleChecks": zod.array(zod.object({
   "entityId": zod.int().nullable(),
   "attributeId": zod.int().nullable(),
@@ -3064,6 +3070,12 @@ export const GetDesignResponse = zod.object({
   "history": zod.string().nullable(),
   "process": zod.string().nullable(),
   "subjectArea": zod.string().nullish().describe('OLTP designs: the subject area the entity belongs to'),
+  "zone": zod.string().nullable().describe('Lakehouse (raw, cleaned, serving) and Data lake (raw, curated) designs: the table\'s zone or layer'),
+  "format": zod.string().nullable().describe('Data lake designs: the dataset\'s file format'),
+  "partitionBy": zod.string().nullable().describe('Lakehouse and Data lake designs: partition columns'),
+  "mergeKeys": zod.string().nullable().describe('Lakehouse designs: the columns an upsert matches on'),
+  "schemaOnRead": zod.string().nullable().describe('Data lake designs: how raw files are read and typed'),
+  "consumers": zod.string().nullable().describe('Lakehouse serving tables: who reads them'),
   "designed": zod.boolean(),
   "sources": zod.array(zod.object({
   "tableId": zod.int(),
@@ -3245,15 +3257,15 @@ export const StartDesignBody = zod.object({
   "instructions": zod.string().optional(),
   "replace": zod.boolean().optional().describe('Redesign from scratch'),
   "update": zod.boolean().optional().describe('When a design exists'),
-  "style": zod.enum(['star', 'oltp']).optional().describe('Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style.')
+  "style": zod.enum(['star', 'oltp', 'lakehouse', 'datalake']).optional().describe('Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style.')
 })
 
 export const StartDesignResponse = zod.object({
   "modelId": zod.int(),
-  "style": zod.enum(['star', 'oltp']).describe('The design style of the logical model (star when nothing is designed yet)'),
+  "style": zod.enum(['star', 'oltp', 'lakehouse', 'datalake']).describe('The design style of the logical model (star when nothing is designed yet)'),
   "styleLabel": zod.string(),
   "styles": zod.array(zod.object({
-  "id": zod.enum(['star', 'oltp']),
+  "id": zod.enum(['star', 'oltp', 'lakehouse', 'datalake']),
   "label": zod.string(),
   "description": zod.string(),
   "architectId": zod.string()
@@ -3262,6 +3274,12 @@ export const StartDesignResponse = zod.object({
   "name": zod.string(),
   "entityIds": zod.array(zod.int())
 })).describe('OLTP designs only (empty for star schema). Entities grouped by subject area.'),
+  "zones": zod.array(zod.object({
+  "id": zod.string(),
+  "label": zod.string(),
+  "definition": zod.string(),
+  "entityIds": zod.array(zod.int())
+})).describe('Lakehouse and Data lake designs only (empty otherwise). Tables by zone in flow order (raw first); "none" lists tables without a zone.'),
   "styleChecks": zod.array(zod.object({
   "entityId": zod.int().nullable(),
   "attributeId": zod.int().nullable(),
@@ -3295,6 +3313,12 @@ export const StartDesignResponse = zod.object({
   "history": zod.string().nullable(),
   "process": zod.string().nullable(),
   "subjectArea": zod.string().nullish().describe('OLTP designs: the subject area the entity belongs to'),
+  "zone": zod.string().nullable().describe('Lakehouse (raw, cleaned, serving) and Data lake (raw, curated) designs: the table\'s zone or layer'),
+  "format": zod.string().nullable().describe('Data lake designs: the dataset\'s file format'),
+  "partitionBy": zod.string().nullable().describe('Lakehouse and Data lake designs: partition columns'),
+  "mergeKeys": zod.string().nullable().describe('Lakehouse designs: the columns an upsert matches on'),
+  "schemaOnRead": zod.string().nullable().describe('Data lake designs: how raw files are read and typed'),
+  "consumers": zod.string().nullable().describe('Lakehouse serving tables: who reads them'),
   "designed": zod.boolean(),
   "sources": zod.array(zod.object({
   "tableId": zod.int(),
@@ -3471,10 +3495,10 @@ export const CancelDesignParams = zod.object({
 
 export const CancelDesignResponse = zod.object({
   "modelId": zod.int(),
-  "style": zod.enum(['star', 'oltp']).describe('The design style of the logical model (star when nothing is designed yet)'),
+  "style": zod.enum(['star', 'oltp', 'lakehouse', 'datalake']).describe('The design style of the logical model (star when nothing is designed yet)'),
   "styleLabel": zod.string(),
   "styles": zod.array(zod.object({
-  "id": zod.enum(['star', 'oltp']),
+  "id": zod.enum(['star', 'oltp', 'lakehouse', 'datalake']),
   "label": zod.string(),
   "description": zod.string(),
   "architectId": zod.string()
@@ -3483,6 +3507,12 @@ export const CancelDesignResponse = zod.object({
   "name": zod.string(),
   "entityIds": zod.array(zod.int())
 })).describe('OLTP designs only (empty for star schema). Entities grouped by subject area.'),
+  "zones": zod.array(zod.object({
+  "id": zod.string(),
+  "label": zod.string(),
+  "definition": zod.string(),
+  "entityIds": zod.array(zod.int())
+})).describe('Lakehouse and Data lake designs only (empty otherwise). Tables by zone in flow order (raw first); "none" lists tables without a zone.'),
   "styleChecks": zod.array(zod.object({
   "entityId": zod.int().nullable(),
   "attributeId": zod.int().nullable(),
@@ -3516,6 +3546,12 @@ export const CancelDesignResponse = zod.object({
   "history": zod.string().nullable(),
   "process": zod.string().nullable(),
   "subjectArea": zod.string().nullish().describe('OLTP designs: the subject area the entity belongs to'),
+  "zone": zod.string().nullable().describe('Lakehouse (raw, cleaned, serving) and Data lake (raw, curated) designs: the table\'s zone or layer'),
+  "format": zod.string().nullable().describe('Data lake designs: the dataset\'s file format'),
+  "partitionBy": zod.string().nullable().describe('Lakehouse and Data lake designs: partition columns'),
+  "mergeKeys": zod.string().nullable().describe('Lakehouse designs: the columns an upsert matches on'),
+  "schemaOnRead": zod.string().nullable().describe('Data lake designs: how raw files are read and typed'),
+  "consumers": zod.string().nullable().describe('Lakehouse serving tables: who reads them'),
   "designed": zod.boolean(),
   "sources": zod.array(zod.object({
   "tableId": zod.int(),

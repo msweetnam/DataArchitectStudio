@@ -20,6 +20,7 @@ import { loadDesignInputs, readable, linkText, Resolver, fieldLabel, designTable
 import { computeProblems, joinProblem, joinText, syncLineageFindings, logicalDiagramOf } from "./problems";
 import { DesignError } from "./errors";
 import { DESIGN_STYLES, styleDef } from "./styles";
+import { normalizeZone, zonesOf } from "./zones";
 import { styleIssues } from "../lintStyles";
 
 type Inputs = Awaited<ReturnType<typeof loadDesignInputs>>;
@@ -59,6 +60,12 @@ export async function getDesign(modelId: number) {
       history: o.history ?? null,
       process: o.process ?? null,
       subjectArea: o.subjectArea ?? null,
+      zone: normalizeZone(row?.style, o.zone),
+      format: o.format?.trim() || null,
+      partitionBy: o.partitionBy?.trim() || null,
+      mergeKeys: o.mergeKeys?.trim() || null,
+      schemaOnRead: o.schemaOnRead?.trim() || null,
+      consumers: o.consumers?.trim() || null,
       designed: !!l,
       sources: (l?.sourceTableIds ?? []).map((tid) => {
         const t = inp.idx.tables.get(tid);
@@ -124,7 +131,7 @@ export async function getDesign(modelId: number) {
 
   // OLTP: entities grouped by subject area, and the normalization checks of the style
   const areas = new Map<string, number[]>();
-  if (!star) {
+  if (style.id === "oltp") {
     for (const e of entities) {
       const a = stringOptions(e.options).subjectArea?.trim() || "Unassigned";
       areas.set(a, [...(areas.get(a) ?? []), e.id]);
@@ -133,6 +140,14 @@ export async function getDesign(modelId: number) {
   const subjectAreas = [...areas.entries()]
     .map(([name, ids]) => ({ name, entityIds: ids }))
     .sort((a, b) => (a.name === "Unassigned" ? 1 : b.name === "Unassigned" ? -1 : a.name.localeCompare(b.name)));
+  // Lakehouse and Data lake: tables by zone (raw → curated, or raw → cleaned → serving), in flow order
+  const zoneDefs = zonesOf(style.id);
+  const zones = zoneDefs.length
+    ? [
+        ...zoneDefs.map((z) => ({ id: z.id, label: z.label, definition: z.definition, entityIds: tables.filter((t) => t.zone === z.id).map((t) => t.entityId) })),
+        { id: "none", label: "No zone stated", definition: "Tables that do not say which zone they belong to.", entityIds: tables.filter((t) => !t.zone).map((t) => t.entityId) },
+      ].filter((z) => z.id !== "none" || z.entityIds.length)
+    : [];
   const styleChecks = g && row?.designedAt ? styleIssues(g, style.id) : [];
 
   const sourceTables = designTables(inp.idx).map((t) => ({ tableId: t.id, name: t.name, fileName: t.file.fileName, fields: designFieldsOf(inp.idx, t.id).map((f) => ({ fieldId: f.id, name: f.name })) }));
@@ -155,6 +170,7 @@ export async function getDesign(modelId: number) {
     styleLabel: style.label,
     styles: DESIGN_STYLES.map((x) => ({ id: x.id, label: x.label, description: x.description, architectId: x.architectId })),
     subjectAreas,
+    zones,
     styleChecks: styleChecks.map((i) => ({ entityId: i.entityId, attributeId: i.attributeId, severity: i.severity, ruleId: i.ruleId, message: i.message, suggestion: i.suggestion })),
     processes: processes.map((p) => ({ ...p, factEntityId: entities.find((e) => e.name.toLowerCase() === p.factTable.toLowerCase())?.id ?? null })),
     tables,

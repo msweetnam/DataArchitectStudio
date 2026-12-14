@@ -655,7 +655,7 @@ export interface HealthStatus {
 }
 
 /**
- * Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style.
+ * Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style.
  */
 export type DesignStartStyle = typeof DesignStartStyle[keyof typeof DesignStartStyle];
 
@@ -663,6 +663,8 @@ export type DesignStartStyle = typeof DesignStartStyle[keyof typeof DesignStartS
 export const DesignStartStyle = {
   star: 'star',
   oltp: 'oltp',
+  lakehouse: 'lakehouse',
+  datalake: 'datalake',
 } as const;
 
 export interface DesignStart {
@@ -671,7 +673,7 @@ export interface DesignStart {
   replace?: boolean;
   /** When a design exists */
   update?: boolean;
-  /** Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style. */
+  /** Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style. */
   style?: DesignStartStyle;
 }
 
@@ -803,6 +805,36 @@ export interface DesignTable {
      * @nullable
      */
   subjectArea?: string | null;
+  /**
+     * Lakehouse (raw, cleaned, serving) and Data lake (raw, curated) designs: the table's zone or layer
+     * @nullable
+     */
+  zone: string | null;
+  /**
+     * Data lake designs: the dataset's file format
+     * @nullable
+     */
+  format: string | null;
+  /**
+     * Lakehouse and Data lake designs: partition columns
+     * @nullable
+     */
+  partitionBy: string | null;
+  /**
+     * Lakehouse designs: the columns an upsert matches on
+     * @nullable
+     */
+  mergeKeys: string | null;
+  /**
+     * Data lake designs: how raw files are read and typed
+     * @nullable
+     */
+  schemaOnRead: string | null;
+  /**
+     * Lakehouse serving tables: who reads them
+     * @nullable
+     */
+  consumers: string | null;
   designed: boolean;
   sources: DesignTableSourcesItem[];
   joins: DesignTableJoinsItem[];
@@ -855,6 +887,8 @@ export type DesignViewStyle = typeof DesignViewStyle[keyof typeof DesignViewStyl
 export const DesignViewStyle = {
   star: 'star',
   oltp: 'oltp',
+  lakehouse: 'lakehouse',
+  datalake: 'datalake',
 } as const;
 
 export type DesignViewStylesItemId = typeof DesignViewStylesItemId[keyof typeof DesignViewStylesItemId];
@@ -863,6 +897,8 @@ export type DesignViewStylesItemId = typeof DesignViewStylesItemId[keyof typeof 
 export const DesignViewStylesItemId = {
   star: 'star',
   oltp: 'oltp',
+  lakehouse: 'lakehouse',
+  datalake: 'datalake',
 } as const;
 
 export type DesignViewStylesItem = {
@@ -874,6 +910,13 @@ export type DesignViewStylesItem = {
 
 export type DesignViewSubjectAreasItem = {
   name: string;
+  entityIds: number[];
+};
+
+export type DesignViewZonesItem = {
+  id: string;
+  label: string;
+  definition: string;
   entityIds: number[];
 };
 
@@ -1072,6 +1115,8 @@ export interface DesignView {
   styles: DesignViewStylesItem[];
   /** OLTP designs only (empty for star schema). Entities grouped by subject area. */
   subjectAreas: DesignViewSubjectAreasItem[];
+  /** Lakehouse and Data lake designs only (empty otherwise). Tables by zone in flow order (raw first); "none" lists tables without a zone. */
+  zones: DesignViewZonesItem[];
   /** The design style's own checks (star schema checks, or normalization issues for OLTP) */
   styleChecks: DesignViewStyleChecksItem[];
   /** Source fields and demand items added since the design that it does not yet cover (0 before a design exists) */
@@ -1222,7 +1267,7 @@ export interface DiagramSummary {
      */
   outOfSyncCount?: number | null;
   /**
-     * Logical diagrams with a design only. The design style (star schema or OLTP).
+     * Logical diagrams with a design only. The design style (star, oltp, lakehouse or datalake).
      * @nullable
      */
   designStyle?: string | null;

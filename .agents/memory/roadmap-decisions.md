@@ -10,3 +10,6 @@ description: User-stated rules for views and logical design styles, given while 
 **How to apply:** any work on views or design styles.
 - Design style is stored per model design and only changes on generate/redesign (an update keeps it). Each style plugs in via one registry entry (architect pack id, task, result format, roles, revise spec) plus its own lint checks; Star schema prompts and job fingerprints must stay byte-identical so earlier finished steps are reused.
   **Why:** the task required Star schema to behave exactly as before while new styles are added one by one.
+- Lake styles (Lakehouse, Data lake) keep their zone/layer in the table option `zone` (raw|cleaned|serving, raw|curated), never `layer`, and use the existing role enum (raw = staging). Style-specific design-result fields are copied into options through the style's `optionFields` list.
+  **Why:** `layer` is the medallion bronze/silver/gold option on physical tables; reusing it would confuse conversion. Adding roles would ripple through the API, UI and architect prompts.
+  **How to apply:** the Time series / Document / Key-value styles should follow the same pattern.

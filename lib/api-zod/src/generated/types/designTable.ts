@@ -27,6 +27,36 @@ export interface DesignTable {
      * @nullable
      */
   subjectArea?: string | null;
+  /**
+     * Lakehouse (raw, cleaned, serving) and Data lake (raw, curated) designs: the table's zone or layer
+     * @nullable
+     */
+  zone: string | null;
+  /**
+     * Data lake designs: the dataset's file format
+     * @nullable
+     */
+  format: string | null;
+  /**
+     * Lakehouse and Data lake designs: partition columns
+     * @nullable
+     */
+  partitionBy: string | null;
+  /**
+     * Lakehouse designs: the columns an upsert matches on
+     * @nullable
+     */
+  mergeKeys: string | null;
+  /**
+     * Data lake designs: how raw files are read and typed
+     * @nullable
+     */
+  schemaOnRead: string | null;
+  /**
+     * Lakehouse serving tables: who reads them
+     * @nullable
+     */
+  consumers: string | null;
   designed: boolean;
   sources: DesignTableSourcesItem[];
   joins: DesignTableJoinsItem[];

@@ -126,7 +126,73 @@ function OltpOverview({ v, onTable }: { v: DesignView; onTable: (id: number) => 
   );
 }
 
+/** Lakehouse and Data lake: tables by zone (raw → curated, or raw → cleaned → serving) and the style's checks. */
+function ZonesOverview({ v, onTable }: { v: DesignView; onTable: (id: number) => void }) {
+  const byId = new Map(v.tables.map((t) => [t.entityId, t]));
+  const issues = [...v.styleChecks].sort((a, b) => ["critical", "warning", "info"].indexOf(a.severity) - ["critical", "warning", "info"].indexOf(b.severity));
+  const word = v.style === "lakehouse" ? "Layers" : "Zones";
+  const cols = v.zones.length >= 3 ? "md:grid-cols-3" : "md:grid-cols-2";
+  return (
+    <>
+      <section>
+        <h2 className="eyebrow mb-2">{word}</h2>
+        <div className={`grid gap-2 ${cols}`} data-testid="list-zones">
+          {v.zones.map((z) => (
+            <div key={z.id} className={`border bg-card rounded-sm p-3 text-[12.5px] ${z.id === "none" ? "border-[hsl(var(--amber))]/50" : ""}`} data-testid={`zone-${z.id}`}>
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="font-medium">{z.label}</div>
+                <div className="font-mono text-[10.5px] text-muted-foreground">{z.entityIds.length} {z.entityIds.length === 1 ? "table" : "tables"}</div>
+              </div>
+              <div className="text-[11.5px] text-muted-foreground mt-0.5">{z.definition}</div>
+              <div className="mt-2 space-y-1.5">
+                {z.entityIds.map((id) => {
+                  const t = byId.get(id);
+                  if (!t) return null;
+                  const meta = [t.format, t.mergeKeys && `merge on ${t.mergeKeys}`, t.partitionBy && `partitioned by ${t.partitionBy}`, t.history && t.history !== "none" && `history ${t.history}`].filter(Boolean).join(" · ");
+                  return (
+                    <div key={id}>
+                      <button onClick={() => onTable(id)} className="font-mono text-[11.5px] text-primary hover:underline text-left" title={t.definition}>{t.name}</button>
+                      {meta && <div className="text-[10.5px] text-muted-foreground font-mono">{meta}</div>}
+                      {t.consumers && <div className="text-[10.5px] text-muted-foreground">For {t.consumers}</div>}
+                    </div>
+                  );
+                })}
+                {!z.entityIds.length && <div className="text-[11.5px] text-muted-foreground">No tables.</div>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+      <section>
+        <h2 className="eyebrow mb-2">{v.style === "lakehouse" ? "Lakehouse checks" : "Data lake checks"}</h2>
+        {!issues.length ? (
+          <div className="text-muted-foreground text-[12.5px] flex items-center gap-1.5" data-testid="text-no-zone-issues"><Check className="w-3.5 h-3.5 text-[hsl(var(--teal))]" />No issues found.</div>
+        ) : (
+          <div className="border bg-card rounded-sm divide-y" data-testid="list-zone-issues">
+            {issues.map((i, n) => (
+              <div key={n} className="px-3 py-2 text-[12.5px] flex gap-2">
+                <AlertTriangle className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${i.severity === "info" ? "text-muted-foreground" : i.severity === "critical" ? "text-destructive" : "text-[hsl(var(--amber))]"}`} />
+                <div className="min-w-0">
+                  <div>{i.entityId ? <button onClick={() => onTable(i.entityId!)} className="hover:text-primary text-left">{i.message}</button> : i.message}</div>
+                  {i.suggestion && <div className="text-[11.5px] text-muted-foreground">{i.suggestion}</div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
 function Overview({ v, onTable }: { v: DesignView; onTable: (id: number) => void }) {
+  if (v.style === "lakehouse" || v.style === "datalake")
+    return (
+      <div className="p-6 space-y-6 max-w-[1100px]">
+        {v.summary && <div className="border bg-card rounded-sm p-4 text-[13px] leading-relaxed" data-testid="text-design-summary"><Markdown text={v.summary} /></div>}
+        <ZonesOverview v={v} onTable={onTable} />
+      </div>
+    );
   if (v.style === "oltp")
     return (
       <div className="p-6 space-y-6 max-w-[1100px]">
@@ -179,6 +245,9 @@ function Tables({ v, open, setOpen }: { v: DesignView; open: number | null; setO
             {t.grain && <span className="text-[11.5px] text-muted-foreground truncate">· {t.grain}</span>}
             {t.history && <span className="text-[11px] text-muted-foreground">· {t.history}</span>}
             {t.subjectArea && <span className="text-[11px] text-muted-foreground">· {t.subjectArea}</span>}
+            {t.zone && <span className="font-mono text-[10px] uppercase border rounded-sm px-1 text-[hsl(var(--amber))] border-[hsl(var(--amber))]/40">{t.zone}</span>}
+            {t.format && <span className="text-[11px] text-muted-foreground">· {t.format}</span>}
+            {t.partitionBy && <span className="text-[11px] text-muted-foreground">· by {t.partitionBy}</span>}
             {t.problems.length > 0 && <span className="ml-auto text-destructive text-[11.5px] flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{t.problems.length}</span>}
           </div>
           <div className="text-[11.5px] text-muted-foreground mt-0.5">
@@ -205,6 +274,16 @@ function TablePanel({ v, t, onClose }: { v: DesignView; t: DesignTable; onClose:
       {t.definition && <p>{t.definition}</p>}
       {t.subjectArea && <div className="text-[12px]">Subject area: {t.subjectArea}</div>}
       {(t.grain || t.history) && <div className="text-[12px]">{t.grain && <div>Grain: {t.grain}</div>}{t.history && <div>History: {t.history}</div>}</div>}
+      {(t.zone || t.format || t.partitionBy || t.mergeKeys || t.consumers) && (
+        <div className="text-[12px]" data-testid="text-table-zone">
+          {t.zone && <div>{v.style === "lakehouse" ? "Layer" : "Zone"}: {t.zone}</div>}
+          {t.format && <div>Format: {t.format}</div>}
+          {t.mergeKeys && <div>Merge keys: <span className="font-mono">{t.mergeKeys}</span></div>}
+          {t.partitionBy && <div>Partitioned by: <span className="font-mono">{t.partitionBy}</span></div>}
+          {t.consumers && <div>Consumers: {t.consumers}</div>}
+        </div>
+      )}
+      {t.schemaOnRead && <div className="text-[12px]"><div className="eyebrow mb-0.5">Schema on read</div>{t.schemaOnRead}</div>}
       {t.problems.length > 0 && (
         <div className="space-y-1">{t.problems.map((p, i) => <div key={i} className="flex gap-1.5 text-destructive"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{p}</div>)}</div>
       )}
@@ -589,7 +668,7 @@ export default function DesignPage() {
           <div className="max-w-[720px] border bg-card rounded-sm p-5 space-y-3">
             <h2 className="font-semibold text-[16px] flex items-center gap-2"><Sparkles className="w-4 h-4 text-primary" /> Generate the logical model</h2>
             <p className="text-[12.5px] text-muted-foreground">
-              The architect reads every source and every demand file together and designs the target in the style you choose: a star schema (business processes, facts with their grain, shared conformed dimensions and a bus matrix) or a normalized OLTP model (subject areas, entities with natural and surrogate keys, reference tables and associations). Each table and column records where it comes from; each demand item is served or listed as left out. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.
+              The architect reads every source and every demand file together and designs the target in the style you choose: a star schema (business processes, facts with their grain, shared conformed dimensions and a bus matrix) a normalized OLTP model (subject areas, entities with natural and surrogate keys, reference tables and associations), a layered lakehouse (raw, cleaned and serving tables with merge keys, partitioning and history) or a data lake (raw datasets landed as-is and curated datasets, with formats and partitioning). Each table and column records where it comes from; each demand item is served or listed as left out. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.
             </p>
             <StylePicker styles={v.styles} value={style ?? v.style} onChange={setStyle} />
             <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={3} placeholder="Anything the architect should know (optional)" className="w-full border rounded-sm px-2 py-1.5 text-[12.5px] bg-card" data-testid="input-design-instructions" />

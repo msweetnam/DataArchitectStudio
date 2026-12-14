@@ -3,6 +3,14 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.17.0 — 2026-12-14
+- Two new design styles for the logical model, each with its own architect (persona, naming conventions and practices editable under Architects):
+  - Lakehouse: a raw layer that lands each source table as-is, a cleaned layer of conformed entities with their merge keys, partitioning and history (none, SCD2 or append), and a serving layer modeled for its consumers from the demand (star schemas or consumer-shaped tables).
+  - Data lake: a raw zone of file-oriented datasets landed exactly as the sources send them, with file formats, load-date partitioning and schema-on-read notes, and a curated zone of typed, partitioned datasets for the demand.
+- Lineage, assumptions, automatic updates and the logical chat work as for the other styles. Bronze, silver and gold names are read as the matching zone.
+- The design page overview shows the layers or zones with each table's format, merge keys, partitioning, history and consumers, plus the style's own checks: tables without a zone, raw tables that are reshaped or keyed, partition or merge-key columns that do not exist, partitioning by a key, missing formats or schema-on-read notes, cleaned tables without merge keys or history, SCD2 tables without effective dates and serving tables that serve no one. The checks also appear as findings on the logical diagram.
+- Physical conversion implements both styles as designed, keeping partitioning and merge keys; in a medallion, raw becomes bronze, cleaned or curated silver, and serving gold.
+
 ## 1.16.0 — 2026-12-14
 - Amazon Athena and Amazon EMR are new platforms for "Generate physical model" (tables on S3, registered in the AWS Glue Data Catalog), each with its own architect and an editable knowledge pack in Settings: naming, type mappings, table formats (Iceberg, Parquet, ORC), partitioning, S3 locations, keys that are not enforced, file sizes and maintenance, plus the Kimball implementation practices. Both offer the bronze/silver/gold medallion option like OneLake, and their architects convert, chat, review and work with Compare like the other platforms.
 - Athena DDL output: CREATE DATABASE for each Glue database, Iceberg tables (CREATE TABLE ... 'table_type' = 'ICEBERG' with partition transforms such as day(col) or bucket(16, col)) and CREATE EXTERNAL TABLE for Parquet and ORC (partition columns in PARTITIONED BY, with a reminder to register partitions), S3 locations, compression and column comments.

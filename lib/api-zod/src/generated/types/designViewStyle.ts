@@ -15,4 +15,6 @@ export type DesignViewStyle = typeof DesignViewStyle[keyof typeof DesignViewStyl
 export const DesignViewStyle = {
   star: 'star',
   oltp: 'oltp',
+  lakehouse: 'lakehouse',
+  datalake: 'datalake',
 } as const;

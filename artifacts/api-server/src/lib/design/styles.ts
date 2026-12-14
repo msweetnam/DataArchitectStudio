@@ -1,13 +1,13 @@
 /**
  * Logical design styles. Each style has its own logical architect (a knowledge pack editable in Settings), its own
  * design task, result format, table roles and review rules. Star schema (Kimball) is the default and the original
- * behavior; later styles plug in here.
+ * behavior. Lakehouse and Data lake add zones (options.zone) with merge keys, partitioning, formats and history.
  */
 import { eq } from "drizzle-orm";
 import { db, designsTable } from "@workspace/db";
 import { DATA_RULE } from "./context";
 
-export type DesignStyleId = "star" | "oltp";
+export type DesignStyleId = "star" | "oltp" | "lakehouse" | "datalake";
 
 export type DesignStyleDef = {
   id: DesignStyleId;
@@ -35,6 +35,12 @@ export type DesignStyleDef = {
   optionsExample: string;
   /** Short chat persona line for the logical diagram. */
   chatTask: string;
+  /** Table fields of a design result (snake_case) copied into the table's options (camelCase), in this order. */
+  optionFields: [string, string][];
+  /** Extra revision operations for this style (one line each, starting with "- "). */
+  reviseOps?: string;
+  /** A sentence appended to the revision rules. */
+  reviseNote?: string;
 };
 
 const TYPES = "Use platform-neutral logical types: Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID.";
@@ -80,6 +86,7 @@ ${LINEAGE_RULES.split("\n").slice(1).join("\n")}`,
   optionsExample: `{"grain":"...","history":"SCD1|SCD2"}`,
   chatTask:
     "You are the Kimball logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it as a star schema from the model's sources and demand, and the platform architects implement it physically.",
+  optionFields: [["grain", "grain"], ["history", "history"], ["process", "process"]],
 };
 
 const OLTP: DesignStyleDef = {
@@ -116,9 +123,84 @@ ${LINEAGE_RULES}`,
   optionsExample: `{"subjectArea":"..."}`,
   chatTask:
     "You are the OLTP logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it as a normalized (3NF) operational model from the model's sources and demand, and the platform architects implement it physically. Keep it normalized; do not introduce facts or dimensions.",
+  optionFields: [],
+  reviseOps: `- {"op":"add_key","table":"name","name":"ak_<table>_<cols>","columns":["col"]}`,
+  reviseNote: "Keep the model normalized (3NF): no facts or dimensions.",
 };
 
-export const DESIGN_STYLES: DesignStyleDef[] = [STAR, OLTP];
+const LAKE_LINEAGE = `- Every column must list the source fields it comes from in "from" (F<id> or T<id>.field). Ingestion columns (_ingested_at, _source_file, _batch_id) may have an empty "from".
+${LINEAGE_RULES.split("\n").slice(1).join("\n")}`;
+
+const DATALAKE: DesignStyleDef = {
+  id: "datalake",
+  label: "Data lake",
+  description: "Raw and curated zones of file-oriented datasets with partitioning and schema-on-read notes; sources land as-is. Designed by the Data lake architect.",
+  architectId: "datalake",
+  persona: "You are a senior data lake architect who designs file-based raw and curated zones on object storage.",
+  roles: ["staging", "entity", "reference"],
+  task: `You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what reports, analyses and data consumers need). Design a DATA LAKE as your practices below describe: a RAW zone where every source table lands AS-IS as one file-oriented dataset (same fields and names, nothing joined, filtered or reshaped, schema applied on read), and a CURATED zone of cleaned, typed, deduplicated datasets built from the raw zone for the demand. Every dataset states its zone, its file format and its partitioning (by load date in raw, by the columns consumers filter on in curated), and raw datasets carry schema-on-read notes (how the reader types and parses the files, what can drift). Do not design star schemas, grains or slowly changing dimensions, and do not normalize raw data. ${TYPES}`,
+  resultSpec: `Return JSON:
+{
+  "summary": "Markdown for the user, 5-12 lines: what lands in the raw zone, the curated datasets and who reads them, formats and partitioning, the main assumptions",
+  "tables": [{
+    "name":"snake_case dataset name (raw: raw_<source>_<table>)","role":"staging|entity|reference","zone":"raw|curated","definition":"what the dataset holds",
+    "format":"parquet|delta|json|csv|avro","partition_by":"comma-separated partition columns (e.g. ingest_date)","schema_on_read":"raw: how the files are read and typed, what can drift",
+    "lineage":{"from":["T1"],"joins":[{"left":["F10"],"right":["F22"],"kind":"inner|left|full","link":"L3 or null","note":"why"}],"filters":["..."],"notes":"how the dataset is built","serves":["D4","D7"]},
+    "columns":[{"name":"...","type":"logical type","pk":false,"nullable":true,"definition":"...","from":["F10"],"expression":"calculation over F/T handles, or empty when copied","serves":["D4"]}]
+  }],
+  "relationships": [],
+${COMMON_TAIL}
+Rules:
+- Raw zone: role "staging", exactly one source table per dataset ("lineage.from" has one handle), every field of that source table as a column with its source name, no expressions, no joins, no filters, everything nullable, no primary key. Add ingestion columns _ingested_at (DateTime), _source_file (String(500)) and ingest_date (Date) and partition by ingest_date.
+- Curated zone: role "entity" (or "reference" for small lookup datasets), built from the sources the raw zone lands, typed, deduplicated on the business key (state it as "pk"), partitioned by the columns consumers filter on most (a date, a region) and never by a high-cardinality key.
+- Relationships are optional; give them only between curated datasets that share a key.
+${LAKE_LINEAGE}`,
+  stepAsk: "land every one of these source tables as-is in the raw zone, and design the curated datasets they feed",
+  updateExamples: "one new field landed in a raw dataset and carried into a curated dataset, one new curated dataset",
+  roleList: "staging|entity|reference",
+  optionsExample: `{"zone":"raw|curated","format":"parquet","partitionBy":"ingest_date","schemaOnRead":"..."}`,
+  chatTask:
+    "You are the Data lake logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it as a data lake of raw and curated zones from the model's sources and demand, and the platform architects implement it physically. Raw datasets land sources as-is; keep every dataset's zone, format and partitioning stated in its options.",
+  optionFields: [["zone", "zone"], ["format", "format"], ["partition_by", "partitionBy"], ["schema_on_read", "schemaOnRead"]],
+  reviseNote: "Every new dataset states options.zone (raw|curated), format and partitionBy; raw datasets land one source table as-is (no expressions, joins or filters) and carry schemaOnRead notes.",
+};
+
+const LAKEHOUSE: DesignStyleDef = {
+  id: "lakehouse",
+  label: "Lakehouse",
+  description: "Layered tables (raw, cleaned, serving) with merge keys, partitioning and history, the serving layer modeled for its consumers. Designed by the Lakehouse architect.",
+  architectId: "lakehouse",
+  persona: "You are a senior lakehouse architect who designs layered open-table-format (Delta, Iceberg) tables.",
+  roles: ["staging", "entity", "reference", "associative", "fact", "dimension", "bridge"],
+  task: `You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what reports, analyses and data consumers need). Design a LAKEHOUSE of layered tables in an open table format as your practices below describe: a RAW layer that lands each source table as-is (append-only, ingestion columns), a CLEANED layer of typed, deduplicated, conformed business entities, each with its MERGE KEYS (the columns an upsert matches on), its partitioning and the history it keeps (none, SCD2, or append-only snapshots), and a SERVING layer modeled for its consumers from the demand: star schemas (facts at a stated grain, dimensions) for reporting, wide or aggregated tables for a particular consumer, each naming the consumers it serves. ${TYPES}`,
+  resultSpec: `Return JSON:
+{
+  "summary": "Markdown for the user, 5-12 lines: what lands raw, the cleaned entities and their merge keys, the serving tables and their consumers, the main assumptions",
+  "tables": [{
+    "name":"snake_case name (raw_<source>_<table>, <entity>, fact_/dim_/<consumer>_<what> for serving)","role":"staging|entity|reference|associative|fact|dimension|bridge","zone":"raw|cleaned|serving","definition":"business definition",
+    "merge_keys":"cleaned/serving: comma-separated columns an upsert matches on","partition_by":"comma-separated partition columns, or empty for small tables","history":"none|scd1|scd2|append|snapshot","grain":"serving facts: one row per ...","consumers":"serving: who reads it (report, dashboard, team)",
+    "lineage":{"from":["T1","T2"],"joins":[{"left":["F10"],"right":["F22"],"kind":"inner|left|full","link":"L3 or null","note":"why"}],"filters":["..."],"notes":"how the table is built: dedupe, merge rules","serves":["D4","D7"]},
+    "columns":[{"name":"...","type":"logical type","pk":false,"nullable":true,"definition":"...","from":["F10"],"expression":"calculation over F/T handles, or empty when copied","serves":["D4"]}]
+  }],
+  "relationships": [{"parent":"referenced table","child":"referencing table","columns":[["parent_col","child_col"]]}],
+${COMMON_TAIL}
+Rules:
+- Raw layer: role "staging", one source table per table ("lineage.from" has one handle), its fields as-is (no expressions, joins or filters), everything nullable, no primary key, plus _ingested_at (DateTime) and _batch_id (String(50)); history "append"; partition large feeds by an ingestion date column.
+- Cleaned layer: one table per business entity, typed and deduplicated, the business key as "pk" and as "merge_keys", history stated (scd2 tables carry effective_from, effective_to, is_current), _updated_at (DateTime) as an audit column.
+- Serving layer: build only what the demand needs and say who it serves in "consumers"; every serving table serves at least one demand item. Facts state their "grain"; dimensions use surrogate keys. Relationships only inside the cleaned or the serving layer.
+- Partition only large tables, by a low-cardinality column (a date or month), never by a key.
+${LAKE_LINEAGE}`,
+  stepAsk: "land these source tables in the raw layer, design the cleaned entities they feed, and the serving tables the demand needs from them",
+  updateExamples: "one new field carried from raw through cleaned into a serving table, one new cleaned entity, one new serving table for a report",
+  roleList: "staging|entity|reference|associative|fact|dimension|bridge",
+  optionsExample: `{"zone":"raw|cleaned|serving","mergeKeys":"col","partitionBy":"col","history":"none|scd2|append","grain":"...","consumers":"..."}`,
+  chatTask:
+    "You are the Lakehouse logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it as a layered lakehouse (raw, cleaned, serving) from the model's sources and demand, and the platform architects implement it physically. Keep each table's layer, merge keys, partitioning and history stated in its options, and model the serving layer for its consumers.",
+  optionFields: [["zone", "zone"], ["merge_keys", "mergeKeys"], ["partition_by", "partitionBy"], ["history", "history"], ["grain", "grain"], ["consumers", "consumers"]],
+  reviseNote: "Every new table states options.zone (raw|cleaned|serving); cleaned and serving tables state mergeKeys and history; serving tables say which consumers they serve. A change carried through the layers changes raw, cleaned and serving in step.",
+};
+
+export const DESIGN_STYLES: DesignStyleDef[] = [STAR, OLTP, LAKEHOUSE, DATALAKE];
 export const DEFAULT_STYLE: DesignStyleId = "star";
 
 export function isDesignStyle(id: unknown): id is DesignStyleId {
@@ -159,7 +241,7 @@ Operations (applied in order; tables and columns by name):
 - {"op":"update_column","table":"name","column":"name","set":{"name?":"...","type?":"...","definition?":"...","from?":["F10"],"expression?":"...","serves?":["D4"]}}
 - {"op":"drop_column","table":"name","column":"name"}
 - {"op":"add_relationship","parent":"table","child":"table","columns":[["parent_col","child_col"]]}
-- {"op":"drop_relationship","parent":"table","child":"table"}${style.id === "oltp" ? `
-- {"op":"add_key","table":"name","name":"ak_<table>_<cols>","columns":["col"]}` : ""}
-Every new column lists its source fields. Change only what the request needs; keep every other table, column and name exactly as it is (the user may have edited them).${style.id === "oltp" ? " Keep the model normalized (3NF): no facts or dimensions." : ""}`;
+- {"op":"drop_relationship","parent":"table","child":"table"}${style.reviseOps ? `
+${style.reviseOps}` : ""}
+Every new column lists its source fields. Change only what the request needs; keep every other table, column and name exactly as it is (the user may have edited them).${style.reviseNote ? ` ${style.reviseNote}` : ""}`;
 }

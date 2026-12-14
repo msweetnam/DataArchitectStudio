@@ -1,5 +1,5 @@
 /**
- * Design styles: Star schema (Kimball, the default) and OLTP (normalized). A fixed OLTP design goes through the same
+ * Design styles: Star schema (Kimball, the default), OLTP (normalized), Lakehouse and Data lake. A fixed OLTP design goes through the same
  * apply path the AI takes; the style is stored, shown, reviewed by its own checks and handed to physical conversion.
  * AI prompts are checked for structure only.
  */
@@ -17,7 +17,7 @@ import { loadDiagramGraph, updateEntity, getModelDetail } from "../src/lib/model
 import { seedTargets } from "../src/lib/targetPacks";
 import { loadTarget } from "../src/lib/architect";
 import { asks } from "../src/lib/conversion";
-import { oltpIssues } from "../src/lib/lintStyles";
+import { datalakeIssues, lakehouseIssues, oltpIssues } from "../src/lib/lintStyles";
 import { resetDb, closeDb } from "./fixtures";
 
 before(async () => {
@@ -129,9 +129,72 @@ function oltpDesign(inp: DesignInputs): DesignResult {
   };
 }
 
+const ingest = [
+  { name: "_ingested_at", type: "DateTime", from: [] },
+  { name: "ingest_date", type: "Date", from: [] },
+];
+
+/** A data lake of the sample: customers and orders land raw, one curated dataset joins them (and one raw dataset is reshaped). */
+function datalakeDesign(inp: DesignInputs): DesignResult {
+  const { T, f } = handles(inp);
+  return {
+    summary: "Raw and curated zones.",
+    tables: [
+      {
+        name: "raw_erp_customers", role: "staging", zone: "landing", format: "csv", partition_by: "ingest_date", schema_on_read: "Header row; cust_no as integer.",
+        lineage: { from: [T("customers")] },
+        columns: [{ name: "cust_no", type: "String(20)", from: [f("customers", "cust_no")] }, { name: "email", type: "String(255)", from: [f("customers", "email")] }, ...ingest],
+      },
+      {
+        // reshaped on landing and no schema-on-read notes; the zone comes from the staging role
+        name: "raw_erp_sales_orders", role: "staging", format: "json", partition_by: ["ingest_date"],
+        lineage: { from: [T("sales_orders")] },
+        columns: [{ name: "order_no", type: "Integer", from: [f("sales_orders", "order_no")] }, { name: "order_ref", type: "String(30)", from: [f("sales_orders", "order_no")], expression: `'SO-' || ${f("sales_orders", "order_no")}` }, ...ingest],
+      },
+      {
+        // partitioned by a column it does not have, and no format
+        name: "customer_orders", role: "entity", zone: "curated", partition_by: "order_month",
+        lineage: { from: [T("sales_orders"), T("customers")], joins: [{ left: [f("sales_orders", "cust_no")], right: [f("customers", "cust_no")], kind: "left" }] },
+        columns: [{ name: "order_no", type: "Integer", pk: true, from: [f("sales_orders", "order_no")] }, { name: "email", type: "String(255)", from: [f("customers", "email")] }],
+      },
+    ],
+  };
+}
+
+/** A lakehouse of the sample: raw, cleaned and serving layers. */
+function lakehouseDesign(inp: DesignInputs): DesignResult {
+  const { T, f } = handles(inp);
+  return {
+    summary: "Raw, cleaned and serving layers.",
+    tables: [
+      {
+        name: "raw_erp_order_lines", role: "staging", zone: "bronze", history: "append",
+        lineage: { from: [T("order_lines")] },
+        columns: [{ name: "order_no", type: "Integer", from: [f("order_lines", "order_no")] }, { name: "line_no", type: "Integer", from: [f("order_lines", "line_no")] }, { name: "quantity", type: "Integer", from: [f("order_lines", "quantity")] }, { name: "_ingested_at", type: "DateTime", from: [] }],
+      },
+      {
+        name: "order_line", role: "entity", zone: "cleaned", merge_keys: ["order_no", "line_no"], history: "none",
+        lineage: { from: [T("order_lines")] },
+        columns: [{ name: "order_no", type: "Integer", pk: true, from: [f("order_lines", "order_no")] }, { name: "line_no", type: "Integer", pk: true, from: [f("order_lines", "line_no")] }, { name: "quantity", type: "Integer", from: [f("order_lines", "quantity")] }],
+      },
+      {
+        // scd2 without effective dates, merge key that is not a column
+        name: "customer", role: "entity", zone: "silver", merge_keys: "customer_number", history: "scd2",
+        lineage: { from: [T("customers")] },
+        columns: [{ name: "cust_no", type: "Integer", from: [f("customers", "cust_no")] }, { name: "email", type: "String(255)", from: [f("customers", "email")] }],
+      },
+      {
+        name: "fact_order_line", role: "fact", zone: "serving", grain: "one row per order line", merge_keys: "order_no, line_no", consumers: "Sales dashboard", partition_by: "order_no",
+        lineage: { from: [T("order_lines")] },
+        columns: [{ name: "order_no", type: "Integer", pk: true, from: [f("order_lines", "order_no")] }, { name: "line_no", type: "Integer", pk: true, from: [f("order_lines", "line_no")] }, { name: "quantity", type: "Integer", from: [f("order_lines", "quantity")] }],
+      },
+    ],
+  };
+}
+
 describe("design styles", () => {
   test("each style has its own logical architect in Settings; Star schema keeps the Kimball architect", async () => {
-    assert.deepEqual(DESIGN_STYLES.map((s) => s.id), ["star", "oltp"]);
+    assert.deepEqual(DESIGN_STYLES.map((s) => s.id), ["star", "oltp", "lakehouse", "datalake"]);
     assert.equal(styleDef("star").architectId, "kimball");
     assert.equal(styleDef(undefined).id, "star", "no style is Star schema");
     for (const s of DESIGN_STYLES) {
@@ -166,7 +229,8 @@ describe("design styles", () => {
     const v = await getDesign(modelId);
     assert.equal(v.style, "oltp");
     assert.equal(v.styleLabel, styleDef("oltp").label);
-    assert.deepEqual(v.styles.map((s) => s.id), ["star", "oltp"]);
+    assert.deepEqual(v.styles.map((s) => s.id), ["star", "oltp", "lakehouse", "datalake"]);
+    assert.deepEqual(v.zones, [], "OLTP has no zones");
     assert.deepEqual(v.processes, [], "OLTP has no business processes");
     assert.deepEqual(v.busMatrix, { rows: [], dimensions: [] });
     assert.deepEqual(v.subjectAreas.map((a) => [a.name, a.entityIds.length]), [["Customers", 1], ["Products", 2], ["Sales", 2]]);
@@ -252,5 +316,106 @@ describe("design styles", () => {
     assert.match(asks(pg, false, true, "oltp"), /silver tables that implement the normalized logical model/);
     assert.match(asks(pg, true, false, "star"), /Kimball logical architect/);
     assert.equal(asks(pg, true, false, "star"), asks(pg, true, false), "star schema asks are unchanged");
+  });
+
+  test("the Lakehouse and Data lake architects design zones, not star schemas", async () => {
+    const lh = await system(styleDef("lakehouse"));
+    assert.match(lh, /Merge keys on every cleaned and serving table/, "the Lakehouse practices are in the prompt");
+    assert.match(lh, /SERVING layer modeled for its consumers/);
+    const dl = await system(styleDef("datalake"));
+    assert.match(dl, /Schema on read/);
+    assert.match(dl, /lands AS-IS/);
+    assert.doesNotMatch(dl, /Kimball/);
+    assert.match(styleDef("lakehouse").resultSpec, /"merge_keys"/);
+    assert.match(styleDef("datalake").resultSpec, /"schema_on_read"/);
+    assert.match(reviseSpec(styleDef("lakehouse")), /options\.zone \(raw\|cleaned\|serving\)/);
+    assert.doesNotMatch(reviseSpec(styleDef("datalake")), /add_key/);
+    assert.equal(reviseSpec(styleDef("star")).includes("options.zone"), false);
+  });
+
+  test("a Data lake design: zones, raw lands as-is, formats, partitioning and schema-on-read checks", async () => {
+    const modelId = await createSourcesSample("Data lake design");
+    const inp = await loadDesignInputs(modelId);
+    const r = await applyDesign(modelId, datalakeDesign(inp), { replace: true, style: "datalake" });
+    assert.deepEqual(r.errors, []);
+    const v = await getDesign(modelId);
+    assert.equal(v.style, "datalake");
+    assert.deepEqual(v.busMatrix, { rows: [], dimensions: [] });
+    assert.deepEqual(v.subjectAreas, []);
+    const name = (id: number) => v.tables.find((t) => t.entityId === id)!.name;
+    assert.deepEqual(v.zones.map((z) => [z.id, z.entityIds.map(name).sort()]), [["raw", ["raw_erp_customers", "raw_erp_sales_orders"]], ["curated", ["customer_orders"]]]);
+    const cust = v.tables.find((t) => t.name === "raw_erp_customers")!;
+    assert.equal(cust.zone, "raw", "landing is read as the raw zone");
+    assert.equal(cust.role, "staging");
+    assert.equal(cust.format, "csv");
+    assert.equal(cust.partitionBy, "ingest_date");
+    assert.match(cust.schemaOnRead!, /Header row/);
+    assert.equal(v.tables.find((t) => t.name === "raw_erp_sales_orders")!.partitionBy, "ingest_date", "a list of partition columns is kept");
+    const rules = v.styleChecks.map((c) => `${c.ruleId}:${c.entityId ? name(c.entityId) : ""}`).sort();
+    assert.deepEqual(rules, [
+      "datalake-no-format:customer_orders",
+      "datalake-no-schema-on-read:raw_erp_sales_orders",
+      "datalake-partition-column-missing:customer_orders",
+      "datalake-raw-reshaped:raw_erp_sales_orders",
+    ]);
+    // raw datasets have no key, and lint does not ask for one
+    const lint = await db.select().from(findingsTable).where(and(eq(findingsTable.diagramId, v.diagramId!), eq(findingsTable.source, "lint")));
+    assert.ok(lint.some((x) => x.ruleId === "datalake-raw-reshaped"));
+    assert.ok(!lint.some((x) => x.ruleId === "no-primary-key" && x.entityId === cust.entityId));
+    assert.ok(!lint.some((x) => x.ruleId?.startsWith("star-") || x.ruleId?.startsWith("oltp-")));
+  });
+
+  test("a Lakehouse design: layers, merge keys, history and serving consumers", async () => {
+    const modelId = await createSourcesSample("Lakehouse design");
+    const inp = await loadDesignInputs(modelId);
+    const r = await applyDesign(modelId, lakehouseDesign(inp), { replace: true, style: "lakehouse" });
+    assert.deepEqual(r.errors, []);
+    const v = await getDesign(modelId);
+    assert.equal(v.style, "lakehouse");
+    const name = (id: number) => v.tables.find((t) => t.entityId === id)!.name;
+    assert.deepEqual(v.zones.map((z) => [z.id, z.entityIds.map(name).sort()]), [["raw", ["raw_erp_order_lines"]], ["cleaned", ["customer", "order_line"]], ["serving", ["fact_order_line"]]]);
+    const line = v.tables.find((t) => t.name === "order_line")!;
+    assert.equal(line.mergeKeys, "order_no, line_no");
+    assert.equal(line.history, "none");
+    const fact = v.tables.find((t) => t.name === "fact_order_line")!;
+    assert.equal(fact.role, "fact");
+    assert.equal(fact.grain, "one row per order line");
+    assert.equal(fact.consumers, "Sales dashboard");
+    assert.equal(v.tables.find((t) => t.name === "raw_erp_order_lines")!.role, "staging");
+    const rules = v.styleChecks.map((c) => `${c.ruleId}:${c.entityId ? name(c.entityId) : ""}`).sort();
+    assert.deepEqual(rules, [
+      "lakehouse-merge-key-missing:customer",
+      "lakehouse-partition-by-key:fact_order_line",
+      "lakehouse-scd2-columns:customer",
+    ]);
+    // a table that loses its layer is flagged
+    const d = (await logicalDiagramOf(modelId))!;
+    const ent = (await loadDiagramGraph(d.id)).entities.find((e) => e.name === "order_line")!;
+    await updateEntity(ent.id, { options: { mergeKeys: "order_no, line_no", history: "none" } }, "user");
+    const v2 = await getDesign(modelId);
+    assert.ok(v2.styleChecks.some((c) => c.ruleId === "lakehouse-no-zone" && c.entityId === ent.id));
+    assert.deepEqual(v2.zones.at(-1)!.id, "none");
+  });
+
+  test("lake checks: serving tables without consumers and cleaned tables without history", () => {
+    const e = (id: number, name: string, role: string, options: Record<string, string>) => ({ id, name, role, options, lineage: null }) as never;
+    const a = (id: number, entityId: number, name: string, pk = false) => ({ id, entityId, name, isPrimaryKey: pk, isUnique: false, lineage: null }) as never;
+    const g = { entities: [e(1, "customer", "entity", { zone: "cleaned", mergeKeys: "customer_id" }), e(2, "wide_sales", "entity", { zone: "serving", mergeKeys: "id" })], attributes: [a(1, 1, "customer_id", true), a(2, 2, "id", true)], relationships: [] } as never;
+    assert.deepEqual(lakehouseIssues(g).map((i) => i.ruleId).sort(), ["lakehouse-no-history", "lakehouse-serving-no-consumer"]);
+    const raw = { entities: [e(1, "raw_x", "staging", { zone: "raw" })], attributes: [a(1, 1, "x")], relationships: [] } as never;
+    assert.deepEqual(datalakeIssues(raw).map((i) => i.ruleId).sort(), ["datalake-no-format", "datalake-no-partitioning", "datalake-no-schema-on-read"]);
+  });
+
+  test("physical conversion keeps lake zones: raw to bronze, cleaned or curated to silver, serving to gold", async () => {
+    const onelake = (await loadTarget("onelake"))!;
+    const lh = asks(onelake, true, true, "lakehouse");
+    assert.match(lh, /Lakehouse logical architect/);
+    assert.match(lh, /merge keys/i);
+    assert.match(lh, /raw table becomes a BRONZE table, each logical cleaned table a SILVER table .* each logical serving table a GOLD table/);
+    const dl = asks(onelake, false, true, "datalake");
+    assert.match(dl, /Data lake logical architect/);
+    assert.match(dl, /raw dataset becomes a BRONZE table, each curated dataset a SILVER table/);
+    assert.match(dl, /Kimball implementation practices do not apply/);
+    assert.doesNotMatch(asks(onelake, false, false, "datalake"), /MEDALLION/);
   });
 });

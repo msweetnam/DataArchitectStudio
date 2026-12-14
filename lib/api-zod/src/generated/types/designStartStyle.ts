@@ -7,7 +7,7 @@
  */
 
 /**
- * Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style.
+ * Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF; lakehouse = raw / cleaned / serving layers; datalake = raw and curated zones). An update keeps the current style.
  */
 export type DesignStartStyle = typeof DesignStartStyle[keyof typeof DesignStartStyle];
 
@@ -15,4 +15,6 @@ export type DesignStartStyle = typeof DesignStartStyle[keyof typeof DesignStartS
 export const DesignStartStyle = {
   star: 'star',
   oltp: 'oltp',
+  lakehouse: 'lakehouse',
+  datalake: 'datalake',
 } as const;

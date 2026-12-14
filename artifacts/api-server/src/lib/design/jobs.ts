@@ -260,6 +260,12 @@ export function mergeDesigns(list: DesignResult[]): DesignResult {
       if (tl.notes && !(hl.notes ?? "").includes(tl.notes)) hl.notes = [hl.notes, tl.notes].filter(Boolean).join(" ");
       have.grain ??= t.grain;
       have.history ??= t.history;
+      have.zone ??= t.zone;
+      have.format ??= t.format;
+      have.partition_by ??= t.partition_by;
+      have.schema_on_read ??= t.schema_on_read;
+      have.merge_keys ??= t.merge_keys;
+      have.consumers ??= t.consumers;
       have.subject_area ??= t.subject_area;
       if (t.keys?.length) {
         const sig = (k: { columns?: string[] }) => (k.columns ?? []).map((c) => c.toLowerCase()).join(",");

@@ -26,6 +26,7 @@ import { loadDesignInputs, dataBlock, Resolver, fieldHandleList, q, type AiTable
 import { syncLineageFindings, logicalDiagramOf } from "./problems";
 import { DATA_RULE, designForPrompt } from "./context";
 import { DEFAULT_STYLE, designTask, isDesignStyle, reviseSpec, styleDef, type DesignStyleDef, type DesignStyleId } from "./styles";
+import { normalizeZone, zonesOf } from "./zones";
 
 export { DesignError } from "./errors";
 import { DesignError } from "./errors";
@@ -47,6 +48,18 @@ export type DesignTable = {
   grain?: string;
   history?: string;
   process?: string;
+  /** Lakehouse (raw|cleaned|serving) and Data lake (raw|curated): the zone or layer of the table. */
+  zone?: string;
+  /** Data lake: file format of the dataset. */
+  format?: string;
+  /** Lakehouse and Data lake: partition columns. */
+  partition_by?: string | string[];
+  /** Data lake: how raw files are read and typed. */
+  schema_on_read?: string;
+  /** Lakehouse: the columns an upsert matches on. */
+  merge_keys?: string | string[];
+  /** Lakehouse serving tables: who reads them. */
+  consumers?: string | string[];
   lineage?: AiTableLineage;
   columns?: DesignColumn[];
 };
@@ -129,12 +142,16 @@ export async function cancelDesign(modelId: number): Promise<boolean> {
 // ---------------- applying a design ----------------
 
 function tableOps(t: DesignTable, style: DesignStyleDef, areaOf: Map<string, string>): AiOp {
-  const role = style.roles.includes(t.role ?? "") ? t.role! : "entity";
+  // lake styles: whatever lands raw is a staging dataset (landed as-is, no key), and a staging dataset lands raw
+  const zone = normalizeZone(style.id, t.zone) ?? (t.role === "staging" && zonesOf(style.id).length ? "raw" : null);
+  const role = zone === "raw" ? "staging" : style.roles.includes(t.role ?? "") && t.role !== "staging" ? t.role! : "entity";
   const options: Record<string, string> = {};
-  if (style.id === "star") {
-    if (t.grain) options.grain = t.grain;
-    if (t.history) options.history = t.history;
-    if (t.process) options.process = t.process;
+  for (const [field, key] of style.optionFields) {
+    const raw = (t as Record<string, unknown>)[field];
+    const v = Array.isArray(raw) ? raw.map(String).join(", ") : typeof raw === "string" ? raw.trim() : "";
+    if (field === "zone") {
+      if (zone) options[key] = zone;
+    } else if (v) options[key] = style.id === "star" ? (raw as string) : v;
   }
   const area = t.subject_area?.trim() || areaOf.get(t.name.trim().toLowerCase());
   if (area) options.subjectArea = area;

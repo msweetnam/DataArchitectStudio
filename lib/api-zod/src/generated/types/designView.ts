@@ -19,6 +19,7 @@ import type { DesignViewStyle } from './designViewStyle';
 import type { DesignViewStyleChecksItem } from './designViewStyleChecksItem';
 import type { DesignViewStylesItem } from './designViewStylesItem';
 import type { DesignViewSubjectAreasItem } from './designViewSubjectAreasItem';
+import type { DesignViewZonesItem } from './designViewZonesItem';
 
 export interface DesignView {
   modelId: number;
@@ -29,6 +30,8 @@ export interface DesignView {
   styles: DesignViewStylesItem[];
   /** OLTP designs only (empty for star schema). Entities grouped by subject area. */
   subjectAreas: DesignViewSubjectAreasItem[];
+  /** Lakehouse and Data lake designs only (empty otherwise). Tables by zone in flow order (raw first); "none" lists tables without a zone. */
+  zones: DesignViewZonesItem[];
   /** The design style's own checks (star schema checks, or normalization issues for OLTP) */
   styleChecks: DesignViewStyleChecksItem[];
   /** Source fields and demand items added since the design that it does not yet cover (0 before a design exists) */
