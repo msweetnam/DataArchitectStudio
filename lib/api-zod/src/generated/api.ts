@@ -103,6 +103,7 @@ export const CreateModelResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -142,6 +143,7 @@ export const GetModelResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -185,6 +187,7 @@ export const UpdateModelResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
   "updatedAt": zod.coerce.date()
 })),
   "createdAt": zod.coerce.date(),
@@ -230,6 +233,7 @@ export const CreatePhysicalDiagramResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -269,6 +273,7 @@ export const GetDiagramResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
   "updatedAt": zod.coerce.date()
 }),
   "views": zod.array(zod.object({
@@ -391,6 +396,7 @@ export const UpdateDiagramResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -1364,6 +1370,7 @@ export const CancelConversionResponse = zod.object({
   "openFindingCount": zod.int(),
   "architecture": zod.enum(['single', 'medallion']).optional().describe('Physical diagrams. "medallion" has bronze/silver/gold layers and transformations.'),
   "outOfSyncCount": zod.int().nullish().describe('Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).'),
+  "designStyle": zod.string().nullish().describe('Logical diagrams with a design only. The design style (star schema or OLTP).'),
   "updatedAt": zod.coerce.date()
 })
 
@@ -2890,6 +2897,26 @@ export const GetDesignParams = zod.object({
 
 export const GetDesignResponse = zod.object({
   "modelId": zod.int(),
+  "style": zod.enum(['star', 'oltp']).describe('The design style of the logical model (star when nothing is designed yet)'),
+  "styleLabel": zod.string(),
+  "styles": zod.array(zod.object({
+  "id": zod.enum(['star', 'oltp']),
+  "label": zod.string(),
+  "description": zod.string(),
+  "architectId": zod.string()
+})).describe('Design styles the user can choose from, each with its own logical architect'),
+  "subjectAreas": zod.array(zod.object({
+  "name": zod.string(),
+  "entityIds": zod.array(zod.int())
+})).describe('OLTP designs only (empty for star schema). Entities grouped by subject area.'),
+  "styleChecks": zod.array(zod.object({
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "ruleId": zod.string(),
+  "message": zod.string(),
+  "suggestion": zod.string().nullable()
+})).describe('The design style\'s own checks (star schema checks, or normalization issues for OLTP)'),
   "pending": zod.object({
   "fields": zod.int(),
   "items": zod.int()
@@ -2914,6 +2941,7 @@ export const GetDesignResponse = zod.object({
   "grain": zod.string().nullable(),
   "history": zod.string().nullable(),
   "process": zod.string().nullable(),
+  "subjectArea": zod.string().nullish().describe('OLTP designs: the subject area the entity belongs to'),
   "designed": zod.boolean(),
   "sources": zod.array(zod.object({
   "tableId": zod.int(),
@@ -3094,11 +3122,32 @@ export const StartDesignParams = zod.object({
 export const StartDesignBody = zod.object({
   "instructions": zod.string().optional(),
   "replace": zod.boolean().optional().describe('Redesign from scratch'),
-  "update": zod.boolean().optional().describe('When a design exists')
+  "update": zod.boolean().optional().describe('When a design exists'),
+  "style": zod.enum(['star', 'oltp']).optional().describe('Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style.')
 })
 
 export const StartDesignResponse = zod.object({
   "modelId": zod.int(),
+  "style": zod.enum(['star', 'oltp']).describe('The design style of the logical model (star when nothing is designed yet)'),
+  "styleLabel": zod.string(),
+  "styles": zod.array(zod.object({
+  "id": zod.enum(['star', 'oltp']),
+  "label": zod.string(),
+  "description": zod.string(),
+  "architectId": zod.string()
+})).describe('Design styles the user can choose from, each with its own logical architect'),
+  "subjectAreas": zod.array(zod.object({
+  "name": zod.string(),
+  "entityIds": zod.array(zod.int())
+})).describe('OLTP designs only (empty for star schema). Entities grouped by subject area.'),
+  "styleChecks": zod.array(zod.object({
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "ruleId": zod.string(),
+  "message": zod.string(),
+  "suggestion": zod.string().nullable()
+})).describe('The design style\'s own checks (star schema checks, or normalization issues for OLTP)'),
   "pending": zod.object({
   "fields": zod.int(),
   "items": zod.int()
@@ -3123,6 +3172,7 @@ export const StartDesignResponse = zod.object({
   "grain": zod.string().nullable(),
   "history": zod.string().nullable(),
   "process": zod.string().nullable(),
+  "subjectArea": zod.string().nullish().describe('OLTP designs: the subject area the entity belongs to'),
   "designed": zod.boolean(),
   "sources": zod.array(zod.object({
   "tableId": zod.int(),
@@ -3299,6 +3349,26 @@ export const CancelDesignParams = zod.object({
 
 export const CancelDesignResponse = zod.object({
   "modelId": zod.int(),
+  "style": zod.enum(['star', 'oltp']).describe('The design style of the logical model (star when nothing is designed yet)'),
+  "styleLabel": zod.string(),
+  "styles": zod.array(zod.object({
+  "id": zod.enum(['star', 'oltp']),
+  "label": zod.string(),
+  "description": zod.string(),
+  "architectId": zod.string()
+})).describe('Design styles the user can choose from, each with its own logical architect'),
+  "subjectAreas": zod.array(zod.object({
+  "name": zod.string(),
+  "entityIds": zod.array(zod.int())
+})).describe('OLTP designs only (empty for star schema). Entities grouped by subject area.'),
+  "styleChecks": zod.array(zod.object({
+  "entityId": zod.int().nullable(),
+  "attributeId": zod.int().nullable(),
+  "severity": zod.enum(['info', 'warning', 'critical']),
+  "ruleId": zod.string(),
+  "message": zod.string(),
+  "suggestion": zod.string().nullable()
+})).describe('The design style\'s own checks (star schema checks, or normalization issues for OLTP)'),
   "pending": zod.object({
   "fields": zod.int(),
   "items": zod.int()
@@ -3323,6 +3393,7 @@ export const CancelDesignResponse = zod.object({
   "grain": zod.string().nullable(),
   "history": zod.string().nullable(),
   "process": zod.string().nullable(),
+  "subjectArea": zod.string().nullish().describe('OLTP designs: the subject area the entity belongs to'),
   "designed": zod.boolean(),
   "sources": zod.array(zod.object({
   "tableId": zod.int(),

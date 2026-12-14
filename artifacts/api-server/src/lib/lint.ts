@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { db, findingsTable, domainsTable, type DiagramRow, type FindingRow } from "@workspace/db";
+import { db, findingsTable, domainsTable, designsTable, type DiagramRow, type FindingRow } from "@workspace/db";
+import { styleIssues } from "./lintStyles";
 import { loadDiagramGraph } from "./modelStore";
 import { isPgReserved, isRedshiftReserved, toSparkType, toRedshiftType, redshiftOptions, partitionColumns, PG_NAME_BYTES, TSQL_NAME_CHARS, REDSHIFT_NAME_BYTES, type Graph } from "./generators";
 import type { DomainRow } from "@workspace/db";
@@ -25,6 +26,11 @@ export async function computeIssues(d: DiagramRow, family: string | null): Promi
   const domains = new Map((await db.select().from(domainsTable).where(eq(domainsTable.modelId, d.modelId))).map((x) => [x.id, x]));
   const issues = graphIssues(g, { physical: d.kind === "physical", family, outputFormat: d.outputFormat ?? null, domains });
   if (d.architecture === "medallion") issues.push(...(await medallionIssues(d.id, g.entities, g.attributes)));
+  // a logical model designed in a style is reviewed by that style's rules (star schema or normalized)
+  if (d.kind === "logical") {
+    const [design] = await db.select({ style: designsTable.style, designedAt: designsTable.designedAt }).from(designsTable).where(eq(designsTable.diagramId, d.id));
+    if (design?.designedAt) issues.push(...styleIssues(g, design.style));
+  }
   return issues;
 }
 

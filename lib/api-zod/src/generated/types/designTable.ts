@@ -22,6 +22,11 @@ export interface DesignTable {
   history: string | null;
   /** @nullable */
   process: string | null;
+  /**
+     * OLTP designs: the subject area the entity belongs to
+     * @nullable
+     */
+  subjectArea?: string | null;
   designed: boolean;
   sources: DesignTableSourcesItem[];
   joins: DesignTableJoinsItem[];

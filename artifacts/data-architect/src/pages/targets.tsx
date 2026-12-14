@@ -35,8 +35,8 @@ export default function Targets() {
         {targets.isError && <button className="text-primary underline" onClick={() => targets.refetch()}>Could not load. Retry</button>}
         {logical.length > 0 && (
           <section>
-            <h2 className="eyebrow mb-1">Logical model architect</h2>
-            <p className="text-[12px] text-muted-foreground mb-2">Designs each model's logical model from its sources and demand.</p>
+            <h2 className="eyebrow mb-1">Logical model architects</h2>
+            <p className="text-[12px] text-muted-foreground mb-2">Design each model's logical model from its sources and demand, one architect per design style: the Kimball architect for star schemas, the OLTP architect for normalized models.</p>
             <div className="border-t">{logical.map((t) => <Row key={t.id} t={t} />)}</div>
           </section>
         )}

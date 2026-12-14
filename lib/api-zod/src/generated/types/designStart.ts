@@ -5,6 +5,7 @@
  * Data Architect Studio API
  * OpenAPI spec version: 0.1.0
  */
+import type { DesignStartStyle } from './designStartStyle';
 
 export interface DesignStart {
   instructions?: string;
@@ -12,4 +13,6 @@ export interface DesignStart {
   replace?: boolean;
   /** When a design exists */
   update?: boolean;
+  /** Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style. */
+  style?: DesignStartStyle;
 }

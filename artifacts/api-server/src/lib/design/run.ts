@@ -25,6 +25,7 @@ import { logger } from "../logger";
 import { loadDesignInputs, dataBlock, Resolver, fieldHandleList, q, type AiTableLineage, type AiColumnLineage, type DesignInputs } from "./data";
 import { syncLineageFindings, logicalDiagramOf } from "./problems";
 import { DATA_RULE, designForPrompt } from "./context";
+import { DEFAULT_STYLE, designTask, isDesignStyle, reviseSpec, styleDef, type DesignStyleDef, type DesignStyleId } from "./styles";
 
 export { DesignError } from "./errors";
 import { DesignError } from "./errors";
@@ -34,9 +35,14 @@ import { syncSourceSwaps, swapExtras } from "./swap";
 // ---------------- result format ----------------
 
 export type DesignColumn = { name: string; type: string; pk?: boolean; nullable?: boolean; unique?: boolean; definition?: string } & AiColumnLineage;
+export type DesignKey = { name?: string; columns?: string[] };
 export type DesignTable = {
   name: string;
   role?: string;
+  /** OLTP: the subject area the entity belongs to. */
+  subject_area?: string;
+  /** OLTP: unique (alternate) keys, e.g. the natural key. */
+  keys?: DesignKey[];
   definition?: string;
   grain?: string;
   history?: string;
@@ -48,6 +54,8 @@ export type DesignAssumption = { kind?: string; title?: string; reason?: string;
 export type DesignResult = {
   summary?: string;
   processes?: { name?: string; grain?: string; fact?: string; description?: string }[];
+  /** OLTP: entities grouped by subject area. */
+  subject_areas?: { name?: string; description?: string; entities?: string[] }[];
   tables?: DesignTable[];
   relationships?: { parent: string; child: string; columns?: [string, string][]; cardinality?: string; identifying?: boolean; parentOptional?: boolean }[];
   assumptions?: DesignAssumption[];
@@ -56,39 +64,13 @@ export type DesignResult = {
   findings?: AiFinding[];
 };
 
-const ROLES = ["fact", "dimension", "bridge", "reference", "entity", "associative"];
-
-
-/** The Kimball logical architect (persona and practices editable in Settings) with the design task. */
-export function system() {
-  return logicalArchitectSystem(`You design and maintain the LOGICAL target model in Data Architect Studio from the user's source files (what data they have, including any DDL or logical models of other systems, which are evidence, not the design) and demand files (what reports and analyses use). Apply Kimball dimensional modeling as your practices below describe: business processes, facts with an explicitly stated grain, measures, conformed dimensions shared across facts, surrogate keys, and a stated history approach (SCD type 1 or 2) per dimension. Keep reference data normalized where no analysis needs it. Use platform-neutral logical types: Integer, BigInteger, String(n), Text, Decimal(p,s), Boolean, Date, DateTime, UUID.
-Where sources overlap (the same thing held in two files) or demand can be read more than one way (the same measure calculated two ways), make the call you think right and carry on without asking. Record every such call as an assumption.
-${DATA_RULE}
-Respond with a single JSON object only.`);
+/** The logical architect of a design style (persona and practices editable in Settings) with the design task. */
+export function system(style: DesignStyleDef = styleDef(DEFAULT_STYLE)) {
+  return logicalArchitectSystem(designTask(style), style.architectId, style.persona);
 }
 
-export const RESULT_SPEC = `Return JSON:
-{
-  "summary": "Markdown for the user, 5-12 lines: the processes, facts and grains, conformed dimensions, the main assumptions",
-  "processes": [{"name":"business process","grain":"one row per ...","fact":"fact table name","description":"..."}],
-  "tables": [{
-    "name":"snake_case name","role":"fact|dimension|bridge|reference|entity","definition":"business definition",
-    "grain":"facts: one row per ...","history":"dimensions: SCD1|SCD2|none","process":"facts: process name",
-    "lineage":{"from":["T1","T2"],"joins":[{"left":["F10"],"right":["F22"],"kind":"inner|left|full","link":"L3 or null","note":"why"}],"filters":["T1.status <> 'cancelled'"],"notes":"how the table is built: dedupe, merge rules","serves":["D4","D7"]},
-    "columns":[{"name":"...","type":"logical type","pk":false,"nullable":true,"definition":"...","from":["F10"],"expression":"calculation over F/T handles, or empty when copied","serves":["D4"]}]
-  }],
-  "relationships": [{"parent":"dimension table","child":"fact table","columns":[["parent_pk_col","child_fk_col"]]}],
-  "assumptions": [{"kind":"merge|interpretation|other","title":"what you assumed","reason":"why","tables":["table"],"columns":["table.column"],"items":["D4"],"sources":["T1","T2"]}],
-  "left_out": [{"item":"D9","reason":"why it is not in the target"}],
-  "decisions": [{"object":"table or table.column","title":"short decision","rationale":"why","practice":null}],
-  "findings": [{"object":"table or table.column","severity":"info|warning|critical","message":"open question","suggestion":"..."}]
-}
-Rules:
-- Every column must list the source fields it comes from in "from" (F<id> or T<id>.field). Surrogate keys list the natural key fields they are generated from; date dimension columns list the source date fields; measures list the fields they are calculated from. Foreign key columns list the natural key fields they look up.
-- Every table lists its source tables in lineage.from, every join it needs between source tables (with the link handle when a link exists), and any filters.
-- Every demand item (D<id>) must be served by at least one table or column ("serves") or be listed in "left_out" with the reason.
-- Use only handles that appear in the data. Give every relationship explicit column pairs; the child must already have the column.
-- Assumptions that shaped tables must name them in "tables".`;
+/** The Star schema result format (the default style). Each style has its own in styles.ts. */
+export const RESULT_SPEC = styleDef("star").resultSpec;
 
 // ---------------- running state ----------------
 
@@ -110,13 +92,18 @@ export async function setStatus(modelId: number, status: string, statusMessage: 
 export const BUSY = ["designing", "revising", "proposing"];
 
 /** Start a design in the background. A logical diagram that already has tables is only replaced when the user says so. */
-export async function startDesign(modelId: number, opts: { instructions?: string; replace?: boolean; update?: boolean } = {}) {
+export async function startDesign(modelId: number, opts: { instructions?: string; replace?: boolean; update?: boolean; style?: string } = {}) {
+  if (opts.style !== undefined && !isDesignStyle(opts.style)) throw new DesignError(400, `Unknown design style "${opts.style}".`);
   if (!isConfigured(await loadAiSettings())) throw new DesignError(400, "The AI provider is not configured. Open Settings to set it up.");
   const { design, diagram } = await ensureDesign(modelId);
   if (BUSY.includes(design.status)) throw new DesignError(409, "The architect is already working on this design.");
   const inp = await loadDesignInputs(modelId);
   if (![...inp.idx.tables.values()].some((t) => t.active)) throw new DesignError(400, "Add at least one source or demand file before asking for a design.");
   const g = await loadDiagramGraph(diagram.id);
+  const style: DesignStyleId = (opts.style as DesignStyleId | undefined) ?? (styleDef(design.style).id);
+  // a different style is a different model: it is only made by designing from scratch
+  if (opts.update && !opts.replace && design.designedAt && g.entities.length && style !== styleDef(design.style).id)
+    throw new DesignError(409, `The logical model is a ${styleDef(design.style).label} design. Redesign it from scratch to change it to ${styleDef(style).label}.`);
   // Update: a design exists, so only what is new in the sources and demand is worked in (flagged for review).
   if (opts.update && !opts.replace && design.designedAt && g.entities.length) {
     const r = await proposeForChanges(modelId, { ai: true });
@@ -127,7 +114,7 @@ export async function startDesign(modelId: number, opts: { instructions?: string
   if (g.entities.length && !opts.replace) throw new DesignError(409, `The logical model already has ${g.entities.length} tables. Confirm that the design should replace them.`);
   await setStatus(modelId, "designing", "Reading the sources and demand");
   const { startDesignJob } = await import("./jobs");
-  return startDesignJob(modelId, diagram.id, opts.instructions ?? "");
+  return startDesignJob(modelId, diagram.id, opts.instructions ?? "", style);
 }
 
 /** Stop the architect: finished steps are kept and pulled together. */
@@ -141,12 +128,16 @@ export async function cancelDesign(modelId: number): Promise<boolean> {
 
 // ---------------- applying a design ----------------
 
-function tableOps(t: DesignTable): AiOp {
-  const role = ROLES.includes(t.role ?? "") ? t.role! : "entity";
+function tableOps(t: DesignTable, style: DesignStyleDef, areaOf: Map<string, string>): AiOp {
+  const role = style.roles.includes(t.role ?? "") ? t.role! : "entity";
   const options: Record<string, string> = {};
-  if (t.grain) options.grain = t.grain;
-  if (t.history) options.history = t.history;
-  if (t.process) options.process = t.process;
+  if (style.id === "star") {
+    if (t.grain) options.grain = t.grain;
+    if (t.history) options.history = t.history;
+    if (t.process) options.process = t.process;
+  }
+  const area = t.subject_area?.trim() || areaOf.get(t.name.trim().toLowerCase());
+  if (area) options.subjectArea = area;
   return {
     op: "add_table",
     table: t.name,
@@ -156,6 +147,13 @@ function tableOps(t: DesignTable): AiOp {
     lineage: t.lineage ?? {},
     columns: (t.columns ?? []).map((c) => ({ ...c, type: c.type || "String(255)", from: c.from ?? [], expression: c.expression ?? "", serves: c.serves ?? [] })),
   };
+}
+
+/** Unique keys a table declares (OLTP natural keys), added once its columns exist. */
+function keyOps(t: DesignTable): AiOp[] {
+  return (t.keys ?? [])
+    .filter((k) => k?.columns?.length)
+    .map((k) => ({ op: "add_key" as const, table: t.name, name: k.name || `ak_${t.name}_${k.columns!.join("_")}`, columns: k.columns! }));
 }
 
 function relOps(rels: DesignResult["relationships"]): AiOp[] {
@@ -237,8 +235,9 @@ async function layout(diagramId: number) {
  * Write a design into the model's logical diagram through the change log (so it can be edited, reviewed and undone)
  * and record processes, assumptions and what it was made from. Used by the AI run and by tests with a fixed design.
  */
-export async function applyDesign(modelId: number, result: DesignResult, opts: { replace: boolean }) {
-  const { diagram } = await ensureDesign(modelId);
+export async function applyDesign(modelId: number, result: DesignResult, opts: { replace: boolean; style?: DesignStyleId }) {
+  const { design: current, diagram } = await ensureDesign(modelId);
+  const style = styleDef(opts.style ?? current.style);
   const inp = await loadDesignInputs(modelId);
   const res = new Resolver(inp);
   if (opts.replace) {
@@ -247,19 +246,22 @@ export async function applyDesign(modelId: number, result: DesignResult, opts: {
     await db.delete(designAssumptionsTable).where(eq(designAssumptionsTable.modelId, modelId));
     await db.delete(designProposalsTable).where(and(eq(designProposalsTable.modelId, modelId), eq(designProposalsTable.status, "pending")));
   }
-  const ops: AiOp[] = [...(result.tables ?? []).map(tableOps), ...relOps(result.relationships)];
+  const areaOf = new Map<string, string>();
+  for (const a of result.subject_areas ?? []) for (const n of a.entities ?? []) if (a.name && n) areaOf.set(String(n).trim().toLowerCase(), a.name);
+  const tables = result.tables ?? [];
+  const ops: AiOp[] = [...tables.map((t) => tableOps(t, style, areaOf)), ...tables.flatMap(keyOps), ...relOps(result.relationships)];
   const { changes, errors } = await notManual(() => applyOperations(diagram.id, ops, { design: res, actor: "architect" }));
   if (opts.replace) await replayManual(modelId, diagram.id);
   await layout(diagram.id);
   const rows = await assumptionRows(modelId, diagram.id, res, result.assumptions ?? [], result.left_out);
   if (rows.length) await db.insert(designAssumptionsTable).values(rows);
   await coverGaps(modelId, diagram.id, inp);
-  const processes: DesignProcess[] = (result.processes ?? [])
+  const processes: DesignProcess[] = style.id !== "star" ? [] : (result.processes ?? [])
     .filter((p) => p.name)
     .map((p) => ({ name: p.name!, grain: p.grain ?? "", factTable: p.fact ?? "", description: p.description ?? "" }));
   await db
     .update(designsTable)
-    .set({ status: "ready", statusMessage: null, summary: result.summary ?? "", processes, designedAt: new Date(), diagramId: diagram.id })
+    .set({ status: "ready", statusMessage: null, style: style.id, summary: result.summary ?? "", processes, designedAt: new Date(), diagramId: diagram.id })
     .where(eq(designsTable.modelId, modelId));
   await markKnown(modelId, inp);
   const g = await loadDiagramGraph(diagram.id);
@@ -279,21 +281,8 @@ export async function applyDesign(modelId: number, result: DesignResult, opts: {
 
 // ---------------- the design as the architect sees it later ----------------
 
-export const REVISE_SPEC = `Return JSON:
-{"reply":"Markdown for the user: what you changed and why",
- "operations":[...operations...],
- "assumptions":[{"kind":"merge|interpretation|other","title":"...","reason":"...","tables":["..."],"items":["D4"],"sources":["T1"]}],
- "left_out":[{"item":"D9","reason":"..."}]}
-Operations (applied in order; tables and columns by name):
-- {"op":"add_table","table":"name","role":"fact|dimension|bridge|reference|entity","definition":"...","options":{"grain":"...","history":"SCD1|SCD2"},"lineage":{"from":["T1"],"joins":[{"left":["F1"],"right":["F2"],"kind":"inner","link":"L3"}],"filters":["..."],"notes":"...","serves":["D4"]},"columns":[{"name":"...","type":"logical type","pk":false,"nullable":true,"definition":"...","from":["F10"],"expression":"","serves":["D4"]}]}
-- {"op":"update_table","table":"name","set":{"name?":"...","role?":"...","definition?":"...","options?":{},"lineage?":{...full table lineage...}}}
-- {"op":"drop_table","table":"name"}
-- {"op":"add_column","table":"name","column":{...as above}}
-- {"op":"update_column","table":"name","column":"name","set":{"name?":"...","type?":"...","definition?":"...","from?":["F10"],"expression?":"...","serves?":["D4"]}}
-- {"op":"drop_column","table":"name","column":"name"}
-- {"op":"add_relationship","parent":"table","child":"table","columns":[["parent_col","child_col"]]}
-- {"op":"drop_relationship","parent":"table","child":"table"}
-Every new column lists its source fields. Change only what the request needs; keep every other table, column and name exactly as it is (the user may have edited them).`;
+/** The Star schema revision format (the default style). */
+export const REVISE_SPEC = reviseSpec(styleDef("star"));
 
 /** The user reversed an assumption or said what to assume instead: the architect changes the target to match. */
 export async function reviseAssumption(assumptionId: number, instead: string | null) {

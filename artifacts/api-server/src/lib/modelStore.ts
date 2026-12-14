@@ -26,6 +26,7 @@ import {
   type ColumnPairRow,
   type TableLineage,
   type ColumnLineage,
+  designsTable,
 } from "@workspace/db";
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -183,6 +184,12 @@ export async function targetNames(): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 
+/** The design style of a logical diagram that holds a design (null when it was drawn by hand). */
+async function designStyleOf(diagramId: number): Promise<string | null> {
+  const [row] = await db.select({ style: designsTable.style, designedAt: designsTable.designedAt }).from(designsTable).where(eq(designsTable.diagramId, diagramId));
+  return row?.designedAt ? row.style : null;
+}
+
 export async function summarizeDiagram(d: DiagramRow, names?: Map<string, string>) {
   const tn = names ?? (await targetNames());
   const [{ count: entityCount }] = await db
@@ -213,6 +220,7 @@ export async function summarizeDiagram(d: DiagramRow, names?: Map<string, string
     openFindingCount,
     architecture: d.architecture as "single" | "medallion",
     outOfSyncCount: await outOfSyncCount(d),
+    designStyle: d.kind === "logical" ? await designStyleOf(d.id) : null,
     updatedAt: d.updatedAt,
   };
 }

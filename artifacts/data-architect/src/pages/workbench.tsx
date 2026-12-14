@@ -64,6 +64,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 
+import { StyleBadge } from "@/components/model/design-style";
+
 const nodeTypes = { entity: EntityNode };
 /** Above this many tables on the canvas the overview map starts hidden (it redraws every table on each move). */
 const MINIMAP_MAX = 250;
@@ -989,6 +991,7 @@ function Workbench() {
           <div className="ml-auto flex items-center gap-3 font-mono text-[10.5px] text-muted-foreground">
             {ops.pending && <span className="pulse-dot">saving</span>}
             <span>{isPhysical ? `${d.diagram.targetName ?? "physical"}` : "logical"}</span>
+            {!isPhysical && <StyleBadge style={d.diagram.designStyle} />}
             <span>{scope ? `${visibleEntities.length}/${entities.length}` : entities.length} {isPhysical ? "tables" : "entities"}</span>
             <span>{relationships.length} rels</span>
             <span className={openFindings ? "text-primary" : ""}>{openFindings} findings</span>

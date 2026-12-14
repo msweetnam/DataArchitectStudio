@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { styleShort } from "@/components/model/design-style";
 import { Link, useLocation, useParams } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2, Wand2, ArrowRight, Loader2, RefreshCw } from "lucide-react";
@@ -92,7 +93,7 @@ function UpdatePhysicalButton({ d, modelId, onError }: { d: DiagramSummary; mode
 function DiagramRow({ d, modelId, onMessage }: { d: DiagramSummary; modelId: number; onMessage?: (msg: string | null) => void }) {
   return (
     <Link href={`/models/${modelId}/diagrams/${d.id}`} data-testid={`row-diagram-${d.id}`} className="grid grid-cols-[150px_1fr_60px_60px_70px_70px_150px_20px] gap-2 items-center px-3 py-2.5 border-b last:border-0 hover:bg-secondary/60 group">
-      <span className={`font-mono text-[10px] uppercase tracking-wider truncate ${d.kind === "logical" ? "text-foreground" : "text-primary"}`}>{d.kind === "logical" ? "Logical" : d.targetName ?? "Physical"}{d.architecture === "medallion" && <span className="text-muted-foreground"> · medallion</span>}</span>
+      <span className={`font-mono text-[10px] uppercase tracking-wider truncate ${d.kind === "logical" ? "text-foreground" : "text-primary"}`}>{d.kind === "logical" ? "Logical" : d.targetName ?? "Physical"}{d.architecture === "medallion" && <span className="text-muted-foreground"> · medallion</span>}{d.kind === "logical" && styleShort(d.designStyle) && <span className="text-muted-foreground"> · {styleShort(d.designStyle)}</span>}</span>
       <span className="font-medium truncate group-hover:text-primary">
         {d.name}
         {d.statusMessage && <span className={`block text-[11px] font-normal truncate ${d.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}>{d.statusMessage}</span>}

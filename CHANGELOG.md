@@ -3,6 +3,13 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.13.0 — 2026-12-14
+- Design styles: when you generate or redesign the logical model you choose its style. Star schema (OLAP) is the default and works as before, designed by the Kimball architect. OLTP (normalized) is designed by the new OLTP architect: a third-normal-form model of entities with surrogate and natural keys, unique keys, reference tables for coded values, associative entities for many-to-many relationships and auditing columns, built from the same sources and demand with the same lineage, assumptions and automatic updates.
+- The OLTP architect has its own persona, naming conventions and practices, editable under Architects like the Kimball architect.
+- The style shows on the model page, the design page and the diagram toolbar. Updates keep the model's style; changing it means redesigning from scratch.
+- The design page overview adapts: star schemas show the bus matrix and business processes; OLTP models show their subject areas and normalization issues (repeating groups, entities without a natural key, attributes copied from a parent, missing auditing columns, star roles in a normalized model). These checks also appear as findings on the logical diagram; a fact without a grain is flagged on star schemas.
+- Physical conversion (single and medallion) implements an OLTP model as normalized: keys, unique constraints, foreign keys and audit defaults, with silver holding the normalized entities in a medallion.
+
 ## 1.12.0 — 2026-12-14
 - Layout is now a menu: Constellation, Grid, Alphabetical and Left-to-right flow. The tick shows the last layout you chose, and L repeats it (remembered in this browser).
 - Constellation draws one star per business process from the bus matrix: the process's fact or facts in the middle, its dimensions, bridges and outriggers around them. Conformed dimensions sit between the stars that share them, and tables in no process go below. Physical diagrams use the processes of the logical facts their tables came from; diagrams without a bus matrix work the processes out from their facts. A diagram with no facts gets the left-to-right flow.

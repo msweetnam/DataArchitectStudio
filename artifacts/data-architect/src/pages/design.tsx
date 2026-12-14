@@ -28,6 +28,7 @@ import { apiError } from "@/components/wb/ctx";
 import { TableLineage, FieldChips } from "@/components/design/lineage";
 import { Markdown } from "@/lib/text";
 import { JobPanel } from "@/components/jobs/job-progress";
+import { StyleBadge, StylePicker, type DesignStyleId } from "@/components/model/design-style";
 
 type Tab = "overview" | "tables" | "demand" | "assumptions" | "changes";
 const BUSY = ["designing", "revising", "proposing"];
@@ -69,10 +70,80 @@ function BusMatrix({ v, onTable }: { v: DesignView; onTable: (id: number) => voi
   );
 }
 
+/** OLTP overview: subject areas with their entities, and the normalization issues the style's checks found. */
+function OltpOverview({ v, onTable }: { v: DesignView; onTable: (id: number) => void }) {
+  const byId = new Map(v.tables.map((t) => [t.entityId, t]));
+  const issues = [...v.styleChecks].sort((a, b) => ["critical", "warning", "info"].indexOf(a.severity) - ["critical", "warning", "info"].indexOf(b.severity));
+  return (
+    <>
+      <section>
+        <h2 className="eyebrow mb-2">Subject areas</h2>
+        {!v.subjectAreas.length ? (
+          <div className="text-muted-foreground text-[12.5px]">No entities yet.</div>
+        ) : (
+          <div className="grid gap-2 md:grid-cols-2" data-testid="list-subject-areas">
+            {v.subjectAreas.map((a) => (
+              <div key={a.name} className="border bg-card rounded-sm p-3 text-[12.5px]" data-testid={`subject-area-${a.name}`}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="font-medium">{a.name}</div>
+                  <div className="font-mono text-[10.5px] text-muted-foreground">{a.entityIds.length} {a.entityIds.length === 1 ? "table" : "tables"}</div>
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5">
+                  {a.entityIds.map((id) => {
+                    const t = byId.get(id);
+                    if (!t) return null;
+                    return (
+                      <button key={id} onClick={() => onTable(id)} className="font-mono text-[11.5px] text-primary hover:underline" title={t.role}>
+                        {t.name}{t.role !== "entity" && <span className="text-muted-foreground text-[10px]"> · {t.role === "reference" ? "ref" : "assoc"}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      <section>
+        <h2 className="eyebrow mb-2">Normalization issues</h2>
+        {!issues.length ? (
+          <div className="text-muted-foreground text-[12.5px] flex items-center gap-1.5" data-testid="text-no-normalization-issues"><Check className="w-3.5 h-3.5 text-[hsl(var(--teal))]" />No normalization issues found.</div>
+        ) : (
+          <div className="border bg-card rounded-sm divide-y" data-testid="list-normalization-issues">
+            {issues.map((i, n) => (
+              <div key={n} className="px-3 py-2 text-[12.5px] flex gap-2">
+                <AlertTriangle className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${i.severity === "info" ? "text-muted-foreground" : i.severity === "critical" ? "text-destructive" : "text-[hsl(var(--amber))]"}`} />
+                <div className="min-w-0">
+                  <div>{i.entityId ? <button onClick={() => onTable(i.entityId!)} className="hover:text-primary text-left">{i.message}</button> : i.message}</div>
+                  {i.suggestion && <div className="text-[11.5px] text-muted-foreground">{i.suggestion}</div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
 function Overview({ v, onTable }: { v: DesignView; onTable: (id: number) => void }) {
+  if (v.style === "oltp")
+    return (
+      <div className="p-6 space-y-6 max-w-[1100px]">
+        {v.summary && <div className="border bg-card rounded-sm p-4 text-[13px] leading-relaxed" data-testid="text-design-summary"><Markdown text={v.summary} /></div>}
+        <OltpOverview v={v} onTable={onTable} />
+      </div>
+    );
   return (
     <div className="p-6 space-y-6 max-w-[1100px]">
       {v.summary && <div className="border bg-card rounded-sm p-4 text-[13px] leading-relaxed" data-testid="text-design-summary"><Markdown text={v.summary} /></div>}
+      {v.styleChecks.length > 0 && (
+        <div className="border bg-card rounded-sm divide-y" data-testid="list-star-checks">
+          {v.styleChecks.map((i, n) => (
+            <div key={n} className="px-3 py-2 text-[12.5px] flex gap-2"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[hsl(var(--amber))]" /><div>{i.entityId ? <button onClick={() => onTable(i.entityId!)} className="hover:text-primary text-left">{i.message}</button> : i.message}{i.suggestion && <div className="text-[11.5px] text-muted-foreground">{i.suggestion}</div>}</div></div>
+          ))}
+        </div>
+      )}
       <section>
         <h2 className="eyebrow mb-2">Bus matrix</h2>
         <BusMatrix v={v} onTable={onTable} />
@@ -107,6 +178,7 @@ function Tables({ v, open, setOpen }: { v: DesignView; open: number | null; setO
             <span className="font-medium font-mono text-[13px]">{t.name}</span>
             {t.grain && <span className="text-[11.5px] text-muted-foreground truncate">· {t.grain}</span>}
             {t.history && <span className="text-[11px] text-muted-foreground">· {t.history}</span>}
+            {t.subjectArea && <span className="text-[11px] text-muted-foreground">· {t.subjectArea}</span>}
             {t.problems.length > 0 && <span className="ml-auto text-destructive text-[11.5px] flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{t.problems.length}</span>}
           </div>
           <div className="text-[11.5px] text-muted-foreground mt-0.5">
@@ -131,6 +203,7 @@ function TablePanel({ v, t, onClose }: { v: DesignView; t: DesignTable; onClose:
       </div>
       <h3 className="font-semibold font-mono text-[15px]">{t.name}</h3>
       {t.definition && <p>{t.definition}</p>}
+      {t.subjectArea && <div className="text-[12px]">Subject area: {t.subjectArea}</div>}
       {(t.grain || t.history) && <div className="text-[12px]">{t.grain && <div>Grain: {t.grain}</div>}{t.history && <div>History: {t.history}</div>}</div>}
       {t.problems.length > 0 && (
         <div className="space-y-1">{t.problems.map((p, i) => <div key={i} className="flex gap-1.5 text-destructive"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{p}</div>)}</div>
@@ -451,6 +524,7 @@ export default function DesignPage() {
   const [error, setError] = useState<string | null>(null);
   const [instructions, setInstructions] = useState("");
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const [style, setStyle] = useState<DesignStyleId | null>(null);
   const v = q.data;
   const busy = BUSY.includes(v?.status ?? "");
 
@@ -468,7 +542,7 @@ export default function DesignPage() {
   };
   const start = (replace: boolean) => {
     setConfirmReplace(false);
-    run(() => startDesign(id, { instructions: instructions.trim() || undefined, replace }));
+    run(() => startDesign(id, { instructions: instructions.trim() || undefined, replace, style: style ?? v?.style }));
   };
   const showTable = (eid: number) => { setOpen(eid); if (tab !== "tables") setTab("tables"); };
 
@@ -482,7 +556,7 @@ export default function DesignPage() {
 
   return (
     <div className="h-full flex flex-col">
-      <PageHeader eyebrow={`Design · ${model.data?.name ?? ""}`} title={<span className="flex items-center gap-3"><Link href={`/models/${id}`} className="text-muted-foreground hover:text-foreground"><ArrowLeft className="w-5 h-5" /></Link>Target design</span>}>
+      <PageHeader eyebrow={`Design · ${model.data?.name ?? ""}`} title={<span className="flex items-center gap-3"><Link href={`/models/${id}`} className="text-muted-foreground hover:text-foreground"><ArrowLeft className="w-5 h-5" /></Link>Target design{designed && <StyleBadge style={v.style} className="text-[10.5px] px-1.5 py-0.5" />}</span>}>
         {designed && (
           <Tabs value={tab} onValueChange={(t) => setTab(t as Tab)}>
             <TabsList className="h-8">
@@ -515,8 +589,9 @@ export default function DesignPage() {
           <div className="max-w-[720px] border bg-card rounded-sm p-5 space-y-3">
             <h2 className="font-semibold text-[16px] flex items-center gap-2"><Sparkles className="w-4 h-4 text-primary" /> Generate the logical model</h2>
             <p className="text-[12.5px] text-muted-foreground">
-              The architect reads every source and every demand file together, works out the business processes, and proposes facts with their grain, shared (conformed) dimensions and a bus matrix. Each table and column records where it comes from; each demand item is served or listed as left out. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.
+              The architect reads every source and every demand file together and designs the target in the style you choose: a star schema (business processes, facts with their grain, shared conformed dimensions and a bus matrix) or a normalized OLTP model (subject areas, entities with natural and surrogate keys, reference tables and associations). Each table and column records where it comes from; each demand item is served or listed as left out. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.
             </p>
+            <StylePicker styles={v.styles} value={style ?? v.style} onChange={setStyle} />
             <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={3} placeholder="Anything the architect should know (optional)" className="w-full border rounded-sm px-2 py-1.5 text-[12.5px] bg-card" data-testid="input-design-instructions" />
             {confirmReplace ? (
               <div className="flex items-center gap-2 text-[12.5px]">
@@ -550,7 +625,8 @@ export default function DesignPage() {
                 <details className="max-w-[720px]">
                   <summary className="text-[12px] text-muted-foreground cursor-pointer">Design again from scratch</summary>
                   <div className="mt-2 space-y-2">
-                    <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={2} placeholder="Anything the architect should know (optional)" className="w-full border rounded-sm px-2 py-1.5 text-[12.5px] bg-card" />
+                    <StylePicker styles={v.styles} value={style ?? v.style} onChange={setStyle} />
+            <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={2} placeholder="Anything the architect should know (optional)" className="w-full border rounded-sm px-2 py-1.5 text-[12.5px] bg-card" />
                     <Btn variant="danger" disabled={busy} onClick={() => start(true)} data-testid="button-redesign">Replace the design</Btn>
                   </div>
                 </details>

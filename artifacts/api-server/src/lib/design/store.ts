@@ -19,6 +19,8 @@ import { loadDiagramGraph, stringOptions, updateEntity, updateAttribute } from "
 import { loadDesignInputs, readable, linkText, Resolver, fieldLabel, designTables, designFieldsOf } from "./data";
 import { computeProblems, joinProblem, joinText, syncLineageFindings, logicalDiagramOf } from "./problems";
 import { DesignError } from "./errors";
+import { DESIGN_STYLES, styleDef } from "./styles";
+import { styleIssues } from "../lintStyles";
 
 type Inputs = Awaited<ReturnType<typeof loadDesignInputs>>;
 
@@ -56,6 +58,7 @@ export async function getDesign(modelId: number) {
       grain: o.grain ?? null,
       history: o.history ?? null,
       process: o.process ?? null,
+      subjectArea: o.subjectArea ?? null,
       designed: !!l,
       sources: (l?.sourceTableIds ?? []).map((tid) => {
         const t = inp.idx.tables.get(tid);
@@ -90,8 +93,10 @@ export async function getDesign(modelId: number) {
     };
   });
 
-  // bus matrix: each fact (business process) against the dimensions it references
-  const facts = entities.filter((e) => e.role === "fact");
+  const style = styleDef(row?.style);
+  const star = style.id === "star";
+  // bus matrix (Star schema only): each fact (business process) against the dimensions it references
+  const facts = star ? entities.filter((e) => e.role === "fact") : [];
   const dimIds = new Set(entities.filter((e) => e.role === "dimension").map((e) => e.id));
   const processes = row?.processes ?? [];
   const busRows = facts.map((f) => {
@@ -103,7 +108,7 @@ export async function getDesign(modelId: number) {
   const usage = new Map<number, number>();
   for (const r of busRows) for (const id of r.dimensionEntityIds) usage.set(id, (usage.get(id) ?? 0) + 1);
   const dimensions = entities
-    .filter((e) => e.role === "dimension")
+    .filter((e) => star && e.role === "dimension")
     .map((e) => ({ entityId: e.id, name: e.name, factCount: usage.get(e.id) ?? 0, conformed: (usage.get(e.id) ?? 0) >= 2 }))
     .sort((a, b) => b.factCount - a.factCount || a.name.localeCompare(b.name));
 
@@ -116,6 +121,19 @@ export async function getDesign(modelId: number) {
     const left = activeAssumptions.find((a) => a.kind === "left_out" && a.affects.demandItemIds.includes(i.id));
     return { itemId: i.id, kind: i.kind, name: i.name, status: servedBy.length ? "served" : left ? "left_out" : "gap", servedBy, assumptionId: left?.id ?? null, reason: left?.reason ?? null };
   });
+
+  // OLTP: entities grouped by subject area, and the normalization checks of the style
+  const areas = new Map<string, number[]>();
+  if (!star) {
+    for (const e of entities) {
+      const a = stringOptions(e.options).subjectArea?.trim() || "Unassigned";
+      areas.set(a, [...(areas.get(a) ?? []), e.id]);
+    }
+  }
+  const subjectAreas = [...areas.entries()]
+    .map(([name, ids]) => ({ name, entityIds: ids }))
+    .sort((a, b) => (a.name === "Unassigned" ? 1 : b.name === "Unassigned" ? -1 : a.name.localeCompare(b.name)));
+  const styleChecks = g && row?.designedAt ? styleIssues(g, style.id) : [];
 
   const sourceTables = designTables(inp.idx).map((t) => ({ tableId: t.id, name: t.name, fileName: t.file.fileName, fields: designFieldsOf(inp.idx, t.id).map((f) => ({ fieldId: f.id, name: f.name })) }));
 
@@ -133,6 +151,11 @@ export async function getDesign(modelId: number) {
     statusMessage: row?.statusMessage ?? null,
     summary: row?.summary ?? "",
     designedAt: row?.designedAt?.toISOString() ?? null,
+    style: style.id,
+    styleLabel: style.label,
+    styles: DESIGN_STYLES.map((x) => ({ id: x.id, label: x.label, description: x.description, architectId: x.architectId })),
+    subjectAreas,
+    styleChecks: styleChecks.map((i) => ({ entityId: i.entityId, attributeId: i.attributeId, severity: i.severity, ruleId: i.ruleId, message: i.message, suggestion: i.suggestion })),
     processes: processes.map((p) => ({ ...p, factEntityId: entities.find((e) => e.name.toLowerCase() === p.factTable.toLowerCase())?.id ?? null })),
     tables,
     busMatrix: { rows: busRows, dimensions },

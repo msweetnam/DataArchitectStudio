@@ -23,6 +23,7 @@ import { GraphIndex, LOOKUP_SPEC, answerLookup, askWithLookup, decisionDigest, m
 import { Resolver, type AiTableLineage } from "./design/data";
 import { designChatContext } from "./design/context";
 import { syncLineageFindings } from "./design/problems";
+import { styleOfModel } from "./design/styles";
 import {
   loadDiagramGraph,
   createEntity,
@@ -745,19 +746,23 @@ export async function contextFor(d: DiagramRow) {
  * The Kimball logical architect's persona and knowledge pack (editable in Settings like a target pack), followed by
  * the task-specific instructions.
  */
-export async function logicalArchitectSystem(task: string): Promise<string> {
-  const t = await loadTarget(LOGICAL_ARCHITECT_ID);
+export async function logicalArchitectSystem(task: string, architectId = LOGICAL_ARCHITECT_ID, fallbackPersona = "You are a senior dimensional modeling architect trained in the Kimball method."): Promise<string> {
+  const t = await loadTarget(architectId);
   const pack = t ? await knowledgePack(t, { logical: true }) : "";
-  return `${t?.persona ?? "You are a senior dimensional modeling architect trained in the Kimball method."}
+  return `${t?.persona ?? fallbackPersona}
 
 ${task}
 
 ${pack}`;
 }
 
-export async function logicalSystem() {
+/** The logical architect of the model's design style (Kimball for Star schema, OLTP for normalized). */
+export async function logicalSystem(modelId: number) {
+  const style = await styleOfModel(modelId);
   return logicalArchitectSystem(
-    `You are the Kimball logical architect in Data Architect Studio, an ER/Studio-style modeling tool. You own this LOGICAL model together with the user: you designed it from the model's sources and demand, and the platform architects implement it physically. Ground recommendations in your practices below (cite them by title in decisions). Use platform-neutral logical types only. Be concise and use Markdown. Respond with a single JSON object only.`,
+    `${style.chatTask} Ground recommendations in your practices below (cite them by title in decisions). Use platform-neutral logical types only. Be concise and use Markdown. Respond with a single JSON object only.`,
+    style.architectId,
+    style.persona,
   );
 }
 
@@ -808,7 +813,7 @@ export async function chat(diagramId: number, content: string, focusEntityIds: n
   const ix = new GraphIndex(g);
   const focusIds = tablesInFocus(g, content, focusEntityIds);
   const focus = g.entities.filter((e) => focusEntityIds.includes(e.id));
-  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem();
+  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem(d.modelId);
 
   const build = async (mode: "full" | "focused" | "short") => {
     const focused = mode !== "full";
@@ -927,7 +932,7 @@ export async function review(diagramId: number): Promise<{ messages: Awaited<Ret
   const limits = await requestLimits();
   const ix = new GraphIndex(g);
   const touched = changedTables(g, live);
-  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem();
+  const system = ctx ? architectSystem(ctx.target, ctx.pack, d) : await logicalSystem(d.modelId);
   const fits = estimateTokens(describeGraph(g)) < limits.input * 0.45;
   const build = async (focused: boolean) => `The user just edited the model directly in the diagram. Their edits:
 ${summaries.map((s) => `- ${s}`).join("\n")}

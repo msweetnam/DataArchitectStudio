@@ -61,7 +61,7 @@ router.post(
     if (!(await modelExists(id))) return fail(res, 404, "Model not found");
     const input = body(StartDesignBody, req, res);
     if (!input) return;
-    await startDesign(id!, { instructions: input.instructions, replace: input.replace, update: input.update });
+    await startDesign(id!, { instructions: input.instructions, replace: input.replace, update: input.update, style: input.style });
     res.status(202).json(StartDesignResponse.parse(await getDesign(id!)));
   }),
 );

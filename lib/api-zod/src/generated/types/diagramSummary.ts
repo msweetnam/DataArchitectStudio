@@ -34,5 +34,10 @@ export interface DiagramSummary {
      * @nullable
      */
   outOfSyncCount?: number | null;
+  /**
+     * Logical diagrams with a design only. The design style (star schema or OLTP).
+     * @nullable
+     */
+  designStyle?: string | null;
   updatedAt: Date;
 }

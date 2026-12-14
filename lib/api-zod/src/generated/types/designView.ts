@@ -15,9 +15,22 @@ import type { DesignViewProblemsItem } from './designViewProblemsItem';
 import type { DesignViewProcessesItem } from './designViewProcessesItem';
 import type { DesignViewProposalsItem } from './designViewProposalsItem';
 import type { DesignViewSourceTablesItem } from './designViewSourceTablesItem';
+import type { DesignViewStyle } from './designViewStyle';
+import type { DesignViewStyleChecksItem } from './designViewStyleChecksItem';
+import type { DesignViewStylesItem } from './designViewStylesItem';
+import type { DesignViewSubjectAreasItem } from './designViewSubjectAreasItem';
 
 export interface DesignView {
   modelId: number;
+  /** The design style of the logical model (star when nothing is designed yet) */
+  style: DesignViewStyle;
+  styleLabel: string;
+  /** Design styles the user can choose from, each with its own logical architect */
+  styles: DesignViewStylesItem[];
+  /** OLTP designs only (empty for star schema). Entities grouped by subject area. */
+  subjectAreas: DesignViewSubjectAreasItem[];
+  /** The design style's own checks (star schema checks, or normalization issues for OLTP) */
+  styleChecks: DesignViewStyleChecksItem[];
   /** Source fields and demand items added since the design that it does not yet cover (0 before a design exists) */
   pending: DesignViewPending;
   /** @nullable */

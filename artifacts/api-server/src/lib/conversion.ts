@@ -8,6 +8,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import {
   db,
+  designsTable,
   diagramsTable,
   entitiesTable,
   submodelsTable,
@@ -112,10 +113,12 @@ export async function startConversion(opts: { physicalDiagramId: number; logical
   const [firstBatch = []] = batchBy(ordered, w, Math.round(outBudget / 3), FIRST_STEP_TABLES);
   const batches = ordered.length ? [firstBatch, ...batchBy(ordered.slice(firstBatch.length), w, outBudget, 40)] : [];
   const digestHash = fingerprint(await decisionDigest(opts.logicalDiagramId, 1_000_000));
+  // the design style changes what the architect is asked; star schema keeps its earlier fingerprints
+  const style = await logicalStyle(opts.logicalDiagramId);
   const steps: StepPlan[] = batches.map((b, i) => ({
     label: `Converting ${b.length === 1 ? b[0]!.name : `${b[0]!.name} and ${b.length - 1} related table${b.length === 2 ? "" : "s"}`} (step ${i + 1} of ${batches.length})`,
     input: { entityIds: b.map((e) => e.id) },
-    fingerprint: fingerprint("conversion", opts.target.id, { persona: opts.target.persona, naming: opts.target.namingConventions, types: opts.target.typeMappings }, d.architecture, d.outputFormat, opts.instructions ?? "", describeGraph(ix.sub(b.map((e) => e.id))), digestHash),
+    fingerprint: fingerprint("conversion", opts.target.id, { persona: opts.target.persona, naming: opts.target.namingConventions, types: opts.target.typeMappings }, d.architecture, d.outputFormat, opts.instructions ?? "", describeGraph(ix.sub(b.map((e) => e.id))), digestHash, ...(style === "oltp" ? [style] : [])),
     weight: b.reduce((a, e) => a + outWeight(ix.attrsOf.get(e.id)?.length ?? 0, medallion), 0),
   }));
   const job = await createJob({
@@ -149,7 +152,18 @@ export async function cancelConversion(physicalDiagramId: number): Promise<boole
   return !!row;
 }
 
-function asks(target: TargetRow, dimensional: boolean, medallion: boolean) {
+/** The design style of a logical diagram designed from sources (null when drawn by hand). */
+async function logicalStyle(logicalDiagramId: number): Promise<string | null> {
+  const [row] = await db.select({ style: designsTable.style, designedAt: designsTable.designedAt }).from(designsTable).where(eq(designsTable.diagramId, logicalDiagramId));
+  return row?.designedAt ? row.style : null;
+}
+
+export function asks(target: TargetRow, dimensional: boolean, medallion: boolean, style: string | null = null) {
+  if (style === "oltp") {
+    const oltpAsk = `The logical model was designed by the OLTP logical architect as a NORMALIZED (3NF) operational model: its entities, surrogate primary keys, natural keys (unique keys), reference tables, associative entities for many-to-many relationships, relationship optionality and auditing columns are design decisions. Implement it as designed on ${target.name}: one table per logical entity, the surrogate keys as the platform's identity/sequence (or generated) keys, every unique key as a unique constraint, every relationship as a foreign key with the stated nullability, indexes on foreign keys, and defaults for the auditing columns (e.g. created_at / updated_at set to the current time). Do not turn it into a star schema or add facts and dimensions; the Kimball implementation practices do not apply. Change the shape only where the platform requires it, and record a decision when you do.`;
+    const medallionOltp = `Build a MEDALLION design with three layers, following the medallion practices above: bronze tables for the source feeds, silver tables that implement the normalized logical model (one silver table per logical entity, reference table and associative entity, with source = the logical entity), and a gold layer of consumption-ready tables built from silver where reporting clearly needs them. Give every table "layer" and use the layer as its schema. Record a transformation for every table.`;
+    return `${oltpAsk}${medallion ? `\n${medallionOltp}` : ""}`;
+  }
   const kimballAsk = dimensional
     ? `The logical model was designed by the Kimball logical architect: its facts, dimensions, bridges, grains, conformed dimensions and history (SCD) choices are design decisions. Implement that Kimball model properly on ${target.name}, whatever that takes on this platform: surrogate key generation, SCD2 columns where the logical model asks for history, Unknown members, the date dimension and role-playing date keys, fact keys and measure types, and the platform's indexing, partitioning or distribution for facts and dimensions. Follow your Kimball implementation practices. Keep every fact at its stated grain and every conformed dimension as one shared table; change the shape only where the platform requires it, and record a decision when you do.`
     : `This logical model has no facts or dimensions (it is normalized). Implement it as designed with physical best practices; do not invent a dimensional design.`;
@@ -183,6 +197,7 @@ async function runStep(job: ArchitectJobRow, step: ArchitectJobStepRow, signal: 
   const ix = new GraphIndex(logical);
   const medallion = d.architecture === "medallion";
   const dimensional = logical.entities.some((e) => ["fact", "dimension", "bridge"].includes(e.role));
+  const style = await logicalStyle(input.logicalDiagramId);
   const limits = await requestLimits();
   const pack = await knowledgePack(target);
   const system = architectSystem(target, pack, d);
@@ -195,7 +210,7 @@ async function runStep(job: ArchitectJobRow, step: ArchitectJobStepRow, signal: 
     const names = part.map((id) => ix.byId.get(id)!.name);
     const prompt = `Convert part of this LOGICAL model into a PHYSICAL model for ${target.name}. The model is converted in steps; this step converts ONLY the ${part.length} logical table${part.length === 1 ? "" : "s"} listed in detail below. Other tables are converted in other steps with the same rules.
 
-${asks(target, dimensional, medallion)}
+${asks(target, dimensional, medallion, style)}
 ${input.instructions ? `\nAdditional instructions from the user:\n${input.instructions}\n` : ""}
 ${summary}
 

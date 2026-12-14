@@ -15,11 +15,12 @@ import { Btn } from "@/components/shell";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { apiError } from "@/components/wb/ctx";
+import { StyleBadge, StylePicker, type DesignStyleId } from "./design-style";
 
 export const DESIGN_BUSY = ["designing", "revising", "proposing"];
 
 /** One numbered step of the model flow: sources → logical model → physical models. */
-export function Step({ n, title, hint, done, actions, children, testid }: { n: number; title: string; hint: string; done: boolean; actions?: React.ReactNode; children: React.ReactNode; testid: string }) {
+export function Step({ n, title, hint, done, actions, children, testid }: { n: number; title: React.ReactNode; hint: string; done: boolean; actions?: React.ReactNode; children: React.ReactNode; testid: string }) {
   return (
     <section className="grid grid-cols-[28px_1fr] gap-x-3" data-testid={testid}>
       <div className="flex flex-col items-center">
@@ -51,6 +52,7 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
   const v = q.data;
   const [dialog, setDialog] = useState<null | "generate" | "redesign">(null);
   const [instructions, setInstructions] = useState("");
+  const [style, setStyle] = useState<DesignStyleId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const busy = DESIGN_BUSY.includes(v?.status ?? "");
@@ -75,26 +77,33 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
   const active = v.assumptions.filter((a) => a.status === "active").length;
   const toReview = v.proposals.filter((p) => p.status === "pending" || p.status === "auto").length;
   const newStuff = v.pending.fields + v.pending.items;
+  const oltp = v.style === "oltp";
+  const chosen = style ?? v.style;
+  const chosenDef = v.styles.find((s) => s.id === chosen);
+  const entities = v.tables.filter((t) => t.role === "entity").length;
+  const refs = v.tables.filter((t) => t.role === "reference").length;
+  const assocs = v.tables.filter((t) => t.role === "associative").length;
 
-  const run = (opts: { replace?: boolean; update?: boolean; instructions?: string }) => {
+  const run = (opts: { replace?: boolean; update?: boolean; instructions?: string; style?: DesignStyleId }) => {
     setError(null);
     setStarting(true);
     startDesign(modelId, opts)
-      .then(() => setDialog(null), (e) => setError(apiError(e, "The architect could not start.")))
+      .then(() => { setDialog(null); setStyle(null); }, (e) => setError(apiError(e, "The architect could not start.")))
       .finally(() => {
         setStarting(false);
         qc.invalidateQueries({ queryKey: getGetDesignQueryKey(modelId) });
       });
   };
   const primary = () => (designed && hasTables ? run({ update: true }) : setDialog("generate"));
+  const architect = (id: string | undefined) => (id === "oltp" ? "OLTP architect" : "Kimball architect");
 
   return (
     <Step
       n={2}
       testid="step-logical"
-      title="Logical model"
+      title={(<span className="flex items-center gap-2">Logical model {designed && <StyleBadge style={v.style} />}</span>)}
       done={designed && hasTables}
-      hint={designed ? "Update works in what is new in the sources and demand; each change is flagged for you to accept or undo." : "The Kimball architect designs facts, conformed dimensions and a bus matrix from every source and demand file."}
+      hint={designed ? `${oltp ? "Normalized (OLTP) design by the OLTP architect." : "Star schema design by the Kimball architect."} Update works in what is new in the sources and demand; each change is flagged for you to accept or undo.` : "Choose a design style: a star schema (facts, conformed dimensions and a bus matrix) or a normalized OLTP model, designed from every source and demand file."}
       actions={
         <>
           {designed && hasTables && (
@@ -119,9 +128,21 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
             </span>
           ) : designed ? (
             <div className="flex flex-wrap items-baseline gap-5">
-              <span><b className="font-mono">{facts}</b> {facts === 1 ? "fact" : "facts"}</span>
-              <span><b className="font-mono">{dims}</b> {dims === 1 ? "dimension" : "dimensions"}</span>
-              <span><b className="font-mono">{v.busMatrix.dimensions.filter((d) => d.conformed).length}</b> conformed</span>
+              {oltp ? (
+                <>
+                  <span><b className="font-mono">{v.subjectAreas.length}</b> {v.subjectAreas.length === 1 ? "subject area" : "subject areas"}</span>
+                  <span><b className="font-mono">{entities}</b> {entities === 1 ? "entity" : "entities"}</span>
+                  <span><b className="font-mono">{refs}</b> reference</span>
+                  {assocs > 0 && <span><b className="font-mono">{assocs}</b> associative</span>}
+                  <span className={v.styleChecks.some((c) => c.severity !== "info") ? "text-[hsl(var(--amber))]" : "text-muted-foreground"}><b className="font-mono">{v.styleChecks.filter((c) => c.severity !== "info").length}</b> normalization issues</span>
+                </>
+              ) : (
+                <>
+                  <span><b className="font-mono">{facts}</b> {facts === 1 ? "fact" : "facts"}</span>
+                  <span><b className="font-mono">{dims}</b> {dims === 1 ? "dimension" : "dimensions"}</span>
+                  <span><b className="font-mono">{v.busMatrix.dimensions.filter((d) => d.conformed).length}</b> conformed</span>
+                </>
+              )}
               <span><b className="font-mono">{served}/{v.coverage.length}</b> demand served</span>
               <span className={active ? "text-[hsl(var(--amber))]" : ""}><b className="font-mono">{active}</b> assumptions</span>
               <span className={v.problems.length ? "text-destructive" : "text-muted-foreground"}><b className="font-mono">{v.problems.length}</b> problems</span>
@@ -150,17 +171,18 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
         {error && !dialog && <div className="px-3 py-1.5 border-t text-[11.5px] text-destructive" data-testid="text-logical-error">{error}</div>}
       </div>
 
-      <Dialog open={!!dialog} onOpenChange={(o) => { if (!o) { setDialog(null); setError(null); } }}>
+      <Dialog open={!!dialog} onOpenChange={(o) => { if (!o) { setDialog(null); setError(null); setStyle(null); } }}>
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle className="font-cond">{dialog === "redesign" ? "Redesign the logical model" : "Generate logical model"}</DialogTitle></DialogHeader>
           <div className="space-y-3 text-[12.5px]">
-            <p className="text-muted-foreground">The Kimball architect reads every source and demand file together and designs the logical model. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.</p>
+            <StylePicker styles={v.styles} value={chosen} onChange={setStyle} />
+            <p className="text-muted-foreground">The {architect(chosenDef?.id)} reads every source and demand file together and designs the logical model. Where sources overlap or demand can be read more than one way, it makes the call and lists it as an assumption you can reverse.</p>
             {(dialog === "redesign" || hasTables) && (
               <div className="border-l-2 border-destructive/60 pl-2">
                 This replaces the {plural(v.tables.length, "table")} in the logical model (you can undo it in the diagram). Your locked manual changes are applied again afterwards. Physical models are not changed until you update them in step 3.
               </div>
             )}
-            <label className="block"><span className="eyebrow">Guidance for the architect · optional</span><Textarea className="mt-1 text-[12.5px]" rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="e.g. focus on sales and returns; keep customer history (SCD2)" data-testid="input-design-instructions" /></label>
+            <label className="block"><span className="eyebrow">Guidance for the architect · optional</span><Textarea className="mt-1 text-[12.5px]" rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder={chosen === "oltp" ? "e.g. customers can have several addresses; keep order status as a reference table" : "e.g. focus on sales and returns; keep customer history (SCD2)"} data-testid="input-design-instructions" /></label>
             {error && <div className="text-destructive text-[12px]">{error}</div>}
           </div>
           <DialogFooter>
@@ -168,7 +190,7 @@ export function LogicalStep({ modelId, logical }: { modelId: number; logical: Di
             <Btn
               variant={dialog === "redesign" || hasTables ? "danger" : "primary"}
               disabled={starting}
-              onClick={() => run({ replace: dialog === "redesign" || hasTables, instructions: instructions.trim() || undefined })}
+              onClick={() => run({ replace: dialog === "redesign" || hasTables, instructions: instructions.trim() || undefined, style: chosen })}
               data-testid="button-start-logical"
             >
               {starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} {dialog === "redesign" ? "Redesign" : "Generate"}

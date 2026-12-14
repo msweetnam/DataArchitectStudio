@@ -2632,6 +2632,10 @@ components:
         instructions: { type: string }
         replace: { type: boolean, description: Redesign from scratch, replacing the current logical model }
         update: { type: boolean, description: When a design exists, work in only what is new in the sources and demand }
+        style:
+          type: string
+          enum: [star, oltp]
+          description: Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style.
 
     PhysicalUpdateStart:
       type: object
@@ -2734,6 +2738,7 @@ components:
         grain: { type: ["string", "null"] }
         history: { type: ["string", "null"] }
         process: { type: ["string", "null"] }
+        subjectArea: { type: ["string", "null"], description: "OLTP designs: the subject area the entity belongs to" }
         designed: { type: boolean }
         sources:
           type: array
@@ -2828,9 +2833,47 @@ components:
 
     DesignView:
       type: object
-      required: [modelId, diagramId, status, statusMessage, summary, designedAt, processes, tables, busMatrix, assumptions, coverage, problems, proposals, sourceTables, links, pending]
+      required: [modelId, diagramId, status, statusMessage, summary, designedAt, style, styleLabel, styles, subjectAreas, styleChecks, processes, tables, busMatrix, assumptions, coverage, problems, proposals, sourceTables, links, pending]
       properties:
         modelId: { type: integer }
+        style:
+          type: string
+          enum: [star, oltp]
+          description: The design style of the logical model (star when nothing is designed yet)
+        styleLabel: { type: string }
+        styles:
+          type: array
+          description: Design styles the user can choose from, each with its own logical architect
+          items:
+            type: object
+            required: [id, label, description, architectId]
+            properties:
+              id: { type: string, enum: [star, oltp] }
+              label: { type: string }
+              description: { type: string }
+              architectId: { type: string }
+        subjectAreas:
+          type: array
+          description: OLTP designs only (empty for star schema). Entities grouped by subject area.
+          items:
+            type: object
+            required: [name, entityIds]
+            properties:
+              name: { type: string }
+              entityIds: { type: array, items: { type: integer } }
+        styleChecks:
+          type: array
+          description: The design style's own checks (star schema checks, or normalization issues for OLTP)
+          items:
+            type: object
+            required: [entityId, attributeId, severity, ruleId, message, suggestion]
+            properties:
+              entityId: { type: ["integer", "null"] }
+              attributeId: { type: ["integer", "null"] }
+              severity: { type: string, enum: [info, warning, critical] }
+              ruleId: { type: string }
+              message: { type: string }
+              suggestion: { type: ["string", "null"] }
         pending:
           type: object
           description: Source fields and demand items added since the design that it does not yet cover (0 before a design exists)
@@ -3100,6 +3143,9 @@ components:
         outOfSyncCount:
           type: ["integer", "null"]
           description: Physical diagrams only. Logical changes not yet pushed (real, non-ignored differences).
+        designStyle:
+          type: ["string", "null"]
+          description: Logical diagrams with a design only. The design style (star schema or OLTP).
         updatedAt: { type: string, format: date-time }
 
     Diagram:

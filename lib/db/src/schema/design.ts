@@ -19,6 +19,8 @@ export const designsTable = pgTable("designs", {
   /** idle | designing | revising | proposing | ready | failed | cancelled */
   status: text("status").notNull().default("idle"),
   statusMessage: text("status_message"),
+  /** Logical design style: star (Kimball star schema, the default) | oltp (normalized 3NF). */
+  style: text("style").notNull().default("star"),
   summary: text("summary").notNull().default(""),
   processes: jsonb("processes").$type<DesignProcess[]>().notNull().default([]),
   /** Source fields and demand items the design has seen; anything new is a change to propose. */

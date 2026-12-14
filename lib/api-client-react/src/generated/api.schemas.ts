@@ -654,12 +654,25 @@ export interface HealthStatus {
   status: string;
 }
 
+/**
+ * Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style.
+ */
+export type DesignStartStyle = typeof DesignStartStyle[keyof typeof DesignStartStyle];
+
+
+export const DesignStartStyle = {
+  star: 'star',
+  oltp: 'oltp',
+} as const;
+
 export interface DesignStart {
   instructions?: string;
   /** Redesign from scratch */
   replace?: boolean;
   /** When a design exists */
   update?: boolean;
+  /** Design style for a new design or a redesign (star = Kimball star schema, the default; oltp = normalized 3NF). An update keeps the current style. */
+  style?: DesignStartStyle;
 }
 
 export interface PhysicalUpdateStart {
@@ -785,6 +798,11 @@ export interface DesignTable {
   history: string | null;
   /** @nullable */
   process: string | null;
+  /**
+     * OLTP designs: the subject area the entity belongs to
+     * @nullable
+     */
+  subjectArea?: string | null;
   designed: boolean;
   sources: DesignTableSourcesItem[];
   joins: DesignTableJoinsItem[];
@@ -827,6 +845,58 @@ export interface DesignAssumption {
   sources: DesignAssumptionSourcesItem[];
   createdAt: string;
 }
+
+/**
+ * The design style of the logical model (star when nothing is designed yet)
+ */
+export type DesignViewStyle = typeof DesignViewStyle[keyof typeof DesignViewStyle];
+
+
+export const DesignViewStyle = {
+  star: 'star',
+  oltp: 'oltp',
+} as const;
+
+export type DesignViewStylesItemId = typeof DesignViewStylesItemId[keyof typeof DesignViewStylesItemId];
+
+
+export const DesignViewStylesItemId = {
+  star: 'star',
+  oltp: 'oltp',
+} as const;
+
+export type DesignViewStylesItem = {
+  id: DesignViewStylesItemId;
+  label: string;
+  description: string;
+  architectId: string;
+};
+
+export type DesignViewSubjectAreasItem = {
+  name: string;
+  entityIds: number[];
+};
+
+export type DesignViewStyleChecksItemSeverity = typeof DesignViewStyleChecksItemSeverity[keyof typeof DesignViewStyleChecksItemSeverity];
+
+
+export const DesignViewStyleChecksItemSeverity = {
+  info: 'info',
+  warning: 'warning',
+  critical: 'critical',
+} as const;
+
+export type DesignViewStyleChecksItem = {
+  /** @nullable */
+  entityId: number | null;
+  /** @nullable */
+  attributeId: number | null;
+  severity: DesignViewStyleChecksItemSeverity;
+  ruleId: string;
+  message: string;
+  /** @nullable */
+  suggestion: string | null;
+};
 
 /**
  * Source fields and demand items added since the design that it does not yet cover (0 before a design exists)
@@ -995,6 +1065,15 @@ export type DesignViewLinksItem = {
 
 export interface DesignView {
   modelId: number;
+  /** The design style of the logical model (star when nothing is designed yet) */
+  style: DesignViewStyle;
+  styleLabel: string;
+  /** Design styles the user can choose from, each with its own logical architect */
+  styles: DesignViewStylesItem[];
+  /** OLTP designs only (empty for star schema). Entities grouped by subject area. */
+  subjectAreas: DesignViewSubjectAreasItem[];
+  /** The design style's own checks (star schema checks, or normalization issues for OLTP) */
+  styleChecks: DesignViewStyleChecksItem[];
   /** Source fields and demand items added since the design that it does not yet cover (0 before a design exists) */
   pending: DesignViewPending;
   /** @nullable */
@@ -1110,6 +1189,11 @@ export interface DiagramSummary {
      * @nullable
      */
   outOfSyncCount?: number | null;
+  /**
+     * Logical diagrams with a design only. The design style (star schema or OLTP).
+     * @nullable
+     */
+  designStyle?: string | null;
   updatedAt: string;
 }
 

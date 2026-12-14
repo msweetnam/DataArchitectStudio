@@ -18,7 +18,8 @@ import { dataBlock, designTables, fieldHandleList, loadDesignInputs, q, type Des
 import { designForPrompt } from "./context";
 import { manualPrompt } from "./manual";
 import { applyUpdate } from "./updates";
-import { REVISE_SPEC, RESULT_SPEC, applyDesign, applyRevision, ensureDesign, setStatus, system, type DesignResult, type DesignTable, type RevisionResult } from "./run";
+import { applyDesign, applyRevision, ensureDesign, setStatus, system, type DesignResult, type DesignTable, type RevisionResult } from "./run";
+import { reviseSpec, styleDef, styleOfModel, type DesignStyleDef, type DesignStyleId } from "./styles";
 
 const CONCURRENCY = Math.max(1, Number(process.env["ARCHITECT_STEP_CONCURRENCY"]) || 3);
 const usageOf = (list: { usage: AiUsage }[]): AiUsage => list.reduce<AiUsage>((a, r) => ({ inputTokens: (a.inputTokens ?? 0) + (r.usage.inputTokens ?? 0), outputTokens: (a.outputTokens ?? 0) + (r.usage.outputTokens ?? 0) }), { inputTokens: 0, outputTokens: 0 });
@@ -115,11 +116,12 @@ function sourceLookup(inp: DesignInputs, req: { tables?: unknown; search?: unkno
 }
 
 /** Ask with lookups for source tables (the design data uses its own handles). */
-async function askDesign<T>(prompt: string, maxOutputTokens: number, signal: AbortSignal, inp: DesignInputs, lookupBudget: number): Promise<{ value: T; usage: AiUsage }> {
+async function askDesign<T>(style: DesignStyleDef, prompt: string, maxOutputTokens: number, signal: AbortSignal, inp: DesignInputs, lookupBudget: number): Promise<{ value: T; usage: AiUsage }> {
   const usage: AiUsage = { inputTokens: 0, outputTokens: 0 };
   let p = prompt;
+  const sys = await system(style);
   for (let round = 0; ; round++) {
-    const { value, reply } = await askJson<T & { lookup?: { tables?: unknown; search?: unknown } }>({ system: await system(), prompt: p, maxOutputTokens, abortSignal: signal });
+    const { value, reply } = await askJson<T & { lookup?: { tables?: unknown; search?: unknown } }>({ system: sys, prompt: p, maxOutputTokens, abortSignal: signal });
     usage.inputTokens = (usage.inputTokens ?? 0) + (reply.usage.inputTokens ?? 0);
     usage.outputTokens = (usage.outputTokens ?? 0) + (reply.usage.outputTokens ?? 0);
     const lk = (value as { lookup?: { tables?: unknown; search?: unknown } }).lookup;
@@ -139,7 +141,7 @@ const LOOKUP_DESIGN = `LOOKUP: you see only part of the sources in detail. If yo
 
 type DesignStepResult = { replies: DesignResult[]; left: CoverageGap[]; splits: number; usage: AiUsage; tableIds: number[] };
 
-export async function startDesignJob(modelId: number, diagramId: number, instructions: string) {
+export async function startDesignJob(modelId: number, diagramId: number, instructions: string, style: DesignStyleId = "star") {
   const inp = await loadDesignInputs(modelId);
   const limits = await requestLimits();
   const outBudget = Math.max(1000, Math.min(Math.round(limits.output * 0.45), 24000));
@@ -154,7 +156,8 @@ export async function startDesignJob(modelId: number, diagramId: number, instruc
   batches.forEach((b, i) => {
     const set = new Set(b);
     const items = itemsFor(inp, set, i === 0);
-    const own = fingerprint("design", instructions, manual, digest, dataBlock(inp, { tables: set, items: new Set(items) }));
+    // the star schema fingerprint is unchanged so finished steps of earlier designs are still reused
+    const own = style === "star" ? fingerprint("design", instructions, manual, digest, dataBlock(inp, { tables: set, items: new Set(items) })) : fingerprint("design", style, instructions, manual, digest, dataBlock(inp, { tables: set, items: new Set(items) }));
     const names = b.map((id) => inp.idx.tables.get(id)!.name);
     steps.push({
       label: `Designing from ${names[0]}${b.length > 1 ? ` and ${b.length - 1} linked source table${b.length === 2 ? "" : "s"}` : ""} (step ${i + 1} of ${batches.length})`,
@@ -163,7 +166,7 @@ export async function startDesignJob(modelId: number, diagramId: number, instruc
       weight: b.reduce((a, id) => a + 160 + fieldsOf(id) * 45, 0),
     });
   });
-  const job = await createJob({ kind: "design", modelId, diagramId, input: { instructions }, steps, reuseFrom: { modelId } });
+  const job = await createJob({ kind: "design", modelId, diagramId, input: { instructions, style }, steps, reuseFrom: { modelId } });
   await setStatus(modelId, "designing", `Designing from ${designTables(inp.idx).length} source tables in ${steps.length} step${steps.length === 1 ? "" : "s"} (about ${Math.max(1, Math.round(job.estimate.seconds / 60))} min)`);
   void startJob(job.id);
   return job;
@@ -176,6 +179,7 @@ async function runDesignStep(job: ArchitectJobRow, step: ArchitectJobStepRow, si
   const { tableIds, itemIds } = step.input as { tableIds: number[]; itemIds: number[] };
   const live = tableIds.filter((id) => inp.idx.tables.get(id)?.active);
   const instructions = String((job.input as { instructions?: string }).instructions ?? "");
+  const style = styleDef((job.input as { style?: string }).style);
   const first = step.ordinal === 0;
   const digest = await decisionDigest(job.diagramId!, Math.round(limits.input * 0.08));
   const carried = carriedDesign(job.state as DesignState, Math.round(limits.input * 0.15));
@@ -198,9 +202,9 @@ DATA>>>
 
 ${LOOKUP_DESIGN}
 
-${RESULT_SPEC}
-- For this step: design every table these sources need (facts, dimensions, references). Serve the demand items shown where these sources can; list an item in "left_out" only if no source could serve it. "summary" describes only this step.`;
-    return askDesign<DesignResult>(prompt, limits.output, signal, inp, Math.round(limits.input * 0.2));
+${style.resultSpec}
+- For this step: ${style.stepAsk}. Serve the demand items shown where these sources can; list an item in "left_out" only if no source could serve it. "summary" describes only this step.`;
+    return askDesign<DesignResult>(style, prompt, limits.output, signal, inp, Math.round(limits.input * 0.2));
   };
   const out = await splitRun(live, (id) => inp.idx.tables.get(id)?.name ?? `T${id}`, attempt, { onSplit: (n) => void note(`the reply was too long; retrying in smaller steps of ${n} source tables`) });
   return { replies: out.results.map((r) => r.value), left: out.left, splits: out.splits, usage: usageOf(out.results), tableIds: live };
@@ -211,11 +215,22 @@ export function mergeDesigns(list: DesignResult[]): DesignResult {
   const tables = new Map<string, DesignTable>();
   const rels = new Map<string, NonNullable<DesignResult["relationships"]>[number]>();
   const processes = new Map<string, NonNullable<DesignResult["processes"]>[number]>();
-  const out: DesignResult = { summary: "", processes: [], tables: [], relationships: [], assumptions: [], left_out: [], decisions: [], findings: [] };
+  const areas = new Map<string, { name?: string; description?: string; entities?: string[] }>();
+  const out: DesignResult = { summary: "", processes: [], subject_areas: [], tables: [], relationships: [], assumptions: [], left_out: [], decisions: [], findings: [] };
   const summaries: string[] = [];
   for (const r of list) {
     if (r.summary) summaries.push(r.summary.trim());
     for (const p of r.processes ?? []) if (p?.name && !processes.has(p.name.toLowerCase())) processes.set(p.name.toLowerCase(), p);
+    for (const a of r.subject_areas ?? []) {
+      if (!a?.name) continue;
+      const k = a.name.trim().toLowerCase();
+      const have = areas.get(k);
+      if (!have) areas.set(k, { ...a, entities: [...(a.entities ?? [])] });
+      else {
+        have.entities = [...new Set([...(have.entities ?? []), ...(a.entities ?? [])])];
+        have.description ||= a.description;
+      }
+    }
     for (const t of r.tables ?? []) {
       if (!t?.name) continue;
       const k = t.name.trim().toLowerCase();
@@ -245,6 +260,12 @@ export function mergeDesigns(list: DesignResult[]): DesignResult {
       if (tl.notes && !(hl.notes ?? "").includes(tl.notes)) hl.notes = [hl.notes, tl.notes].filter(Boolean).join(" ");
       have.grain ??= t.grain;
       have.history ??= t.history;
+      have.subject_area ??= t.subject_area;
+      if (t.keys?.length) {
+        const sig = (k: { columns?: string[] }) => (k.columns ?? []).map((c) => c.toLowerCase()).join(",");
+        const seen = new Set((have.keys ?? []).map(sig));
+        have.keys = [...(have.keys ?? []), ...t.keys.filter((k) => !seen.has(sig(k)))];
+      }
       have.definition ||= t.definition;
     }
     for (const r2 of r.relationships ?? []) {
@@ -260,6 +281,7 @@ export function mergeDesigns(list: DesignResult[]): DesignResult {
   out.tables = [...tables.values()];
   out.relationships = [...rels.values()];
   out.processes = [...processes.values()];
+  out.subject_areas = [...areas.values()];
   // an item one step could not serve but another step serves is not left out
   const served = new Set(out.tables.flatMap((t) => [...(t.lineage?.serves ?? []), ...(t.columns ?? []).flatMap((c) => c.serves ?? [])]).map((s) => String(s).toUpperCase()));
   const seenLeft = new Set<string>();
@@ -302,7 +324,7 @@ registerJobHandler("design", {
     }
     const [row] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
     if (row?.status !== "designing") return { message: "The design was replaced or cancelled meanwhile." };
-    await applyDesign(modelId, merged, { replace: true });
+    await applyDesign(modelId, merged, { replace: true, style: styleDef((job.input as { style?: string }).style).id });
     const { diagram } = await ensureDesign(modelId);
     const consistency = await checkConsistency(diagram.id);
     const g = await loadDiagramGraph(diagram.id);
@@ -358,6 +380,7 @@ export async function startRevisionJob(modelId: number, diagramId: number, assum
 
 async function revisionPrompt(modelId: number, diagramId: number, a: typeof designAssumptionsTable.$inferSelect, instead: string | null, focused: boolean, budget: number) {
   const inp = await loadDesignInputs(modelId);
+  const style = await styleOfModel(modelId);
   const g = await loadDiagramGraph(diagramId);
   const shaped = g.entities.filter((e) => a.affects.entityIds.includes(e.id)).map((e) => e.name);
   let target: string;
@@ -395,7 +418,7 @@ ${await decisionDigest(diagramId, Math.round(budget * 0.08))}
 ${data}
 DATA>>>
 ${focused ? `\n${LOOKUP_DESIGN}\n` : ""}
-${REVISE_SPEC}`;
+${reviseSpec(style)}`;
 }
 
 registerJobHandler("revision", {
@@ -407,15 +430,16 @@ registerJobHandler("revision", {
     await setStatus(modelId, "revising", "Working out what the change affects");
     const limits = await requestLimits();
     const inp = await loadDesignInputs(modelId);
+    const style = await styleOfModel(modelId);
     const full = await revisionPrompt(modelId, ctx.job.diagramId!, a, instead, false, limits.input);
     const tooBig = estimateTokens(full) > limits.input * 0.6;
     try {
-      const r = await askDesign<RevisionResult>(tooBig ? await revisionPrompt(modelId, ctx.job.diagramId!, a, instead, true, limits.input) : full, limits.output, ctx.signal, inp, Math.round(limits.input * 0.2));
+      const r = await askDesign<RevisionResult>(style, tooBig ? await revisionPrompt(modelId, ctx.job.diagramId!, a, instead, true, limits.input) : full, limits.output, ctx.signal, inp, Math.round(limits.input * 0.2));
       return { revision: r.value, usage: r.usage };
     } catch (err) {
       if (!(err instanceof IncompleteReplyError) || tooBig) throw err;
       await ctx.note("the reply was cut off; retrying with only the part of the model the change concerns");
-      const r = await askDesign<RevisionResult>(await revisionPrompt(modelId, ctx.job.diagramId!, a, instead, true, limits.input), limits.output, ctx.signal, inp, Math.round(limits.input * 0.2));
+      const r = await askDesign<RevisionResult>(style, await revisionPrompt(modelId, ctx.job.diagramId!, a, instead, true, limits.input), limits.output, ctx.signal, inp, Math.round(limits.input * 0.2));
       return { revision: r.value, usage: r.usage };
     }
   },
@@ -460,6 +484,7 @@ export async function startProposalJob(modelId: number, diagramId: number, field
 
 async function proposalPrompt(modelId: number, diagramId: number, inp: DesignInputs, fieldIds: number[], itemIds: number[], budget: number) {
   const g = await loadDiagramGraph(diagramId);
+  const style = await styleOfModel(modelId);
   const items = inp.items.filter((i) => itemIds.includes(i.id));
   const fullTarget = await designForPrompt(diagramId);
   const fullData = dataBlock(inp);
@@ -476,7 +501,7 @@ async function proposalPrompt(modelId: number, diagramId: number, inp: DesignInp
     data = dataBlock(inp, { tables: srcTables, items: new Set(itemIds) });
     lookup = LOOKUP_DESIGN;
   }
-  return `Sources or demand changed after you designed the target below. Update the target for what is new. Each update you return is applied at once and flagged for the user, who accepts or undoes it, so make each one a coherent change with a clear title (e.g. one new dimension attribute, one new measure, one new dimension). Never rename or remove anything the user edited; only add or adjust what the new data needs. If nothing needs to change, return no proposals.
+  return `Sources or demand changed after you designed the target below. Update the target for what is new. Each update you return is applied at once and flagged for the user, who accepts or undoes it, so make each one a coherent change with a clear title (e.g. ${style.updateExamples}). Never rename or remove anything the user edited; only add or adjust what the new data needs. If nothing needs to change, return no proposals.
 
 NEW SOURCE FIELDS: ${fieldHandleList(inp.idx, fieldIds) || "(none)"}
 NEW DEMAND ITEMS: ${items.map((i) => `D${i.id}`).join(", ") || "(none)"}
@@ -490,7 +515,7 @@ ${data}
 DATA>>>
 ${lookup}
 Return JSON: {"proposals":[{"title":"short","reason":"why","operations":[...]}]}
-${REVISE_SPEC.split("\n").slice(5).join("\n")}`;
+${reviseSpec(style).split("\n").slice(5).join("\n")}`;
 }
 
 registerJobHandler("proposal", {
@@ -507,7 +532,7 @@ registerJobHandler("proposal", {
       async (part) => {
         const f = part.filter((h) => h.startsWith("F")).map((h) => Number(h.slice(1)));
         const it = part.filter((h) => h.startsWith("D")).map((h) => Number(h.slice(1)));
-        return askDesign<{ proposals?: ProposalStepResult["proposals"] }>(await proposalPrompt(modelId, ctx.job.diagramId!, inp, f, it, limits.input), limits.output, ctx.signal, inp, Math.round(limits.input * 0.2));
+        return askDesign<{ proposals?: ProposalStepResult["proposals"] }>(await styleOfModel(modelId), await proposalPrompt(modelId, ctx.job.diagramId!, inp, f, it, limits.input), limits.output, ctx.signal, inp, Math.round(limits.input * 0.2));
       },
     );
     return { proposals: out.results.flatMap((r) => r.value.proposals ?? []), left: out.left, leftHandles: out.leftItems, usage: usageOf(out.results), fieldIds, itemIds } satisfies ProposalStepResult as unknown as Record<string, unknown>;
