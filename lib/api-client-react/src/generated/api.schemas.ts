@@ -1095,6 +1095,38 @@ export interface DesignView {
   links: DesignViewLinksItem[];
 }
 
+export interface DiagramVersion {
+  id: number;
+  diagramId: number;
+  name: string;
+  note: string;
+  tableCount: number;
+  relationshipCount: number;
+  createdAt: string;
+  /** False when something outside the diagram the version relies on is gone; it cannot be restored then */
+  valid: boolean;
+  /** Why the version can no longer be restored (empty when valid) */
+  problems: string[];
+}
+
+export interface DiagramVersionInput {
+  /** @minLength 1 */
+  name: string;
+  note?: string;
+}
+
+export interface DiagramVersionUpdate {
+  /** @minLength 1 */
+  name?: string;
+  note?: string;
+}
+
+export interface RestoreVersionResult {
+  /** Tables, columns, keys and relationships changed (0 when the diagram already matched the version) */
+  changeCount: number;
+  summary: string;
+}
+
 export interface ErrorResponse {
   error: string;
 }

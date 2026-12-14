@@ -1222,6 +1222,122 @@ export const ListDiagramChangesResponseItem = zod.object({
 export const ListDiagramChangesResponse = zod.array(ListDiagramChangesResponseItem)
 
 
+/**
+ * @summary Saved versions of the diagram, newest first, each with whether it can still be restored
+ */
+export const ListDiagramVersionsParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const ListDiagramVersionsResponseItem = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "note": zod.string(),
+  "tableCount": zod.int(),
+  "relationshipCount": zod.int(),
+  "createdAt": zod.coerce.date(),
+  "valid": zod.boolean().describe('False when something outside the diagram the version relies on is gone; it cannot be restored then'),
+  "problems": zod.array(zod.string()).describe('Why the version can no longer be restored (empty when valid)')
+})
+export const ListDiagramVersionsResponse = zod.array(ListDiagramVersionsResponseItem)
+
+
+/**
+ * @summary Save the diagram's current content as a named version
+ */
+export const SaveDiagramVersionParams = zod.object({
+  "diagramId": zod.coerce.number().int()
+})
+
+export const saveDiagramVersionBodyNameMin = 1;
+
+
+
+export const SaveDiagramVersionBody = zod.object({
+  "name": zod.string().min(saveDiagramVersionBodyNameMin),
+  "note": zod.string().optional()
+})
+
+export const SaveDiagramVersionResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "note": zod.string(),
+  "tableCount": zod.int(),
+  "relationshipCount": zod.int(),
+  "createdAt": zod.coerce.date(),
+  "valid": zod.boolean().describe('False when something outside the diagram the version relies on is gone; it cannot be restored then'),
+  "problems": zod.array(zod.string()).describe('Why the version can no longer be restored (empty when valid)')
+})
+
+
+/**
+ * @summary One version with whether it can still be restored and why not
+ */
+export const GetDiagramVersionParams = zod.object({
+  "versionId": zod.coerce.number().int()
+})
+
+export const GetDiagramVersionResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "note": zod.string(),
+  "tableCount": zod.int(),
+  "relationshipCount": zod.int(),
+  "createdAt": zod.coerce.date(),
+  "valid": zod.boolean().describe('False when something outside the diagram the version relies on is gone; it cannot be restored then'),
+  "problems": zod.array(zod.string()).describe('Why the version can no longer be restored (empty when valid)')
+})
+
+
+export const UpdateDiagramVersionParams = zod.object({
+  "versionId": zod.coerce.number().int()
+})
+
+export const updateDiagramVersionBodyNameMin = 1;
+
+
+
+export const UpdateDiagramVersionBody = zod.object({
+  "name": zod.string().min(updateDiagramVersionBodyNameMin).optional(),
+  "note": zod.string().optional()
+})
+
+export const UpdateDiagramVersionResponse = zod.object({
+  "id": zod.int(),
+  "diagramId": zod.int(),
+  "name": zod.string(),
+  "note": zod.string(),
+  "tableCount": zod.int(),
+  "relationshipCount": zod.int(),
+  "createdAt": zod.coerce.date(),
+  "valid": zod.boolean().describe('False when something outside the diagram the version relies on is gone; it cannot be restored then'),
+  "problems": zod.array(zod.string()).describe('Why the version can no longer be restored (empty when valid)')
+})
+
+
+export const DeleteDiagramVersionParams = zod.object({
+  "versionId": zod.coerce.number().int()
+})
+
+export const DeleteDiagramVersionResponse = zod.void()
+
+
+/**
+ * @summary Replace the diagram's content with the version's, as one step that Undo reverts
+ */
+export const RestoreDiagramVersionParams = zod.object({
+  "versionId": zod.coerce.number().int()
+})
+
+export const RestoreDiagramVersionResponse = zod.object({
+  "changeCount": zod.int().describe('Tables, columns, keys and relationships changed (0 when the diagram already matched the version)'),
+  "summary": zod.string()
+})
+
+
 export const UndoLastChangeParams = zod.object({
   "diagramId": zod.coerce.number().int()
 })

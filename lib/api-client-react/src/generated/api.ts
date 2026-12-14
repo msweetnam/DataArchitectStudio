@@ -62,6 +62,9 @@ import type {
   Diagram,
   DiagramSummary,
   DiagramUpdate,
+  DiagramVersion,
+  DiagramVersionInput,
+  DiagramVersionUpdate,
   Domain,
   DomainInput,
   DomainUpdate,
@@ -94,6 +97,7 @@ import type {
   Relationship,
   RelationshipInput,
   RelationshipUpdate,
+  RestoreVersionResult,
   SourceAddResult,
   SourceFieldUpdate,
   SourceLinkInput,
@@ -3623,6 +3627,490 @@ export function useListDiagramChanges<TData = Awaited<ReturnType<typeof listDiag
 
 
 
+
+export const getListDiagramVersionsUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/versions`
+}
+
+/**
+ * @summary Saved versions of the diagram, newest first, each with whether it can still be restored
+ */
+export const listDiagramVersions = async (diagramId: number, options?: Parameters<typeof customFetch>[1]): Promise<DiagramVersion[]> => {
+
+  return customFetch<DiagramVersion[]>(getListDiagramVersionsUrl(diagramId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListDiagramVersionsQueryKey = (diagramId: number,) => {
+    return [
+    `/api/diagrams/${diagramId}/versions`
+    ] as const;
+    }
+
+
+export const getListDiagramVersionsQueryOptions = <TData = Awaited<ReturnType<typeof listDiagramVersions>>, TError = ErrorType<unknown>>(diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramVersions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListDiagramVersionsQueryKey(diagramId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listDiagramVersions>>> = ({ signal }) => listDiagramVersions(diagramId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: diagramId !== null && diagramId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listDiagramVersions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListDiagramVersionsQueryResult = NonNullable<Awaited<ReturnType<typeof listDiagramVersions>>>
+export type ListDiagramVersionsQueryError = ErrorType<unknown>
+
+
+/** @summary Saved versions of the diagram, newest first, each with whether it can still be restored */
+export function useListDiagramVersions<TData = Awaited<ReturnType<typeof listDiagramVersions>>, TError = ErrorType<unknown>>(
+ diagramId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramVersions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDiagramVersions>>,
+          TError,
+          Awaited<ReturnType<typeof listDiagramVersions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Saved versions of the diagram, newest first, each with whether it can still be restored */
+export function useListDiagramVersions<TData = Awaited<ReturnType<typeof listDiagramVersions>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramVersions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listDiagramVersions>>,
+          TError,
+          Awaited<ReturnType<typeof listDiagramVersions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Saved versions of the diagram, newest first, each with whether it can still be restored */
+export function useListDiagramVersions<TData = Awaited<ReturnType<typeof listDiagramVersions>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramVersions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Saved versions of the diagram, newest first, each with whether it can still be restored */
+export function useListDiagramVersions<TData = Awaited<ReturnType<typeof listDiagramVersions>>, TError = ErrorType<unknown>>(
+ diagramId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listDiagramVersions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListDiagramVersionsQueryOptions(diagramId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSaveDiagramVersionUrl = (diagramId: number,) => {
+
+
+
+
+  return `/api/diagrams/${diagramId}/versions`
+}
+
+/**
+ * @summary Save the diagram's current content as a named version
+ */
+export const saveDiagramVersion = async (diagramId: number,
+    diagramVersionInput: DiagramVersionInput, options?: Parameters<typeof customFetch>[1]): Promise<DiagramVersion> => {
+
+  return customFetch<DiagramVersion>(getSaveDiagramVersionUrl(diagramId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(diagramVersionInput)
+  }
+);}
+
+
+
+
+
+export const getSaveDiagramVersionMutationKey = () => ['saveDiagramVersion'] as const;
+
+export const getSaveDiagramVersionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveDiagramVersion>>, TError,SaveDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveDiagramVersion>>, TError,SaveDiagramVersionMutationVariables, TContext> => {
+
+const mutationKey = getSaveDiagramVersionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveDiagramVersion>>, SaveDiagramVersionMutationVariables> = (props) => {
+          const {diagramId,data} = props ?? {};
+
+          return  saveDiagramVersion(diagramId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveDiagramVersionMutationResult = NonNullable<Awaited<ReturnType<typeof saveDiagramVersion>>>
+    export type SaveDiagramVersionMutationBody = BodyType<DiagramVersionInput>
+    export type SaveDiagramVersionMutationError = ErrorType<ErrorResponse>
+    export type SaveDiagramVersionMutationVariables = {diagramId: number;data: BodyType<DiagramVersionInput>}
+
+    /** @summary Save the diagram's current content as a named version */
+export const useSaveDiagramVersion = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveDiagramVersion>>, TError,SaveDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveDiagramVersion>>,
+        TError,
+        SaveDiagramVersionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSaveDiagramVersionMutationOptions(options), queryClient);
+    }
+
+export const getGetDiagramVersionUrl = (versionId: number,) => {
+
+
+
+
+  return `/api/versions/${versionId}`
+}
+
+/**
+ * @summary One version with whether it can still be restored and why not
+ */
+export const getDiagramVersion = async (versionId: number, options?: Parameters<typeof customFetch>[1]): Promise<DiagramVersion> => {
+
+  return customFetch<DiagramVersion>(getGetDiagramVersionUrl(versionId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDiagramVersionQueryKey = (versionId: number,) => {
+    return [
+    `/api/versions/${versionId}`
+    ] as const;
+    }
+
+
+export const getGetDiagramVersionQueryOptions = <TData = Awaited<ReturnType<typeof getDiagramVersion>>, TError = ErrorType<ErrorResponse>>(versionId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagramVersion>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDiagramVersionQueryKey(versionId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDiagramVersion>>> = ({ signal }) => getDiagramVersion(versionId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: versionId !== null && versionId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDiagramVersion>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetDiagramVersionQueryResult = NonNullable<Awaited<ReturnType<typeof getDiagramVersion>>>
+export type GetDiagramVersionQueryError = ErrorType<ErrorResponse>
+
+
+/** @summary One version with whether it can still be restored and why not */
+export function useGetDiagramVersion<TData = Awaited<ReturnType<typeof getDiagramVersion>>, TError = ErrorType<ErrorResponse>>(
+ versionId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagramVersion>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDiagramVersion>>,
+          TError,
+          Awaited<ReturnType<typeof getDiagramVersion>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary One version with whether it can still be restored and why not */
+export function useGetDiagramVersion<TData = Awaited<ReturnType<typeof getDiagramVersion>>, TError = ErrorType<ErrorResponse>>(
+ versionId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagramVersion>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDiagramVersion>>,
+          TError,
+          Awaited<ReturnType<typeof getDiagramVersion>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary One version with whether it can still be restored and why not */
+export function useGetDiagramVersion<TData = Awaited<ReturnType<typeof getDiagramVersion>>, TError = ErrorType<ErrorResponse>>(
+ versionId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagramVersion>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary One version with whether it can still be restored and why not */
+export function useGetDiagramVersion<TData = Awaited<ReturnType<typeof getDiagramVersion>>, TError = ErrorType<ErrorResponse>>(
+ versionId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDiagramVersion>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetDiagramVersionQueryOptions(versionId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateDiagramVersionUrl = (versionId: number,) => {
+
+
+
+
+  return `/api/versions/${versionId}`
+}
+
+export const updateDiagramVersion = async (versionId: number,
+    diagramVersionUpdate: DiagramVersionUpdate, options?: Parameters<typeof customFetch>[1]): Promise<DiagramVersion> => {
+
+  return customFetch<DiagramVersion>(getUpdateDiagramVersionUrl(versionId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(diagramVersionUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateDiagramVersionMutationKey = () => ['updateDiagramVersion'] as const;
+
+export const getUpdateDiagramVersionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDiagramVersion>>, TError,UpdateDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDiagramVersion>>, TError,UpdateDiagramVersionMutationVariables, TContext> => {
+
+const mutationKey = getUpdateDiagramVersionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDiagramVersion>>, UpdateDiagramVersionMutationVariables> = (props) => {
+          const {versionId,data} = props ?? {};
+
+          return  updateDiagramVersion(versionId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDiagramVersionMutationResult = NonNullable<Awaited<ReturnType<typeof updateDiagramVersion>>>
+    export type UpdateDiagramVersionMutationBody = BodyType<DiagramVersionUpdate>
+    export type UpdateDiagramVersionMutationError = ErrorType<ErrorResponse>
+    export type UpdateDiagramVersionMutationVariables = {versionId: number;data: BodyType<DiagramVersionUpdate>}
+
+    export const useUpdateDiagramVersion = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDiagramVersion>>, TError,UpdateDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDiagramVersion>>,
+        TError,
+        UpdateDiagramVersionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateDiagramVersionMutationOptions(options), queryClient);
+    }
+
+export const getDeleteDiagramVersionUrl = (versionId: number,) => {
+
+
+
+
+  return `/api/versions/${versionId}`
+}
+
+export const deleteDiagramVersion = async (versionId: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteDiagramVersionUrl(versionId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteDiagramVersionMutationKey = () => ['deleteDiagramVersion'] as const;
+
+export const getDeleteDiagramVersionMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteDiagramVersion>>, TError,DeleteDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteDiagramVersion>>, TError,DeleteDiagramVersionMutationVariables, TContext> => {
+
+const mutationKey = getDeleteDiagramVersionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteDiagramVersion>>, DeleteDiagramVersionMutationVariables> = (props) => {
+          const {versionId} = props ?? {};
+
+          return  deleteDiagramVersion(versionId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteDiagramVersionMutationResult = NonNullable<Awaited<ReturnType<typeof deleteDiagramVersion>>>
+
+    export type DeleteDiagramVersionMutationError = ErrorType<unknown>
+    export type DeleteDiagramVersionMutationVariables = {versionId: number}
+
+    export const useDeleteDiagramVersion = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteDiagramVersion>>, TError,DeleteDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteDiagramVersion>>,
+        TError,
+        DeleteDiagramVersionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteDiagramVersionMutationOptions(options), queryClient);
+    }
+
+export const getRestoreDiagramVersionUrl = (versionId: number,) => {
+
+
+
+
+  return `/api/versions/${versionId}/restore`
+}
+
+/**
+ * @summary Replace the diagram's content with the version's, as one step that Undo reverts
+ */
+export const restoreDiagramVersion = async (versionId: number, options?: Parameters<typeof customFetch>[1]): Promise<RestoreVersionResult> => {
+
+  return customFetch<RestoreVersionResult>(getRestoreDiagramVersionUrl(versionId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRestoreDiagramVersionMutationKey = () => ['restoreDiagramVersion'] as const;
+
+export const getRestoreDiagramVersionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDiagramVersion>>, TError,RestoreDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreDiagramVersion>>, TError,RestoreDiagramVersionMutationVariables, TContext> => {
+
+const mutationKey = getRestoreDiagramVersionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreDiagramVersion>>, RestoreDiagramVersionMutationVariables> = (props) => {
+          const {versionId} = props ?? {};
+
+          return  restoreDiagramVersion(versionId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreDiagramVersionMutationResult = NonNullable<Awaited<ReturnType<typeof restoreDiagramVersion>>>
+
+    export type RestoreDiagramVersionMutationError = ErrorType<ErrorResponse>
+    export type RestoreDiagramVersionMutationVariables = {versionId: number}
+
+    /** @summary Replace the diagram's content with the version's, as one step that Undo reverts */
+export const useRestoreDiagramVersion = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDiagramVersion>>, TError,RestoreDiagramVersionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof restoreDiagramVersion>>,
+        TError,
+        RestoreDiagramVersionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRestoreDiagramVersionMutationOptions(options), queryClient);
+    }
 
 export const getUndoLastChangeUrl = (diagramId: number,) => {
 

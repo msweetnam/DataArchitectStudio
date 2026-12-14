@@ -14,7 +14,7 @@ import {
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Link2, ArrowLeftToLine, Check, Spline, ChevronDown } from "lucide-react";
+import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Link2, ArrowLeftToLine, Check, Spline, ChevronDown, History as HistoryIcon } from "lucide-react";
 import {
   useGetDiagram,
   getGetDiagramQueryKey,
@@ -54,6 +54,7 @@ import { Explorer } from "@/components/wb/explorer";
 import { SelectionBar, CopyDialog } from "@/components/wb/selection";
 import { Properties } from "@/components/wb/properties";
 import { DomainDialog } from "@/components/wb/domains";
+import { VersionsDialog } from "@/components/wb/versions";
 import { ArchitectPanel } from "@/components/wb/chat";
 import { BottomPanel } from "@/components/wb/bottom";
 import { GenerateDialog } from "@/components/model/generate-physical";
@@ -223,6 +224,7 @@ function Workbench() {
   const [genOpen, setGenOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [delDiagram, setDelDiagram] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const askArchitect = useRef<WbCtx["askArchitect"]["current"]>(null);
   const [architectBusy, setArchitectBusy] = useState(false);
 
@@ -446,6 +448,19 @@ function Workbench() {
   const setActiveSubmodel = useCallback((id: number | null) => openScope(id, null), [openScope]);
   const setActiveView = useCallback((id: number | null) => openScope(null, id), [openScope]);
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flushLayout(); }, [flushLayout]);
+  /** Save positions still waiting for the debounce now, and wait for it (before saving a version). */
+  const saveLayoutAsync = useRef(saveLayout.mutateAsync);
+  saveLayoutAsync.current = saveLayout.mutateAsync;
+  const flushLayoutNow = useCallback(async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    if (!pending.current.size) return;
+    const positions = [...pending.current.entries()].map(([entityId, p]) => ({ entityId, x: Math.round(p.x), y: Math.round(p.y) }));
+    pending.current.clear();
+    const key = pendingSub.current;
+    const data = key.startsWith("v") ? { positions, viewId: Number(key.slice(1)) } : key.startsWith("s") ? { positions, submodelId: Number(key.slice(1)) } : { positions };
+    await saveLayoutAsync.current({ diagramId, data });
+  }, [diagramId]);
+  const afterRestore = useCallback(() => { if (saveTimer.current) clearTimeout(saveTimer.current); pending.current.clear(); localPos.current.clear(); invalidate(); }, [invalidate]);
 
   // Dragging tables off the canvas onto a submodel row in the explorer drops them there (and snaps them back on the canvas).
   const dragStart = useRef(new Map<string, { x: number; y: number }>());
@@ -981,6 +996,7 @@ function Workbench() {
           </DropdownMenu>
           <span className="w-px h-4 bg-border mx-1" />
           <ToolBtn onClick={doUndo} title="Undo (Ctrl Z)" testId="button-undo" disabled={undo.isPending}><Undo2 className="w-3.5 h-3.5" />Undo</ToolBtn>
+          <ToolBtn onClick={() => setVersionsOpen(true)} title="Save a version of this diagram, or go back to one" testId="button-versions"><HistoryIcon className="w-3.5 h-3.5" />Versions</ToolBtn>
           {isPhysical && d.diagram.sourceDiagramId && (
             <ToolBtn onClick={() => nav(`/models/${modelId}/compare/${diagramId}`)} title="Compare with the logical model and push or pull changes" testId="button-compare" disabled={status !== "ready"}>
               <ArrowLeftRight className="w-3.5 h-3.5 text-primary" />Compare
@@ -1214,6 +1230,7 @@ function Workbench() {
 
       {relDialog && <RelationshipDialog open={relDialog} onOpenChange={setRelDialog} entities={entities} />}
       <GenerateDialog modelId={modelId} open={genOpen} onOpenChange={setGenOpen} />
+      <VersionsDialog open={versionsOpen} onOpenChange={setVersionsOpen} diagramId={diagramId} tableWord={isPhysical ? "tables" : "entities"} ready={status === "ready"} beforeSave={flushLayoutNow} onRestored={afterRestore} />
       <DomainDialog domainId={domainEdit} onClose={() => setDomainEdit(null)} />
       {copyIds && <CopyDialog ids={copyIds} onClose={() => setCopyIds(null)} />}
       <AlertDialog open={!!confirmState} onOpenChange={(o) => !o && setConfirmState(null)}>

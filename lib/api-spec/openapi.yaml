@@ -783,6 +783,124 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/ChangeEntry" }
 
+  /diagrams/{diagramId}/versions:
+    parameters:
+      - name: diagramId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: listDiagramVersions
+      tags: [diagrams]
+      summary: Saved versions of the diagram, newest first, each with whether it can still be restored
+      responses:
+        "200":
+          description: Versions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DiagramVersion" }
+    post:
+      operationId: saveDiagramVersion
+      tags: [diagrams]
+      summary: Save the diagram's current content as a named version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiagramVersionInput" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagramVersion" }
+        "404":
+          description: Diagram not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: The diagram is busy (being converted or updated)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /versions/{versionId}:
+    parameters:
+      - name: versionId
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getDiagramVersion
+      tags: [diagrams]
+      summary: One version with whether it can still be restored and why not
+      responses:
+        "200":
+          description: Version
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagramVersion" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    patch:
+      operationId: updateDiagramVersion
+      tags: [diagrams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiagramVersionUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagramVersion" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    delete:
+      operationId: deleteDiagramVersion
+      tags: [diagrams]
+      responses:
+        "204":
+          description: Deleted
+
+  /versions/{versionId}/restore:
+    parameters:
+      - name: versionId
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: restoreDiagramVersion
+      tags: [diagrams]
+      summary: Replace the diagram's content with the version's, as one step that Undo reverts
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RestoreVersionResult" }
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: The version can no longer be restored, or the diagram is busy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /diagrams/{diagramId}/undo:
     parameters:
       - name: diagramId
@@ -3039,6 +3157,47 @@ components:
               id: { type: integer }
               text: { type: string }
               status: { type: string }
+
+    DiagramVersion:
+      type: object
+      required: [id, diagramId, name, note, tableCount, relationshipCount, createdAt, valid, problems]
+      properties:
+        id: { type: integer }
+        diagramId: { type: integer }
+        name: { type: string }
+        note: { type: string }
+        tableCount: { type: integer }
+        relationshipCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        valid:
+          type: boolean
+          description: False when something outside the diagram the version relies on is gone; it cannot be restored then
+        problems:
+          type: array
+          description: Why the version can no longer be restored (empty when valid)
+          items: { type: string }
+
+    DiagramVersionInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        note: { type: string }
+
+    DiagramVersionUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        note: { type: string }
+
+    RestoreVersionResult:
+      type: object
+      required: [changeCount, summary]
+      properties:
+        changeCount:
+          type: integer
+          description: Tables, columns, keys and relationships changed (0 when the diagram already matched the version)
+        summary: { type: string }
 
     ErrorResponse:
       type: object

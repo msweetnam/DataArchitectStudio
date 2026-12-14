@@ -274,3 +274,32 @@ export type SubmodelMemberRow = typeof submodelMembersTable.$inferSelect;
 export type ViewRow = typeof viewsTable.$inferSelect;
 export type ViewMemberRow = typeof viewMembersTable.$inferSelect;
 export type TransformationRow = typeof transformationsTable.$inferSelect;
+
+/** What a saved diagram version holds: the diagram's own rows (with their ids) plus names of the outside things it uses. */
+export type DiagramVersionContent = {
+  entities: EntityRow[];
+  attributes: AttributeRow[];
+  constraints: ConstraintRow[];
+  relationships: RelationshipRow[];
+  submodels: SubmodelRow[];
+  members: SubmodelMemberRow[];
+  transformations: Omit<TransformationRow, "updatedAt">[];
+  /** Names at save time, so a version that can no longer be restored can say what is gone. */
+  refs: { domains: Record<string, string>; logicalEntities: Record<string, string>; demandItems: Record<string, string> };
+};
+
+/** A named snapshot of a diagram's content the user saved and can go back to. */
+export const diagramVersionsTable = pgTable("diagram_versions", {
+  id: serial("id").primaryKey(),
+  diagramId: integer("diagram_id")
+    .notNull()
+    .references(() => diagramsTable.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  note: text("note").notNull().default(""),
+  tableCount: integer("table_count").notNull().default(0),
+  relationshipCount: integer("relationship_count").notNull().default(0),
+  content: jsonb("content").$type<DiagramVersionContent>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("diagram_versions_diagramId_idx").on(t.diagramId)]);
+
+export type DiagramVersionRow = typeof diagramVersionsTable.$inferSelect;

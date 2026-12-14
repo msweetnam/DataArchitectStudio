@@ -27,6 +27,9 @@ import {
   type TableLineage,
   type ColumnLineage,
   designsTable,
+  transformationsTable,
+  type SubmodelRow,
+  type TransformationRow,
 } from "@workspace/db";
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -747,7 +750,52 @@ type Snapshot = {
   viewMembers?: ViewMemberRow[];
   domain?: DomainRow;
   boundAttributes?: AttributeRow[];
+  restore?: RestoreUndo;
 };
+
+/**
+ * What undoing a version restore needs: the change rows the restore wrote (reverted newest first) and the parts of
+ * the diagram that are not in the change log (positions, submodels, transformations) as they were before it.
+ */
+export type RestoreUndo = {
+  changeIds: number[];
+  positions: { id: number; x: number; y: number }[];
+  submodels: SubmodelRow[];
+  members: SubmodelMemberRow[];
+  transformations: Omit<TransformationRow, "updatedAt">[];
+};
+
+/** Put a diagram's submodels (with members) and transformations back to the given rows, keeping their ids. */
+export async function replaceViews(
+  diagramId: number,
+  v: { submodels: SubmodelRow[]; members: SubmodelMemberRow[]; transformations: Omit<TransformationRow, "updatedAt">[] },
+) {
+  await db.delete(submodelsTable).where(eq(submodelsTable.diagramId, diagramId));
+  await db.delete(transformationsTable).where(eq(transformationsTable.diagramId, diagramId));
+  if (v.submodels.length) await db.insert(submodelsTable).values(v.submodels.map((s) => ({ ...s, diagramId })));
+  const live = new Set(
+    (await db.select({ id: entitiesTable.id }).from(entitiesTable).where(eq(entitiesTable.diagramId, diagramId))).map((e) => e.id),
+  );
+  const members = v.members.filter((m) => live.has(m.entityId));
+  if (members.length) await db.insert(submodelMembersTable).values(members);
+  if (v.transformations.length)
+    await db.insert(transformationsTable).values(
+      v.transformations.map(({ ...t }) => {
+        delete (t as { updatedAt?: unknown }).updatedAt;
+        return { ...t, diagramId, targetEntityId: t.targetEntityId && live.has(t.targetEntityId) ? t.targetEntityId : null };
+      }),
+    );
+}
+
+async function revertRestore(diagramId: number, r: RestoreUndo) {
+  const rows = r.changeIds.length
+    ? await db.select().from(changesTable).where(and(inArray(changesTable.id, r.changeIds), eq(changesTable.undone, false)))
+    : [];
+  for (const c of rows.sort((a, b) => b.id - a.id)) await revertChange(c);
+  for (const p of r.positions)
+    await db.update(entitiesTable).set({ x: p.x, y: p.y }).where(and(eq(entitiesTable.id, p.id), eq(entitiesTable.diagramId, diagramId)));
+  await replaceViews(diagramId, r);
+}
 
 async function restoreConstraints(rows: ConstraintRow[] | undefined) {
   for (const c of rows ?? []) {
@@ -793,7 +841,9 @@ export async function revertChange(last: ChangeRow): Promise<ChangeRow> {
   const before = (last.before ?? {}) as Snapshot;
   const after = (last.after ?? {}) as Snapshot;
 
-  if (last.action === "create") {
+  if (last.objectType === "diagram" && before.restore) {
+    await revertRestore(diagramId, before.restore);
+  } else if (last.action === "create") {
     if (last.objectType === "entity" && last.objectId) {
       await db.delete(entitiesTable).where(eq(entitiesTable.id, last.objectId));
     } else if (last.objectType === "attribute" && last.objectId) {
@@ -838,7 +888,12 @@ export async function revertChange(last: ChangeRow): Promise<ChangeRow> {
         await db.insert(relationshipsTable).values(r).onConflictDoNothing();
       }
       await restoreConstraints(before.constraints);
-      for (const m of before.members ?? []) await db.insert(submodelMembersTable).values(m).onConflictDoNothing();
+      // Only into submodels that still exist (a version restore may have replaced them; its undo puts them back).
+      const mem = before.members ?? [];
+      const subIds = mem.length
+        ? new Set((await db.select({ id: submodelsTable.id }).from(submodelsTable).where(inArray(submodelsTable.id, [...new Set(mem.map((m) => m.submodelId))]))).map((x) => x.id))
+        : new Set<number>();
+      for (const m of mem) if (subIds.has(m.submodelId)) await db.insert(submodelMembersTable).values(m).onConflictDoNothing();
       // the view may have been deleted since: only restore into views that still exist
       for (const m of before.viewMembers ?? []) await db.execute(sql`insert into diagram_view_members (id, view_id, entity_id, x, y) select ${m.id}, ${m.viewId}, ${m.entityId}, ${m.x}, ${m.y} where exists (select 1 from diagram_views where id = ${m.viewId}) on conflict do nothing`);
     } else if (before.attribute) {

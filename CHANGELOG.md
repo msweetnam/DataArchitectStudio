@@ -3,6 +3,13 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.14.0 — 2026-12-14
+- Versions (toolbar): save a diagram as a named version with an optional note, and go back to it later. The list shows each version's name, date, table and relationship count.
+- A version keeps tables, columns, keys, indexes, checks, relationships, positions and submodels (and transformations on medallion diagrams).
+- Restoring replaces the diagram's content as one step in History; Undo puts the previous content back. The restored changes count as your edits in compare/sync and on the logical model.
+- A version that relies on something that is gone (a deleted domain, logical tables a physical version traces to, removed source fields or demand items) can't be restored and says why.
+- Versions can be renamed and deleted.
+
 ## 1.13.0 — 2026-12-14
 - Design styles: when you generate or redesign the logical model you choose its style. Star schema (OLAP) is the default and works as before, designed by the Kimball architect. OLTP (normalized) is designed by the new OLTP architect: a third-normal-form model of entities with surrogate and natural keys, unique keys, reference tables for coded values, associative entities for many-to-many relationships and auditing columns, built from the same sources and demand with the same lineage, assumptions and automatic updates.
 - The OLTP architect has its own persona, naming conventions and practices, editable under Architects like the Kimball architect.

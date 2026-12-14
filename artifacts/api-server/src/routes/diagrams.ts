@@ -108,6 +108,16 @@ import {
   getSubmodel,
 } from "../lib/modelStore";
 import { runLint } from "../lib/lint";
+import { saveVersion, listVersions, getVersion, serializeVersion, renameVersion, deleteVersion, restoreVersion, VersionError } from "../lib/versions";
+import {
+  ListDiagramVersionsResponse,
+  SaveDiagramVersionBody,
+  SaveDiagramVersionResponse,
+  GetDiagramVersionResponse,
+  UpdateDiagramVersionBody,
+  UpdateDiagramVersionResponse,
+  RestoreDiagramVersionResponse,
+} from "@workspace/api-zod";
 import { generate } from "../lib/generators";
 import { formatsForFamily } from "../lib/targetPacks";
 import { chat, review } from "../lib/architect";
@@ -541,6 +551,83 @@ router.delete("/relationships/:relationshipId", async (req, res): Promise<void> 
   if (!r) return fail(res, 404, "Relationship not found");
   await relint(r.change.diagramId);
   res.status(204).end();
+});
+
+// ---------- saved versions ----------
+
+function versionFail(res: Parameters<typeof fail>[0], e: unknown) {
+  if (e instanceof VersionError) return fail(res, e.status, e.message);
+  throw e;
+}
+
+router.get("/diagrams/:diagramId/versions", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  if (!id) return fail(res, 404, "Diagram not found");
+  try {
+    res.json(ListDiagramVersionsResponse.parse(await listVersions(id)));
+  } catch (e) {
+    versionFail(res, e);
+  }
+});
+
+router.post("/diagrams/:diagramId/versions", async (req, res): Promise<void> => {
+  const id = intParam(req, "diagramId");
+  const input = body(SaveDiagramVersionBody, req, res);
+  if (!input) return;
+  if (!id) return fail(res, 404, "Diagram not found");
+  if (!input.name.trim()) return fail(res, 400, "A version needs a name");
+  try {
+    const v = await saveVersion(id, input);
+    res.status(201).json(SaveDiagramVersionResponse.parse(serializeVersion(v, [])));
+  } catch (e) {
+    versionFail(res, e);
+  }
+});
+
+router.get("/versions/:versionId", async (req, res): Promise<void> => {
+  const id = intParam(req, "versionId");
+  if (!id) return fail(res, 404, "Version not found");
+  try {
+    const { v, problems } = await getVersion(id);
+    res.json(GetDiagramVersionResponse.parse(serializeVersion(v, problems)));
+  } catch (e) {
+    versionFail(res, e);
+  }
+});
+
+router.patch("/versions/:versionId", async (req, res): Promise<void> => {
+  const id = intParam(req, "versionId");
+  const input = body(UpdateDiagramVersionBody, req, res);
+  if (!input) return;
+  if (!id) return fail(res, 404, "Version not found");
+  try {
+    res.json(UpdateDiagramVersionResponse.parse(await renameVersion(id, input)));
+  } catch (e) {
+    versionFail(res, e);
+  }
+});
+
+router.delete("/versions/:versionId", async (req, res): Promise<void> => {
+  const id = intParam(req, "versionId");
+  if (!id) return fail(res, 404, "Version not found");
+  try {
+    await deleteVersion(id);
+    res.status(204).end();
+  } catch (e) {
+    versionFail(res, e);
+  }
+});
+
+router.post("/versions/:versionId/restore", async (req, res): Promise<void> => {
+  const id = intParam(req, "versionId");
+  if (!id) return fail(res, 404, "Version not found");
+  try {
+    const r = await restoreVersion(id);
+    await relint(r.diagram.id);
+    res.json(RestoreDiagramVersionResponse.parse({ changeCount: r.changeCount, summary: r.summary }));
+  } catch (e) {
+    versionFail(res, e);
+  }
 });
 
 // ---------- history ----------
