@@ -594,6 +594,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
   const ignored = new Set(ctx.state.ignored ?? []);
   const fabric = ctx.family === "fabric";
   const redshift = ctx.family === "redshift";
+  const lake = ctx.family === "athena" || ctx.family === "emr";
   const lCount = new Map<number, number>();
   for (const a of L.attributes) lCount.set(a.entityId, (lCount.get(a.entityId) ?? 0) + 1);
   const pCount = new Map<number, number>();
@@ -708,7 +709,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
   }
 
   // ---- attributes ----
-  const checksExpected = (fabric && ctx.warehouse) || redshift;
+  const checksExpected = (fabric && ctx.warehouse) || redshift || lake;
   for (const m of mt.attributes) {
     const l = lAttr.get(m.L)!;
     const p = pAttr.get(m.P)!;
@@ -838,7 +839,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
     const le = lEnt.get(l.entityId)!;
     const created = anyChange(ctx, "L", "constraint", l.id);
     const physDeleted = !created && deletedSource("constraint", l.id);
-    const platform = (fabric && (l.kind === "ie" || (l.kind === "check" && ctx.warehouse))) || (redshift && (l.kind === "ie" || l.kind === "check"));
+    const platform = (fabric && (l.kind === "ie" || (l.kind === "check" && ctx.warehouse))) || ((redshift || lake) && (l.kind === "ie" || l.kind === "check"));
     push({
       kind: "constraint",
       status: "only_logical",
@@ -852,8 +853,8 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
       expected: platform || (!created && !physDeleted),
       expectedReason: platform
         ? l.kind === "ie"
-          ? redshift ? "Redshift has no indexes" : "Fabric has no user-defined indexes"
-          : redshift ? "Redshift does not support check constraints" : "Fabric Warehouse does not enforce check constraints"
+          ? redshift ? "Redshift has no indexes" : lake ? "S3 tables have no indexes" : "Fabric has no user-defined indexes"
+          : redshift ? "Redshift does not support check constraints" : lake ? "S3 tables do not enforce check constraints" : "Fabric Warehouse does not enforce check constraints"
         : "Not carried into the physical model at conversion",
     });
   }

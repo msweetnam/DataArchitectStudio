@@ -14,6 +14,11 @@ export const FAMILY_FORMATS: Record<string, OutputFormatDef[]> = {
     { id: "fabric-warehouse-tsql", label: "Fabric Warehouse - T-SQL DDL", language: "sql" },
   ],
   redshift: [{ id: "redshift-ddl", label: "Amazon Redshift DDL", language: "sql" }],
+  athena: [{ id: "athena-ddl", label: "Amazon Athena DDL (Glue catalog)", language: "sql" }],
+  emr: [
+    { id: "emr-sparksql", label: "Amazon EMR - Spark SQL", language: "sql" },
+    { id: "emr-pyspark", label: "Amazon EMR - PySpark script", language: "python" },
+  ],
 };
 
 type PracticeSeed = { title: string; category: string; content: string };
@@ -499,7 +504,164 @@ const REDSHIFT: TargetSeed = {
   ],
 };
 
-export const SEED_TARGETS: TargetSeed[] = [PG, ONELAKE, KIMBALL_LOGICAL, OLTP_LOGICAL, REDSHIFT];
+/** Practices shared by the S3 data lake targets (Athena and EMR), which both write tables to S3 and register them in the Glue catalog. */
+const S3_LAKE: PracticeSeed[] = [
+  {
+    title: "Medallion layers on S3",
+    category: "architecture",
+    content:
+      "Bronze holds raw source data as landed; silver holds cleansed, conformed, deduplicated business entities; gold implements the Kimball logical model as star schemas for consumption. Each layer is its own Glue database (`bronze`, `silver`, `gold`) and its own S3 prefix. Without a medallion design, the logical model is implemented directly as the consumption layer.",
+  },
+  {
+    title: "Table format per table",
+    category: "format",
+    content:
+      "Record `tableFormat` in table options: `iceberg` (default) for any table that is updated, merged or deleted from (silver, gold, SCD2 dimensions), since Iceberg gives ACID writes, schema evolution, time travel and hidden partitioning; `parquet` for append-only raw or archive data that is only read (bronze landing, large immutable logs); `orc` only where an existing Hive pipeline needs it. Optionally set `compression` (snappy, zstd or gzip; zstd is a good default for Iceberg).",
+  },
+  {
+    title: "Partition for pruning, not by key",
+    category: "partitioning",
+    content:
+      "Set `partitionBy` only on large tables (tens of GB and up), on a low-cardinality column the common queries filter by: a date, or for Iceberg a transform such as `day(order_ts)`, `month(order_date)` or `bucket(16, customer_key)`. Aim for partitions of hundreds of MB or more; never partition by a surrogate or natural key. Parquet/ORC (Hive-style) partitions are folders and need plain columns; Iceberg partitions are hidden, so queries filter on the source column. Small dimensions are not partitioned.",
+  },
+  {
+    title: "S3 locations",
+    category: "storage",
+    content:
+      "Every table lives under its own S3 prefix: `s3://<bucket>/<database>/<table>/`. Leave `location` empty to use that convention (the script header says which bucket placeholder to replace), or set `location` to a full `s3://` URI when the table must live somewhere else. Never point two tables at the same prefix, and keep raw (bronze) and curated (silver, gold) data in separate buckets or prefixes so access can be granted per layer.",
+  },
+  {
+    title: "Keys and checks are not enforced",
+    category: "keys",
+    content:
+      "The Glue catalog, Athena and Spark have no primary, unique or foreign key constraints and no indexes. Keep the keys in the model (they are written as comments in the scripts) and enforce uniqueness, referential integrity and allowed values in the pipeline (MERGE on the business key, data quality checks). Replace indexes with partitioning, Iceberg sort order or bucketing.",
+  },
+  {
+    title: "Surrogate keys from the pipeline",
+    category: "keys",
+    content:
+      "There are no identity columns. Generate dimension surrogate keys (BIGINT) in the load: ROW_NUMBER() over new members plus the current maximum key, or a stable hash of the natural key (xxhash64) when loads run in parallel. The Unknown member keeps key -1.",
+  },
+  {
+    title: "Lowercase snake_case names",
+    category: "naming",
+    content:
+      "The Glue catalog stores database, table and column names in lowercase, so mixed case is lost and names that differ only by case collide. Use lowercase snake_case with letters, digits and underscores only, and avoid reserved words (date, timestamp, order, group, user, partition) as column names.",
+  },
+  {
+    title: "Small files and maintenance",
+    category: "performance",
+    content:
+      "Many small files make every query slow. Write files of roughly 128 to 512 MB, compact Iceberg tables regularly (OPTIMIZE ... REWRITE DATA in Athena, rewrite_data_files in Spark) and expire old snapshots (VACUUM / expire_snapshots). Order data within files by the columns most used in filters.",
+  },
+  {
+    title: "Audit columns",
+    category: "integrity",
+    content: "Add `_ingested_at TIMESTAMP`, `_source_system STRING` and `_batch_id STRING` to bronze and silver tables for traceability.",
+  },
+];
+
+const ATHENA: TargetSeed = {
+  id: "athena",
+  name: "Amazon Athena (S3 + Glue)",
+  family: "athena",
+  description:
+    "Analytical tables on an S3 data lake queried by Amazon Athena, registered in the AWS Glue Data Catalog. Produces Athena DDL: Iceberg tables and CREATE EXTERNAL TABLE for Parquet or ORC, with partitioning and S3 locations. Medallion and Kimball oriented.",
+  persona:
+    "You are a senior AWS data lake architect who designs tables for Amazon Athena on S3 with the AWS Glue Data Catalog. You choose Apache Iceberg for tables that change and plain Parquet for append-only data, partition for pruning so queries scan (and cost) as little as possible, and lay data out under clear S3 prefixes per layer. You know Athena's engine (Trino) and its DDL (Hive-style for external tables, Iceberg tables with hidden partition transforms), that the Glue catalog lowercases names, and that nothing enforces keys. You implement Kimball star schemas in the gold layer. You are direct and practical, and you push back on choices that will make queries scan too much, create small files or break on lowercase names.",
+  namingConventions: `- lowercase snake_case only (letters, digits, underscore). The Glue catalog lowercases every name.
+- One Glue database per layer or subject area (\`bronze\`, \`silver\`, \`gold\`, or \`sales_raw\`, \`sales\`); facts \`fact_<process>\`, dimensions \`dim_<thing>\`.
+- Surrogate keys: \`<dim>_key\` (BIGINT). Natural keys keep the business name with \`_id\` / \`_code\`.
+- S3 prefix per table: \`s3://<bucket>/<database>/<table>/\`.
+- Avoid reserved words as column names (date, timestamp, order, group, user, partition, range); they need backticks in DDL and double quotes in queries.`,
+  typeMappings: [
+    { logicalType: "Integer", physicalType: "INT" },
+    { logicalType: "BigInteger / Surrogate key", physicalType: "BIGINT", notes: "No identity: generate keys in the pipeline" },
+    { logicalType: "SmallInteger", physicalType: "SMALLINT", notes: "Iceberg: INT" },
+    { logicalType: "String(n)", physicalType: "STRING", notes: "Parquet/ORC tables may use VARCHAR(n); Iceberg has STRING only" },
+    { logicalType: "Text", physicalType: "STRING" },
+    { logicalType: "Decimal(p,s) / Money / Currency", physicalType: "DECIMAL(p,s)", notes: "Precision up to 38; DECIMAL(19,4) for money" },
+    { logicalType: "Float", physicalType: "DOUBLE" },
+    { logicalType: "Boolean", physicalType: "BOOLEAN" },
+    { logicalType: "Date", physicalType: "DATE" },
+    { logicalType: "DateTime / Timestamp", physicalType: "TIMESTAMP", notes: "Store instants in UTC; Iceberg timestamps have microsecond precision" },
+    { logicalType: "Time", physicalType: "STRING", notes: "No time type" },
+    { logicalType: "UUID / GUID", physicalType: "STRING" },
+    { logicalType: "JSON / Document", physicalType: "STRING", notes: "Or STRUCT/ARRAY/MAP when the shape is fixed" },
+    { logicalType: "Binary / Blob", physicalType: "BINARY" },
+  ],
+  practices: [
+    ...S3_LAKE,
+    {
+      title: "Athena DDL by format",
+      category: "format",
+      content:
+        "Iceberg tables use `CREATE TABLE ... LOCATION ... TBLPROPERTIES ('table_type'='ICEBERG')`, list partition columns in the column list and may partition by transforms (year, month, day, hour, bucket, truncate). Parquet and ORC tables use `CREATE EXTERNAL TABLE`; their partition columns are NOT in the column list but in `PARTITIONED BY (col type)`, and new partitions must be registered (MSCK REPAIR TABLE, ALTER TABLE ADD PARTITION or partition projection). Athena has no NOT NULL: nullability is documented, not enforced.",
+    },
+    {
+      title: "Scan less, pay less",
+      category: "performance",
+      content:
+        "Athena bills by data scanned. Use columnar formats (Parquet, Iceberg on Parquet) with compression, partition large facts by date, and keep gold tables narrow. Avoid wide STRING columns holding JSON in gold; flatten the attributes reports need.",
+    },
+    ...KIMBALL_IMPL,
+  ],
+};
+
+const EMR: TargetSeed = {
+  id: "emr",
+  name: "Amazon EMR (Spark on S3 + Glue)",
+  family: "emr",
+  description:
+    "Analytical tables on an S3 data lake built with Apache Spark on Amazon EMR, registered in the AWS Glue Data Catalog. Produces Spark SQL DDL and a PySpark script for Iceberg, Parquet or ORC tables with partitioning and S3 locations. Medallion and Kimball oriented.",
+  persona:
+    "You are a senior AWS big data architect who builds data lakes with Apache Spark on Amazon EMR, the AWS Glue Data Catalog as metastore and Amazon S3 for storage. You use Apache Iceberg for tables that are merged, updated or rebuilt (silver and gold) and Parquet for raw landing data, design partitioning and file sizes for Spark's reads and writes, and implement Kimball star schemas in the gold layer with pipeline-generated surrogate keys. You know Spark SQL DDL, Iceberg's hidden partition transforms and MERGE INTO, and that nothing enforces keys. You are direct and practical, and you push back on choices that cause small files, skewed partitions or shuffles that do not need to happen.",
+  namingConventions: `- lowercase snake_case only (letters, digits, underscore). The Glue catalog lowercases every name.
+- One Glue database per layer or subject area (\`bronze\`, \`silver\`, \`gold\`); facts \`fact_<process>\`, dimensions \`dim_<thing>\`.
+- Surrogate keys: \`<dim>_key\` (BIGINT). Natural keys keep the business name with \`_id\` / \`_code\`.
+- S3 prefix per table: \`s3://<bucket>/<database>/<table>/\`.
+- Avoid reserved words and spaces; they need backticks in Spark SQL.`,
+  typeMappings: [
+    { logicalType: "Integer", physicalType: "INT" },
+    { logicalType: "BigInteger / Surrogate key", physicalType: "BIGINT", notes: "No identity: generate keys in Spark" },
+    { logicalType: "SmallInteger", physicalType: "SMALLINT", notes: "Iceberg stores it as INT" },
+    { logicalType: "String(n)", physicalType: "STRING" },
+    { logicalType: "Text", physicalType: "STRING" },
+    { logicalType: "Decimal(p,s) / Money / Currency", physicalType: "DECIMAL(p,s)", notes: "Precision up to 38; DECIMAL(19,4) for money" },
+    { logicalType: "Float", physicalType: "DOUBLE" },
+    { logicalType: "Boolean", physicalType: "BOOLEAN" },
+    { logicalType: "Date", physicalType: "DATE" },
+    { logicalType: "DateTime / Timestamp", physicalType: "TIMESTAMP", notes: "Session time zone UTC" },
+    { logicalType: "Time", physicalType: "STRING", notes: "No time type" },
+    { logicalType: "UUID / GUID", physicalType: "STRING" },
+    { logicalType: "JSON / Document", physicalType: "STRING", notes: "Or STRUCT/ARRAY/MAP when the shape is fixed" },
+    { logicalType: "Binary / Blob", physicalType: "BINARY" },
+  ],
+  practices: [
+    ...S3_LAKE,
+    {
+      title: "Spark on EMR with the Glue catalog",
+      category: "platform",
+      content:
+        "Run Spark with the Glue Data Catalog as metastore and Iceberg's SparkSessionCatalog (GlueCatalog, S3FileIO) so Iceberg, Parquet and ORC tables share one catalog. Iceberg tables use `USING iceberg`, partition by columns or transforms (years, months, days, hours, bucket, truncate) and accept NOT NULL; Parquet and ORC tables use `USING parquet` / `USING orc` and partition by plain columns.",
+    },
+    {
+      title: "Load with MERGE INTO",
+      category: "pipelines",
+      content:
+        "Load silver and gold Iceberg tables with MERGE INTO on the business key (SCD2: expire the current row, insert the new one). Bronze Parquet tables are appended. Avoid full overwrites of large tables; overwrite only the partitions a run touches (dynamic partition overwrite).",
+    },
+    {
+      title: "Shuffle and file sizes",
+      category: "performance",
+      content:
+        "Repartition or sort by the partition column before writing so each partition gets a few large files; enable adaptive query execution. Broadcast small dimensions in fact joins. Bucket (Iceberg bucket transform) only very large tables joined on the same key.",
+    },
+    ...KIMBALL_IMPL,
+  ],
+};
+
+export const SEED_TARGETS: TargetSeed[] = [PG, ONELAKE, KIMBALL_LOGICAL, OLTP_LOGICAL, REDSHIFT, ATHENA, EMR];
 
 export async function seedTargets(): Promise<void> {
   for (const [i, t] of SEED_TARGETS.entries()) {
@@ -566,7 +728,7 @@ export function isLogicalFamily(family: string): boolean {
 
 /** Lake-style families can be converted as a bronze/silver/gold medallion design. */
 export function supportsMedallion(family: string): boolean {
-  return family === "fabric";
+  return family === "fabric" || family === "athena" || family === "emr";
 }
 
 export function formatsForFamily(family: string): OutputFormatDef[] {

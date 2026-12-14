@@ -3,6 +3,13 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.16.0 — 2026-12-14
+- Amazon Athena and Amazon EMR are new platforms for "Generate physical model" (tables on S3, registered in the AWS Glue Data Catalog), each with its own architect and an editable knowledge pack in Settings: naming, type mappings, table formats (Iceberg, Parquet, ORC), partitioning, S3 locations, keys that are not enforced, file sizes and maintenance, plus the Kimball implementation practices. Both offer the bronze/silver/gold medallion option like OneLake, and their architects convert, chat, review and work with Compare like the other platforms.
+- Athena DDL output: CREATE DATABASE for each Glue database, Iceberg tables (CREATE TABLE ... 'table_type' = 'ICEBERG' with partition transforms such as day(col) or bucket(16, col)) and CREATE EXTERNAL TABLE for Parquet and ORC (partition columns in PARTITIONED BY, with a reminder to register partitions), S3 locations, compression and column comments.
+- EMR outputs: Spark SQL DDL (USING iceberg, parquet or orc, with the Glue and Iceberg settings to run it) and a PySpark script that builds the Spark session and creates every database and table. Keys, foreign keys, checks and indexes are listed as comments in all S3 scripts.
+- On Athena and EMR diagrams, Properties has an "S3 table" section to set each table's format, partitioning, S3 location and compression.
+- Review flags S3 lake problems: types the engine lacks, names that are not lowercase (the Glue catalog lowercases them), Athena reserved words, table options it cannot use, partitioning by the primary key, and indexes and checks that are not enforced.
+
 ## 1.15.1 — 2026-12-14
 - Dragging tables on very large diagrams is smoother: zoomed out, relationship lines are drawn as thin plain lines without their end marks or dashes (they come back when you zoom in or select a line), and moving a table no longer redraws the panels and dialogs around the diagram.
 

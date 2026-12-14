@@ -79,6 +79,49 @@ function RedshiftOptions({ e, opts, setOpt }: { e: Entity; opts: Record<string, 
   );
 }
 
+/** Table options the Athena and EMR generators read; shown as their own section on S3 data lake diagrams. */
+const S3_KEYS = ["tableFormat", "partitionBy", "location", "compression"];
+const S3_FORMATS = ["iceberg", "parquet", "orc"];
+const S3_COMPRESSIONS = ["", "snappy", "zstd", "gzip"];
+
+function S3Options({ e, opts, setOpt, family }: { e: Entity; opts: Record<string, string>; setOpt: (next: Record<string, string>) => void; family: string }) {
+  const set = (patch: Record<string, string>) => {
+    const n = { ...opts };
+    for (const [key, val] of Object.entries(patch)) {
+      if (val.trim()) n[key] = val.trim();
+      else delete n[key];
+    }
+    setOpt(n);
+  };
+  const format = (opts["tableFormat"] ?? "").toLowerCase() || "iceberg";
+  const iceberg = format === "iceberg";
+  const sel = "w-full h-6 bg-card border rounded-[2px] text-[12px] px-1 font-mono";
+  const db = (e.schemaName || "default").toLowerCase();
+  const day = family === "athena" ? "day" : "days";
+  const dateCols = e.attributes.filter((a) => /date|time/i.test(a.dataType)).map((a) => a.name);
+  const suggestions = [
+    ...e.attributes.map((a) => a.name),
+    ...(iceberg ? [...dateCols.map((c) => `${day}(${c})`), ...dateCols.map((c) => `${family === "athena" ? "month" : "months"}(${c})`), ...e.attributes.filter((a) => a.isPrimaryKey).map((a) => `bucket(16, ${a.name})`)] : []),
+  ];
+  return (
+    <div className="pt-2 space-y-1" data-testid="section-s3-options">
+      <div className="eyebrow mb-1">S3 table (Glue catalog)</div>
+      <Field label="Format"><Seg value={S3_FORMATS.includes(format) ? format : "iceberg"} options={S3_FORMATS} testId="seg-s3-format" onChange={(v) => set({ tableFormat: v })} /></Field>
+      <Field label="Partition by"><Commit key={`pb${e.id}${opts["partitionBy"] ?? ""}`} value={opts["partitionBy"] ?? ""} mono list={`s3-part-${e.id}`} testId="input-s3-partitionby" placeholder={iceberg ? `col, ${day}(col), bucket(16, col)` : "col1, col2"} onCommit={(x) => set({ partitionBy: x })} /></Field>
+      <datalist id={`s3-part-${e.id}`}>{suggestions.map((n) => <option key={n} value={n} />)}</datalist>
+      <Field label="Location"><Commit key={`loc${e.id}${opts["location"] ?? ""}`} value={opts["location"] ?? ""} mono testId="input-s3-location" placeholder={`s3://your-data-lake-bucket/${db}/${e.name.toLowerCase()}/`} onCommit={(x) => set({ location: x })} /></Field>
+      <Field label="Compression">
+        <select data-testid="select-s3-compression" value={opts["compression"] ?? ""} className={sel} onChange={(x) => set({ compression: x.target.value })}>
+          {S3_COMPRESSIONS.map((c) => <option key={c} value={c}>{c || "(default)"}</option>)}
+        </select>
+      </Field>
+      <p className="text-[10.5px] text-muted-foreground leading-snug">
+        {iceberg ? "Iceberg partitions can use transforms (year, month, day, hour, bucket, truncate)." : "Parquet and ORC partitions are folders: plain columns only."} Leave the location empty to use the bucket placeholder in the script.
+      </p>
+    </div>
+  );
+}
+
 function EntityProps({ e }: { e: Entity }) {
   const { ops, confirm, select, findingsByEntity, isPhysical, modelId, targetFamily } = useWb();
   const [k, setK] = useState("");
@@ -86,7 +129,8 @@ function EntityProps({ e }: { e: Entity }) {
   const opts = e.options ?? {};
   const setOpt = (next: Record<string, string>) => ops.updateEntity(e.id, { options: next });
   const redshift = isPhysical && targetFamily === "redshift";
-  const listed = Object.entries(opts).filter(([key]) => !(redshift && REDSHIFT_KEYS.includes(key)));
+  const s3 = isPhysical && (targetFamily === "athena" || targetFamily === "emr");
+  const listed = Object.entries(opts).filter(([key]) => !(redshift && REDSHIFT_KEYS.includes(key)) && !(s3 && S3_KEYS.includes(key)));
   const fs = findingsByEntity.get(e.id) ?? [];
   return (
     <div className="space-y-1">
@@ -109,10 +153,11 @@ function EntityProps({ e }: { e: Entity }) {
             <input value={v} onChange={(x) => setV(x.target.value)} placeholder="value" className="h-5 bg-transparent font-mono text-[11px] outline-none" data-testid="input-new-option-value" />
             <button type="submit" className="text-muted-foreground hover:text-primary" data-testid="button-add-option"><Plus className="w-3 h-3" /></button>
           </form>
-          <datalist id="opt-keys">{(redshift ? ["scdType"] : ["partitionBy", "clusterBy", "distribution", "tablespace", "scdType", "fillfactor", "zorderBy", "storage"]).map((o) => <option key={o} value={o} />)}</datalist>
+          <datalist id="opt-keys">{(redshift || s3 ? ["scdType"] : ["partitionBy", "clusterBy", "distribution", "tablespace", "scdType", "fillfactor", "zorderBy", "storage"]).map((o) => <option key={o} value={o} />)}</datalist>
         </div>
       </div>
       {redshift && <RedshiftOptions e={e} opts={opts} setOpt={setOpt} />}
+      {s3 && <S3Options e={e} opts={opts} setOpt={setOpt} family={targetFamily!} />}
       {!isPhysical && <ManualChangesSection entityId={e.id} label={e.name} />}
       {!isPhysical && <EntitySourcesSection modelId={modelId} entityId={e.id} />}
       <KeysSection e={e} />

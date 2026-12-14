@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import type { EntityRow, AttributeRow, RelationshipRow, ConstraintRow } from "@workspace/db";
-import { generate, sparkStatementsFor, fitName, type Graph, exportFileName, redshiftOptions, subsetGraph, toRedshiftType } from "../src/lib/generators";
+import { generate, sparkStatementsFor, fitName, redshiftOptions, toRedshiftType, type Graph, emrStatementsFor, exportFileName, s3Options, subsetGraph, toAthenaType, toEmrType } from "../src/lib/generators";
 import { graphIssues } from "../src/lib/lint";
 import { parseDdl } from "../src/lib/importers/ddl";
 import { SAMPLE_DDL } from "../src/lib/seed";
-import { SEED_TARGETS, formatsForFamily } from "../src/lib/targetPacks";
+import { SEED_TARGETS, formatsForFamily, supportsMedallion } from "../src/lib/targetPacks";
 
 /** In-memory graph builder: the generators and graphIssues only need rows, not a database. */
 function builder() {
@@ -289,6 +289,165 @@ describe("Amazon Redshift DDL", () => {
   });
 });
 
+/** Runs a generated PySpark file against a stub `spark` (and stub pyspark module) and returns the SQL it ran. */
+function runPyspark(source: string): { ran: string[] } | null {
+  const dir = mkdtempSync(path.join(tmpdir(), "py-"));
+  const file = path.join(dir, "script.py");
+  writeFileSync(file, source);
+  const harness = [
+    "import json, sys, types, warnings, io, contextlib",
+    "warnings.simplefilter('error')",
+    "ran = []",
+    "class R:\n    def show(self, **k): pass",
+    "class S:\n    def sql(self, q):\n        ran.append(q)\n        return R()",
+    "class B:\n    def appName(self, n): return self\n    def config(self, k, v):\n        assert isinstance(v, str)\n        return self\n    def enableHiveSupport(self): return self\n    def getOrCreate(self): return S()",
+    "class SS:\n    builder = B()",
+    "pyspark = types.ModuleType('pyspark'); sql = types.ModuleType('pyspark.sql'); sql.SparkSession = SS; pyspark.sql = sql",
+    "sys.modules['pyspark'] = pyspark; sys.modules['pyspark.sql'] = sql",
+    "src = open(sys.argv[1], encoding='utf-8').read()",
+    "code = compile(src, 'script.py', 'exec')",
+    "g = {'spark': S()}",
+    "with contextlib.redirect_stdout(io.StringIO()):\n    exec(code, g)",
+    "print(json.dumps(ran))",
+  ].join("\n");
+  const r = spawnSync("python3", ["-c", harness, file], { encoding: "utf8" });
+  if (r.error) return null;
+  assert.equal(r.status, 0, r.stderr);
+  return { ran: JSON.parse(r.stdout) as string[] };
+}
+
+/** A statement's text for one table (from its CREATE up to the closing semicolon). */
+function stmtFor(sql: string, name: string) {
+  const i = sql.search(new RegExp(`CREATE (EXTERNAL )?TABLE IF NOT EXISTS ${name.replace(/[.`]/g, "\\$&")} \\(`));
+  assert.ok(i >= 0, `no CREATE TABLE for ${name}`);
+  const rest = sql.slice(i);
+  return rest.slice(0, rest.search(/[)'];\n/) + 1);
+}
+
+describe("Amazon Athena and EMR (S3 + Glue)", () => {
+  test("Athena and EMR are seeded physical targets with medallion and their own outputs", () => {
+    for (const [id, formats] of [["athena", ["athena-ddl"]], ["emr", ["emr-sparksql", "emr-pyspark"]]] as const) {
+      const t = SEED_TARGETS.find((x) => x.id === id);
+      assert.ok(t, `${id} target pack missing`);
+      assert.equal(t.family, id);
+      assert.deepEqual(formatsForFamily(id).map((f) => f.id), formats);
+      assert.ok(supportsMedallion(id), `${id} should support medallion`);
+      const titles = t.practices.map((p) => p.title);
+      for (const x of ["Table format per table", "Partition for pruning, not by key", "S3 locations", "Lowercase snake_case names", "Medallion layers on S3", "Implement the Kimball logical model as designed"])
+        assert.ok(titles.includes(x), `${id}: missing practice ${x}`);
+      assert.ok(t.typeMappings.some((m) => m.logicalType === "Decimal(p,s) / Money / Currency" && m.physicalType === "DECIMAL(p,s)"));
+      assert.match(t.namingConventions, /lowercase/);
+    }
+    assert.ok(supportsMedallion("fabric"));
+    assert.ok(!supportsMedallion("redshift"));
+  });
+
+  test("sample model as Athena DDL: Iceberg tables with every column, key comments and S3 locations", () => {
+    const { g, parsed } = sampleModel();
+    const sql = generate("athena-ddl", g, "Retail orders").content;
+    assert.match(sql, /Amazon Athena/);
+    for (const t of parsed.tables) {
+      const s = stmtFor(sql, `\`${t.name}\``);
+      for (const c of t.columns) assert.ok(s.includes(`\`${c.name}\` `), `${t.name}.${c.name} missing`);
+      assert.match(s, new RegExp(`LOCATION 's3://your-data-lake-bucket/default/${t.name.toLowerCase()}/'`));
+      assert.match(s, /TBLPROPERTIES \('table_type' = 'ICEBERG', 'format' = 'parquet'\)$/);
+    }
+    assert.doesNotMatch(sql, /NOT NULL|PRIMARY KEY|FOREIGN KEY|CREATE INDEX|CHECK \(/);
+    assert.match(sql, /`OrderTotal` DECIMAL\(12,2\)/);
+    assert.match(sql, /`CountryCode` STRING/);
+    assert.match(sql, /-- OrderLine: Primary key \(not enforced\): OrderId, LineNumber/);
+    assert.equal((sql.match(/FK \(not enforced\)/g) ?? []).length, g.relationships.length);
+    assert.match(sql, /-- OrderLine: One product on an order/);
+  });
+
+  test("Athena: Parquet external tables keep partition columns out of the column list; Iceberg uses transforms", () => {
+    const { g, fact, cust, date } = starSchema();
+    fact.e.schemaName = "gold";
+    fact.e.options = { tableFormat: "iceberg", partitionBy: "bucket(16, customer_key), order_date_key", compression: "zstd", location: "s3://acme-lake/gold/sales" };
+    cust.e.options = { tableFormat: "parquet", partitionBy: "customer_id", compression: "snappy" };
+    date.e.options = { tableFormat: "orc", compression: "gzip" };
+    const sql = generate("athena-ddl", g, "Star").content;
+    assert.match(sql, /^CREATE DATABASE IF NOT EXISTS gold;$/m);
+    const f = stmtFor(sql, "gold.fact_sales");
+    assert.match(f, /\)\nPARTITIONED BY \(bucket\(16, customer_key\), order_date_key\)\nLOCATION 's3:\/\/acme-lake\/gold\/sales\/'\nTBLPROPERTIES \('table_type' = 'ICEBERG', 'format' = 'parquet', 'write_compression' = 'zstd'\)$/);
+    assert.match(f, /^    order_date_key INT,$/m);
+    assert.ok(f.includes("net_amount DECIMAL(19,4) COMMENT 'Net amount;\nexcludes tax \\\\ VAT'"), "comment not escaped for Athena");
+    const c = stmtFor(sql, "dim_customer");
+    assert.match(c, /^CREATE EXTERNAL TABLE IF NOT EXISTS dim_customer \(\n    customer_key BIGINT\n\)\nPARTITIONED BY \(\n    customer_id VARCHAR\(20\) COMMENT /);
+    assert.match(c, /STORED AS PARQUET\nLOCATION 's3:\/\/your-data-lake-bucket\/default\/dim_customer\/'\nTBLPROPERTIES \('parquet.compression' = 'SNAPPY'\)$/);
+    assert.match(sql, /MSCK REPAIR TABLE dim_customer;/);
+    const d = stmtFor(sql, "dim_date");
+    assert.match(d, /COMMENT 'One row per day; it\\'s the calendar'/);
+    assert.match(d, /STORED AS ORC[\s\S]*'orc.compress' = 'ZLIB'/);
+    assert.match(sql, /-- dim_customer: Index ix_lookup \(customer_id\): no indexes on S3 tables/);
+  });
+
+  test("EMR Spark SQL and the PySpark script run exactly the same statements", (t) => {
+    const { g, fact, cust } = starSchema();
+    fact.e.schemaName = "gold";
+    fact.e.options = { partitionBy: "days(order_ts), order_date_key", compression: "zstd" };
+    // order_ts is not a column: the transform is reported and left out
+    cust.e.options = { tableFormat: "parquet", partitionBy: "customer_id" };
+    cust.c["customer_id"]!.definition = TRICKY;
+    const sql = generate("emr-sparksql", g, "Star").content;
+    assert.match(sql, /Amazon EMR/);
+    assert.match(sql, /--conf spark.sql.catalog.spark_catalog=org.apache.iceberg.spark.SparkSessionCatalog/);
+    const f = stmtFor(sql, "gold.fact_sales");
+    assert.match(f, /sales_key BIGINT NOT NULL/);
+    assert.match(f, /\)\nUSING iceberg\nPARTITIONED BY \(order_date_key\)\nLOCATION 's3:\/\/your-data-lake-bucket\/gold\/fact_sales\/'\nTBLPROPERTIES \('format-version' = '2', 'write.parquet.compression-codec' = 'zstd', 'primary_key' = 'sales_key,order_date_key'\)$/);
+    assert.match(sql, /-- note: partitionBy column order_ts is not a column of the table/);
+    const c = stmtFor(sql, "dim_customer");
+    assert.match(c, /USING parquet\nPARTITIONED BY \(customer_id\)/);
+    assert.doesNotMatch(c, /NOT NULL/);
+    assert.match(sql, /NOT NULL is not kept by Parquet\/ORC tables/);
+
+    const nb = generate("emr-pyspark", g, "Star").content;
+    assert.match(nb, /^from pyspark.sql import SparkSession$/m);
+    const r = runPyspark(nb);
+    if (!r) return t.skip("python3 is not available");
+    assert.deepEqual(r.ran.slice(0, -1), emrStatementsFor(g));
+    assert.equal(r.ran[0], "CREATE DATABASE IF NOT EXISTS gold");
+    // Spark receives the comment with its backslashes and quote escaped once, for Spark SQL.
+    const sparkLiteral = "'" + TRICKY.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+    assert.ok(r.ran.some((q) => q.includes(`COMMENT ${sparkLiteral}`)), "column comment not passed through exactly");
+    // every Spark SQL statement in the .sql file is one the script runs
+    for (const stmt of emrStatementsFor(g)) assert.ok(sql.includes(`${stmt};`), `statement missing from Spark SQL: ${stmt.slice(0, 60)}`);
+  });
+
+  test("sample model as EMR PySpark runs one statement per table", (t) => {
+    const { g, parsed } = sampleModel();
+    const r = runPyspark(generate("emr-pyspark", g, "Retail orders").content);
+    if (!r) return t.skip("python3 is not available");
+    assert.equal(r.ran.length - 1, parsed.tables.length);
+    assert.ok(r.ran.every((q, i) => i === r.ran.length - 1 || /USING iceberg/.test(q)));
+  });
+
+  test("options it cannot use are reported and left out", () => {
+    const e = { name: "Sales", schemaName: "Gold", options: { tableFormat: "delta", partitionBy: "bucket(customer_key), day(missing), year(order_date)", location: "/mnt/x", compression: "brotli" } };
+    const o = s3Options(e, ["customer_key", "order_date"]);
+    assert.equal(o.format, "iceberg");
+    assert.deepEqual(o.partitions, [{ column: "order_date", transform: { fn: "year" } }]);
+    assert.equal(o.location, "s3://your-data-lake-bucket/gold/sales/");
+    assert.equal(o.compression, null);
+    for (const re of [/tableFormat delta/, /bucket\(customer_key\) needs a number/, /column missing/, /location \/mnt\/x/, /compression brotli/]) assert.ok(o.notes.some((n) => re.test(n)), `missing note ${re}`);
+    const hive = s3Options({ name: "t", options: { tableFormat: "parquet", partitionBy: "day(order_date)" } }, ["order_date", "x"]);
+    assert.deepEqual(hive.partitions, []);
+    assert.ok(hive.notes.some((n) => /Iceberg transform/.test(n)));
+    assert.equal(s3Options({ name: "t", options: { location: "s3a://b/p" } }, []).location, "s3://b/p/");
+  });
+
+  test("types from other platforms become Athena and Spark types", () => {
+    const athena: [string, boolean, string][] = [
+      ["varchar(30)", true, "STRING"], ["varchar(30)", false, "VARCHAR(30)"], ["char(2)", false, "CHAR(2)"], ["smallint", true, "INT"], ["smallint", false, "SMALLINT"],
+      ["numeric(50,2)", true, "DECIMAL(38,2)"], ["money", true, "DECIMAL(19,4)"], ["timestamptz", true, "TIMESTAMP"], ["uuid", true, "STRING"], ["jsonb", true, "STRING"],
+      ["bytea", true, "BINARY"], ["integer[]", true, "ARRAY<INT>"], ["bit", true, "BOOLEAN"], ["bigint generated always as identity", true, "BIGINT"],
+    ];
+    for (const [from, ice, to] of athena) assert.equal(toAthenaType(from, ice), to, `${from} (${ice ? "iceberg" : "hive"})`);
+    const spark: [string, string][] = [["varchar(30)", "STRING"], ["integer[]", "ARRAY<INT>"], ["SUPER", "STRING"], ["VARBYTE(100)", "BINARY"], ["numeric(19,4)", "DECIMAL(19,4)"], ["timestamptz", "TIMESTAMP"], ["geometry", "STRING"]];
+    for (const [from, to] of spark) assert.equal(toEmrType(from), to, from);
+  });
+});
+
 describe("lint rules", () => {
   const rules = (g: Graph, family: string | null, outputFormat: string | null = null) =>
     graphIssues(g, { physical: !!family, family, outputFormat }).map((i) => `${i.severity}:${i.ruleId}`);
@@ -353,12 +512,37 @@ describe("lint rules", () => {
     assert.ok(!rules(s.g, "redshift", "redshift-ddl").includes("warning:fk-type-mismatch"));
   });
 
+  test("Athena and EMR: types, names, options, indexes and checks", () => {
+    for (const family of ["athena", "emr"]) {
+      const { g, fact, cust } = starSchema();
+      fact.e.options = { tableFormat: "csv", partitionBy: "sales_key, order_date_key" };
+      cust.c["customer_id"]!.checkExpression = "length(customer_id) > 0";
+      const r = rules(g, family, family === "athena" ? "athena-ddl" : "emr-sparksql");
+      for (const x of ["warning:lake-type", "warning:lake-options", "info:lake-no-indexes", "info:lake-no-check"]) assert.ok(r.includes(x), `${family}: missing ${x} in ${r.join(", ")}`);
+      assert.deepEqual(r.filter((x) => x.startsWith("critical")), [], family);
+      const b = builder();
+      b.table("Orders", [{ name: "Date", type: "DATE" }]);
+      const r2 = rules(b.g, family);
+      assert.ok(r2.includes("warning:lake-naming"), `${family}: ${r2.join(", ")}`);
+      assert.ok(r2.includes("info:no-primary-key"));
+      assert.equal(r2.includes("info:athena-reserved"), family === "athena");
+      const k = builder();
+      k.table("t", [{ name: "id", type: "BIGINT", pk: true }, { name: "v", type: "STRING" }], { options: { tableFormat: "parquet", partitionBy: "id" } });
+      assert.ok(rules(k.g, family).includes("warning:lake-partition-by-key"));
+    }
+  });
+
   test("open critical findings are listed at the top of the script", () => {
     const { g } = starSchema();
     const sql = generate("postgres-ddl", g, "Star", { criticalFindings: ["fact_sales: primary key misses order_date_key"] }).content;
     assert.match(sql.split("CREATE")[0]!, /WARNING: this model has 1 open critical finding[\s\S]*primary key misses order_date_key/);
     const nb = generate("fabric-lakehouse-pyspark", g, "Star", { criticalFindings: ["x"] }).content;
     assert.match(nb, /^# WARNING/m);
+    for (const f of ["athena-ddl", "emr-sparksql"]) {
+      const out = generate(f, g, "Star", { criticalFindings: ["x"] }).content;
+      assert.ok(out.indexOf("WARNING: this model has 1 open critical finding") >= 0 && out.indexOf("WARNING") < out.indexOf("CREATE TABLE IF NOT EXISTS"), f);
+    }
+    assert.match(generate("emr-pyspark", g, "Star", { criticalFindings: ["x"] }).content, /^# WARNING/m);
   });
 });
 

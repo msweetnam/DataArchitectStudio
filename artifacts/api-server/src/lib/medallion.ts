@@ -24,7 +24,7 @@ export const LOAD_PATTERNS = ["append", "overwrite", "merge", "scd2", "increment
 const LAYER_INFO: Record<Layer, { name: string; definition: string }> = {
   bronze: { name: "Bronze", definition: "Raw data as landed from source systems, append-only, with ingestion audit columns." },
   silver: { name: "Silver", definition: "Cleansed, typed, deduplicated and conformed entities, close to the logical model." },
-  gold: { name: "Gold", definition: "Consumption-ready star schemas and aggregates for reporting and Direct Lake." },
+  gold: { name: "Gold", definition: "Consumption-ready star schemas and aggregates for reporting." },
 };
 
 export function asLayer(v: unknown): Layer | null {
@@ -55,7 +55,7 @@ Every table belongs to exactly one layer. Put the layer in the table's schema ("
 
 ### Gold (consumption)
 - Gold implements the Kimball logical model: one gold table per logical fact, dimension and bridge, at the grain and with the history the logical model states. Dimensions get BIGINT surrogate keys generated in the pipeline and an Unknown member (-1); SCD2 dimensions get \`effective_from\`, \`effective_to\`, \`is_current\`; facts keep their declared grain with dimension keys and additive measures; the date dimension and role-playing date keys come from the logical model. Relationships fact -> dimension. For a normalized (non-dimensional) logical model, build star schemas only where reporting clearly needs them.
-- Narrow, Direct Lake friendly. Aggregates only when the logical model or a clear reporting need calls for them.
+- Narrow and BI friendly (Direct Lake, Athena, QuickSight). Aggregates only when the logical model or a clear reporting need calls for them.
 - Lineage: source = the logical fact/dimension the table implements (columns source = LogicalEntity.LogicalAttribute), or null for a table the logical model does not have.
 
 ### Transformations

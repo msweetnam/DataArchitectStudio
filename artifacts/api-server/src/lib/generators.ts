@@ -676,6 +676,374 @@ function redshiftDdl(g: Graph, title: string, opts: GenerateOptions): string {
   ].join("\n");
 }
 
+// ---------------- S3 data lake: Amazon Athena and Amazon EMR (Glue catalog) ----------------
+
+/** Bucket used for tables without a `location` option; the script header says to replace it. */
+export const S3_PLACEHOLDER = "s3://your-data-lake-bucket";
+export const S3_TABLE_FORMATS = ["iceberg", "parquet", "orc"] as const;
+export type S3TableFormat = (typeof S3_TABLE_FORMATS)[number];
+export const S3_COMPRESSIONS = ["snappy", "zstd", "gzip"] as const;
+
+type S3Partition = { column: string; transform: null | { fn: "year" | "month" | "day" | "hour" | "bucket" | "truncate"; n?: number } };
+export type S3Options = {
+  format: S3TableFormat;
+  partitions: S3Partition[];
+  /** S3 URI of the table, ending in "/". */
+  location: string;
+  locationIsDefault: boolean;
+  compression: (typeof S3_COMPRESSIONS)[number] | null;
+  /** Why options were ignored, for comments and lint. */
+  notes: string[];
+};
+
+/** Split on commas that are not inside parentheses. */
+function topLevelSplit(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of s) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+
+/** Read the S3 lake table options (tableFormat, partitionBy, location, compression) against the table's columns. */
+export function s3Options(e: { name: string; schemaName?: string | null; options?: Record<string, string> | null }, columns: string[]): S3Options {
+  const o = e.options ?? {};
+  const get = (...keys: string[]) => {
+    for (const k of keys) for (const [key, v] of Object.entries(o)) if (key.toLowerCase() === k.toLowerCase() && v?.trim()) return v.trim();
+    return "";
+  };
+  const notes: string[] = [];
+  const byLower = new Map(columns.map((c) => [c.toLowerCase(), c]));
+  const col = (x: string) => byLower.get(x.trim().replace(/^[`"](.*)[`"]$/, "$1").toLowerCase()) ?? null;
+
+  let format: S3TableFormat = "iceberg";
+  const f = get("tableFormat", "format", "storage").toLowerCase();
+  if (f) {
+    if ((S3_TABLE_FORMATS as readonly string[]).includes(f)) format = f as S3TableFormat;
+    else notes.push(`tableFormat ${f} is not iceberg, parquet or orc; using iceberg`);
+  }
+
+  const partitions: S3Partition[] = [];
+  const part = get("partitionBy").replace(/^(range|list|hash)\s*\(([\s\S]*)\)\s*$/i, "$2");
+  for (const item of topLevelSplit(part)) {
+    const tm = item.match(/^(years?|months?|days?|hours?|date|bucket|truncate)\s*\(\s*(?:(\d+)\s*,\s*)?([^,()]+?)\s*(?:,\s*(\d+)\s*)?\)$/i);
+    if (tm) {
+      const fn0 = tm[1]!.toLowerCase().replace(/s$/, "");
+      const fn = (fn0 === "date" ? "day" : fn0) as NonNullable<S3Partition["transform"]>["fn"];
+      const c = col(tm[3]!);
+      const n = Number(tm[2] ?? tm[4] ?? NaN);
+      if (!c) notes.push(`partitionBy column ${tm[3]} is not a column of the table`);
+      else if ((fn === "bucket" || fn === "truncate") && !(n > 0)) notes.push(`partitionBy ${item} needs a number, e.g. ${fn}(16, ${c})`);
+      else if (format !== "iceberg") notes.push(`partitionBy ${item} is an Iceberg transform; ${format} tables partition by plain columns, so it is left out`);
+      else partitions.push({ column: c, transform: { fn, ...(fn === "bucket" || fn === "truncate" ? { n } : {}) } });
+      continue;
+    }
+    const c = /^[`"]?[A-Za-z_][A-Za-z0-9_$]*[`"]?$/.test(item) ? col(item) : null;
+    if (c) partitions.push({ column: c, transform: null });
+    else notes.push(`partitionBy ${item} is not a column of the table`);
+  }
+  if (format !== "iceberg" && partitions.length && partitions.length === columns.length) {
+    notes.push("a Parquet/ORC table needs at least one column that is not a partition column; partitioning left out");
+    partitions.length = 0;
+  }
+
+  const def = `${S3_PLACEHOLDER}/${(e.schemaName || "default").toLowerCase()}/${e.name.toLowerCase()}/`;
+  let location = def;
+  const loc = get("location", "s3Location", "path");
+  if (loc) {
+    if (/^s3a?:\/\/[^/\s]+(\/\S*)?$/i.test(loc)) location = loc.replace(/^s3a:/i, "s3:").replace(/\/?$/, "/");
+    else notes.push(`location ${loc} is not an s3:// URI; using ${def}`);
+  }
+
+  let compression: S3Options["compression"] = null;
+  const comp = get("compression", "codec").toLowerCase();
+  if (comp) {
+    if ((S3_COMPRESSIONS as readonly string[]).includes(comp)) compression = comp as S3Options["compression"];
+    else notes.push(`compression ${comp} is not snappy, zstd or gzip`);
+  }
+  return { format, partitions, location, locationIsDefault: location === def, compression, notes };
+}
+
+/** Words Athena DDL reserves (quoted with backticks when used as names). */
+const ATHENA_DDL_RESERVED = new Set([
+  "all", "alter", "and", "array", "as", "authorization", "between", "bigint", "binary", "boolean", "both", "by", "case", "cashe",
+  "cast", "char", "column", "conf", "constraint", "commit", "create", "cross", "cube", "current", "current_date",
+  "current_timestamp", "cursor", "database", "date", "dayofweek", "decimal", "delete", "describe", "distinct", "div",
+  "double", "drop", "else", "end", "exchange", "exists", "extended", "external", "extract", "false", "fetch", "float",
+  "floor", "following", "for", "foreign", "from", "full", "function", "grant", "group", "grouping", "having", "if", "import",
+  "in", "inner", "insert", "int", "integer", "intersect", "interval", "into", "is", "join", "lateral", "left", "less",
+  "like", "local", "macro", "map", "more", "none", "not", "null", "numeric", "of", "on", "only", "or", "order", "out",
+  "outer", "over", "partialscan", "partition", "percent", "preceding", "precision", "preserve", "primary", "procedure",
+  "range", "reads", "reduce", "regexp", "references", "revoke", "right", "rlike", "rollback", "rollup", "row", "rows",
+  "select", "set", "smallint", "start", "table", "tablesample", "then", "time", "timestamp", "to", "transform", "trigger",
+  "true", "truncate", "unbounded", "union", "uniquejoin", "update", "user", "using", "utc_tmestamp", "values", "varchar",
+  "views", "when", "where", "window", "with",
+]);
+
+export function isAthenaReserved(name: string) {
+  return ATHENA_DDL_RESERVED.has(name.toLowerCase());
+}
+
+/** Glue catalog names are at most 255 characters. */
+export const GLUE_NAME_CHARS = 255;
+
+function athenaIdent(name: string) {
+  return /^[a-z][a-z0-9_]*$/.test(name) && !ATHENA_DDL_RESERVED.has(name) ? name : `\`${name.replace(/`/g, "``")}\``;
+}
+
+/** Translate a type to Athena DDL. Iceberg has no SMALLINT, TINYINT, CHAR or VARCHAR; Hive-style tables do. */
+export function toAthenaType(t: string, iceberg: boolean): string {
+  const s = t.trim().toLowerCase().replace(/\s+/g, " ");
+  const arr = s.match(/^(.*?)\s*\[\s*\d*\s*\]$/) ?? s.match(/^array\s*<(.*)>$/);
+  if (arr) return `ARRAY<${toAthenaType(arr[1]!, iceberg)}>`;
+  if (/^(map|struct)\s*</.test(s)) return t.trim().toUpperCase();
+  const dec = s.match(/^(?:numeric|decimal|number)\s*\((\d+)\s*(?:,\s*(\d+))?\)/);
+  if (dec) return `DECIMAL(${Math.min(38, Number(dec[1]))},${dec[2] ?? 0})`;
+  if (/^(numeric|decimal|number|money|smallmoney|currency)\b/.test(s)) return "DECIMAL(19,4)";
+  if (/^(bigint|bigserial|int8|long|biginteger)\b/.test(s)) return "BIGINT";
+  if (/^(tinyint|byte)\b/.test(s)) return iceberg ? "INT" : "TINYINT";
+  if (/^(smallint|int2|smallinteger)\b/.test(s)) return iceberg ? "INT" : "SMALLINT";
+  if (/^(int|integer|int4|serial)\b/.test(s)) return "INT";
+  if (/^(double|float8|float\b|float$)/.test(s)) return "DOUBLE";
+  if (/^(real|float4)\b/.test(s)) return "FLOAT";
+  if (/^(bool|boolean|bit$)/.test(s)) return "BOOLEAN";
+  if (/^date$/.test(s)) return "DATE";
+  if (/^(timestamp|timestamptz|datetime|datetime2|smalldatetime|datetimeoffset|timestamp_ntz)\b/.test(s)) return "TIMESTAMP";
+  if (/^(bytea|binary|varbinary|varbyte|blob|image)\b/.test(s)) return "BINARY";
+  if (!iceberg) {
+    const vc = s.match(/^(?:n?varchar|character varying|varchar2)\s*\((\d+)\)/);
+    if (vc) return `VARCHAR(${Math.min(65535, Number(vc[1]))})`;
+    const ch = s.match(/^(?:n?char|character)\s*\((\d+)\)/);
+    if (ch) return `CHAR(${Math.min(255, Number(ch[1]))})`;
+  }
+  return "STRING";
+}
+
+/** Translate a type to Spark SQL on EMR (arrays become ARRAY<...>; everything else as for Spark). */
+export function toEmrType(t: string): string {
+  const s = t.trim().toLowerCase();
+  const arr = s.match(/^(.*?)\s*\[\s*\d*\s*\]$/) ?? s.match(/^array\s*<(.*)>$/);
+  if (arr) return `ARRAY<${toEmrType(arr[1]!)}>`;
+  if (/^(map|struct)\s*</.test(s)) return t.trim().toUpperCase();
+  if (/^(super|variant|document)\b/.test(s)) return "STRING";
+  if (/^(varbyte)\b/.test(s)) return "BINARY";
+  if (/^(long|biginteger)\b/.test(s)) return "BIGINT";
+  if (/^byte\b/.test(s)) return "TINYINT";
+  if (/^(timestamp_ntz)\b/.test(s)) return "TIMESTAMP_NTZ";
+  const mapped = toSparkType(t);
+  if (/^DECIMAL\((\d+),/.test(mapped) && Number(mapped.match(/^DECIMAL\((\d+)/)![1]) > 38) return mapped.replace(/^DECIMAL\(\d+/, "DECIMAL(38");
+  return /^[A-Z0-9_(), <>]+$/.test(mapped) && /^(STRING|INT|BIGINT|SMALLINT|TINYINT|DECIMAL|DOUBLE|FLOAT|BOOLEAN|DATE|TIMESTAMP|BINARY)/.test(mapped) ? mapped : "STRING";
+}
+
+const ONE_LINE = (x: string) => x.replace(/\s+/g, " ").trim();
+
+/** Comment lines on what the lake does not enforce: keys, foreign keys, checks and indexes. */
+function lakeKeyNotes(g: Graph, e: EntityRow): string[] {
+  const { ents, attrs } = byId(g);
+  const cols = attrsOf(g, e);
+  const out: string[] = [];
+  const pk = cols.filter((a) => a.isPrimaryKey);
+  if (pk.length) out.push(`Primary key (not enforced): ${pk.map((a) => a.name).join(", ")}`);
+  for (const u of cols.filter((a) => a.isUnique && !a.isPrimaryKey)) out.push(`Unique (not enforced): ${u.name}`);
+  for (const k of consOf(g, e, "ak")) out.push(`Alternate key ${k.name} (not enforced): ${colNames(g, k).join(", ")}`);
+  for (const r of g.relationships.filter((x) => x.childEntityId === e.id)) {
+    const p = ents.get(r.parentEntityId);
+    const pairs = (r.columnPairs ?? []).filter((x) => attrs.has(x.childAttributeId) && attrs.has(x.parentAttributeId));
+    if (!p || !pairs.length) continue;
+    out.push(`FK (not enforced): (${pairs.map((x) => attrs.get(x.childAttributeId)!.name).join(", ")}) -> ${p.schemaName ? `${p.schemaName}.` : ""}${p.name}(${pairs.map((x) => attrs.get(x.parentAttributeId)!.name).join(", ")})`);
+  }
+  for (const a of cols) {
+    const ck = columnCheck(a, (n) => n);
+    if (ck) out.push(`Check on ${a.name} (enforce in the pipeline): ${ck}`);
+  }
+  for (const k of consOf(g, e, "check")) if (k.expression) out.push(`Check ${k.name} (enforce in the pipeline): ${k.expression}`);
+  for (const k of consOf(g, e, "ie")) out.push(`Index ${k.name} (${colNames(g, k).join(", ")}): no indexes on S3 tables; partition, sort or bucket on these columns instead.`);
+  if (e.options?.["scdType"]) out.push(`SCD type ${e.options["scdType"]}`);
+  return out.map(ONE_LINE);
+}
+
+function lakeDatabases(g: Graph, ident: (s: string) => string): string[] {
+  const dbs = [...new Set(g.entities.map((e) => e.schemaName).filter((s): s is string => !!s && s.toLowerCase() !== "default"))];
+  return dbs.length ? [...dbs.map((d) => `CREATE DATABASE IF NOT EXISTS ${ident(d)};`), ""] : [];
+}
+
+function lakeHeader(title: string, platform: string, opts: GenerateOptions, extra: string[]): string[] {
+  return [
+    `-- ${ONE_LINE(title)}`,
+    `-- Generated by Data Architect Studio for ${platform}`,
+    ...extra,
+    `-- Tables without a location option are placed under ${S3_PLACEHOLDER}/<database>/<table>/; replace the bucket with yours.`,
+    "-- Keys, foreign keys and checks are not enforced on S3 tables; they are listed as comments above each table.",
+    "",
+    ...warningLines("--", opts.criticalFindings),
+  ];
+}
+
+function athenaTransform(p: S3Partition): string {
+  const c = athenaIdent(p.column);
+  if (!p.transform) return c;
+  return p.transform.n != null ? `${p.transform.fn}(${p.transform.n}, ${c})` : `${p.transform.fn}(${c})`;
+}
+
+function athenaDdl(g: Graph, title: string, opts: GenerateOptions): string {
+  const q = (e: EntityRow) => (e.schemaName ? `${athenaIdent(e.schemaName)}.${athenaIdent(e.name)}` : athenaIdent(e.name));
+  const body: string[] = [...lakeDatabases(g, athenaIdent)];
+  for (const e of sortedEntities(g)) {
+    const cols = attrsOf(g, e);
+    const so = s3Options(e, cols.map((a) => a.name));
+    const iceberg = so.format === "iceberg";
+    const partCols = new Set(iceberg ? [] : so.partitions.map((p) => p.column));
+    const colLine = (a: AttributeRow) => `    ${athenaIdent(a.name)} ${toAthenaType(a.dataType, iceberg)}${a.definition ? ` COMMENT ${sparkString(a.definition)}` : ""}`;
+    const lines = cols.filter((a) => !partCols.has(a.name)).map(colLine);
+    const head = [...so.notes.map((n) => `note: ${n}`), ...lakeKeyNotes(g, e)].map((n) => `-- ${e.name}: ${ONE_LINE(n)}`);
+    if (iceberg && e.definition) head.unshift(`-- ${e.name}: ${ONE_LINE(e.definition)}`);
+    let stmt: string;
+    if (iceberg) {
+      stmt = `CREATE TABLE IF NOT EXISTS ${q(e)} (\n${lines.join(",\n")}\n)`;
+      if (so.partitions.length) stmt += `\nPARTITIONED BY (${so.partitions.map(athenaTransform).join(", ")})`;
+      stmt += `\nLOCATION ${sqlString(so.location)}`;
+      const props = [`'table_type' = 'ICEBERG'`, `'format' = 'parquet'`];
+      if (so.compression) props.push(`'write_compression' = '${so.compression}'`);
+      stmt += `\nTBLPROPERTIES (${props.join(", ")})`;
+    } else {
+      stmt = `CREATE EXTERNAL TABLE IF NOT EXISTS ${q(e)} (\n${lines.join(",\n")}\n)`;
+      if (e.definition) stmt += `\nCOMMENT ${sparkString(e.definition)}`;
+      if (so.partitions.length) {
+        const pc = so.partitions.map((p) => cols.find((a) => a.name === p.column)!);
+        stmt += `\nPARTITIONED BY (\n${pc.map(colLine).join(",\n")}\n)`;
+      }
+      stmt += `\nSTORED AS ${so.format.toUpperCase()}\nLOCATION ${sqlString(so.location)}`;
+      if (so.compression) {
+        const v = so.format === "orc" && so.compression === "gzip" ? "ZLIB" : so.compression.toUpperCase();
+        stmt += `\nTBLPROPERTIES ('${so.format === "orc" ? "orc.compress" : "parquet.compression"}' = '${v}')`;
+      }
+    }
+    body.push(...head, stmt + ";");
+    if (!iceberg && so.partitions.length) body.push(`-- Register partitions after loading data: MSCK REPAIR TABLE ${q(e)}; (or ALTER TABLE ADD PARTITION, or partition projection)`);
+    body.push("");
+  }
+  return [
+    ...lakeHeader(title, "Amazon Athena (AWS Glue Data Catalog)", opts, [
+      "-- Athena runs one statement per query: run the statements one at a time (or with the AWS CLI / SDK).",
+      "-- Iceberg tables are created with CREATE TABLE ... 'table_type' = 'ICEBERG'; Parquet and ORC tables with CREATE EXTERNAL TABLE.",
+    ]),
+    ...body,
+  ].join("\n");
+}
+
+function sparkTransform(p: S3Partition): string {
+  const c = sparkIdent(p.column);
+  if (!p.transform) return c;
+  if (p.transform.n != null) return `${p.transform.fn}(${p.transform.n}, ${c})`;
+  return `${p.transform.fn}s(${c})`;
+}
+
+type LakeTable = { name: string; notes: string[]; statements: string[] };
+
+/** EMR Spark SQL, one entry per table (the PySpark script runs exactly these statements). */
+function emrTables(g: Graph): LakeTable[] {
+  return sortedEntities(g).map((e) => {
+    const name = e.schemaName ? `${sparkIdent(e.schemaName)}.${sparkIdent(e.name)}` : sparkIdent(e.name);
+    const cols = attrsOf(g, e);
+    const so = s3Options(e, cols.map((a) => a.name));
+    const iceberg = so.format === "iceberg";
+    const lines = cols.map((a) => {
+      let l = `    ${sparkIdent(a.name)} ${toEmrType(a.dataType)}`;
+      if (!a.nullable && iceberg) l += " NOT NULL";
+      if (a.definition) l += ` COMMENT ${sparkString(a.definition)}`;
+      return l;
+    });
+    let s = `CREATE TABLE IF NOT EXISTS ${name} (\n${lines.join(",\n")}\n)\nUSING ${so.format}`;
+    if (!iceberg && so.compression) s += `\nOPTIONS ('compression' = '${so.format === "orc" && so.compression === "gzip" ? "zlib" : so.compression}')`;
+    if (so.partitions.length) s += `\nPARTITIONED BY (${so.partitions.map(sparkTransform).join(", ")})`;
+    if (e.definition) s += `\nCOMMENT ${sparkString(e.definition)}`;
+    s += `\nLOCATION ${sparkString(so.location)}`;
+    const props: string[] = [];
+    if (iceberg) props.push(`'format-version' = '2'`);
+    if (iceberg && so.compression) props.push(`'write.parquet.compression-codec' = '${so.compression}'`);
+    if (e.options?.["scdType"]) props.push(`'scd_type' = ${sparkString(e.options["scdType"])}`);
+    const pk = cols.filter((a) => a.isPrimaryKey);
+    if (pk.length) props.push(`'primary_key' = ${sparkString(pk.map((a) => a.name).join(","))}`);
+    if (props.length) s += `\nTBLPROPERTIES (${props.join(", ")})`;
+    const notes = [...so.notes.map((n) => `note: ${n}`), ...(!iceberg && cols.some((a) => !a.nullable) ? ["NOT NULL is not kept by Parquet/ORC tables; check it in the load"] : []), ...lakeKeyNotes(g, e)].map(ONE_LINE);
+    return { name, notes, statements: [s] };
+  });
+}
+
+const EMR_CONFIG = [
+  ["spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"],
+  ["spark.sql.catalog.spark_catalog", "org.apache.iceberg.spark.SparkSessionCatalog"],
+  ["spark.sql.catalog.spark_catalog.catalog-impl", "org.apache.iceberg.aws.glue.GlueCatalog"],
+  ["spark.sql.catalog.spark_catalog.io-impl", "org.apache.iceberg.aws.s3.S3FileIO"],
+  ["spark.sql.catalog.spark_catalog.warehouse", `${S3_PLACEHOLDER}/warehouse/`],
+  ["spark.hadoop.hive.metastore.client.factory.class", "com.amazonaws.glue.catalog.metastore.AWSGlueDataCatalogHiveClientFactory"],
+] as const;
+
+function emrSparkSql(g: Graph, title: string, opts: GenerateOptions): string {
+  return [
+    ...lakeHeader(title, "Amazon EMR (Spark SQL, AWS Glue Data Catalog)", opts, [
+      "-- Run with Iceberg enabled and the Glue Data Catalog as metastore (EMR classification iceberg-defaults: iceberg.enabled=true), e.g.:",
+      ...EMR_CONFIG.map(([k, v]) => `--   --conf ${k}=${v}`),
+    ]),
+    ...lakeDatabases(g, sparkIdent),
+    ...emrTables(g).map((t) => [...t.notes.map((n) => `-- ${n}`), ...t.statements.map((x) => `${x};`)].join("\n") + "\n"),
+  ].join("\n");
+}
+
+function emrPyspark(g: Graph, title: string, opts: GenerateOptions): string {
+  const dbs = lakeDatabases(g, sparkIdent).filter(Boolean).map((x) => x.replace(/;$/, ""));
+  const lines = [
+    `# ${ONE_LINE(title)}`,
+    "# Generated by Data Architect Studio - Amazon EMR PySpark script",
+    "# Submit on an EMR cluster with Iceberg enabled: spark-submit create_tables.py",
+    `# Tables without a location option are placed under ${S3_PLACEHOLDER}/<database>/<table>/; set S3_BUCKET to yours.`,
+    "# Keys, foreign keys and checks are not enforced on S3 tables; they are listed as comments.",
+    "",
+    ...warningLines("#", opts.criticalFindings),
+    "from pyspark.sql import SparkSession",
+    "",
+    `S3_BUCKET = ${JSON.stringify(S3_PLACEHOLDER)}`,
+    "",
+    "spark = (",
+    `    SparkSession.builder.appName(${JSON.stringify(ONE_LINE(title).slice(0, 100) || "create tables")})`,
+    ...EMR_CONFIG.map(([k, v]) => `    .config(${JSON.stringify(k)}, ${v.startsWith(S3_PLACEHOLDER) ? `S3_BUCKET + ${JSON.stringify(v.slice(S3_PLACEHOLDER.length))}` : JSON.stringify(v)})`),
+    "    .enableHiveSupport()",
+    "    .getOrCreate()",
+    ")",
+    "",
+    "ddl_statements = [",
+  ];
+  for (const d of dbs) lines.push(`    (${JSON.stringify(d.replace(/^CREATE DATABASE IF NOT EXISTS /, ""))}, ${pyTripleQuoted(d)}),`);
+  for (const t of emrTables(g)) {
+    for (const n of t.notes) lines.push(`    # ${n}`);
+    for (const stmt of t.statements) lines.push(`    (${JSON.stringify(t.name)}, ${pyTripleQuoted(stmt)}),`);
+  }
+  lines.push(
+    "]",
+    "",
+    "for name, ddl in ddl_statements:",
+    '    print(f"Creating {name}")',
+    `    spark.sql(ddl.replace(${JSON.stringify(S3_PLACEHOLDER)}, S3_BUCKET))`,
+    "",
+    'spark.sql("SHOW DATABASES").show(truncate=False)',
+  );
+  return lines.join("\n");
+}
+
+/** The statements the EMR PySpark script runs, in order (databases first). Used by tests. */
+export function emrStatementsFor(g: Graph): string[] {
+  const dbs = lakeDatabases(g, sparkIdent).filter(Boolean).map((x) => x.replace(/;$/, ""));
+  return [...dbs, ...emrTables(g).flatMap((t) => t.statements)];
+}
+
 // ---------------- Generic ----------------
 
 function genericDdl(g: Graph, title: string, opts: GenerateOptions): string {
@@ -749,6 +1117,12 @@ export function generate(format: string, g: Graph, title: string, opts: Generate
       return { content: warehouseDdl(g, title, opts), ext: "sql" };
     case "redshift-ddl":
       return { content: redshiftDdl(g, title, opts), ext: "sql" };
+    case "athena-ddl":
+      return { content: athenaDdl(g, title, opts), ext: "sql" };
+    case "emr-sparksql":
+      return { content: emrSparkSql(g, title, opts), ext: "sql" };
+    case "emr-pyspark":
+      return { content: emrPyspark(g, title, opts), ext: "py" };
     default:
       return { content: genericDdl(g, title, opts), ext: "sql" };
   }

@@ -2,7 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, findingsTable, domainsTable, designsTable, type DiagramRow, type FindingRow } from "@workspace/db";
 import { styleIssues } from "./lintStyles";
 import { loadDiagramGraph } from "./modelStore";
-import { isPgReserved, isRedshiftReserved, toSparkType, toRedshiftType, redshiftOptions, partitionColumns, PG_NAME_BYTES, TSQL_NAME_CHARS, REDSHIFT_NAME_BYTES, type Graph } from "./generators";
+import { isPgReserved, isRedshiftReserved, isAthenaReserved, s3Options, toAthenaType, toEmrType, GLUE_NAME_CHARS, toSparkType, toRedshiftType, redshiftOptions, partitionColumns, PG_NAME_BYTES, TSQL_NAME_CHARS, REDSHIFT_NAME_BYTES, type Graph } from "./generators";
 import type { DomainRow } from "@workspace/db";
 import { layerOf, listTransformations } from "./medallion";
 
@@ -19,6 +19,16 @@ const MONEY = /(amount|price|cost|total|balance|salary|fee|revenue|tax|discount|
 const FLOATY = /^(real|float|float4|float8|double|double precision)\b/i;
 /** Types Redshift lacks or changes silently; the generated script translates them, but the model should say what runs. */
 const REDSHIFT_FOREIGN = /^(text|ntext|uuid|uniqueidentifier|jsonb?|xml|bytea|blob|image|money|smallmoney|(big)?serial|nvarchar|nchar|datetime2?|smalldatetime|datetimeoffset|tinyint|string)\b|generated\s+(always|by default)\s+as\s+identity|\[\]$/i;
+/** Platforms whose keys are informational only (declared for documentation and planners, never enforced). */
+const PLATFORM_NAME: Record<string, string> = { fabric: "Fabric", redshift: "Redshift", athena: "Athena", emr: "EMR" };
+function informationalKeys(family: string | null): boolean {
+  return !!family && family in PLATFORM_NAME;
+}
+/** S3 data lake families (tables in S3, registered in the Glue catalog). */
+export function isS3Lake(family: string | null): boolean {
+  return family === "athena" || family === "emr";
+}
+const LAKE_NATIVE = /^(string|varchar\s*\(\d+\)|char\s*\(\d+\)|int|integer|bigint|smallint|tinyint|decimal\s*\(\s*\d+\s*(,\s*\d+\s*)?\)|double|float|boolean|date|timestamp|binary|array\s*<.*>|map\s*<.*>|struct\s*<.*>)$/i;
 const WAREHOUSE_UNSUPPORTED = /^(nvarchar|nchar|datetime$|datetime\b(?!2)|smalldatetime|datetimeoffset|money|smallmoney|text|ntext|image|xml|sql_variant|tinyint|geography|geometry|hierarchyid)/i;
 
 export async function computeIssues(d: DiagramRow, family: string | null): Promise<Issue[]> {
@@ -53,12 +63,12 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
       issues.push({
         entityId: e.id,
         attributeId: null,
-        severity: physical && (family === "fabric" || family === "redshift") ? "info" : "warning",
+        severity: physical && informationalKeys(family) ? "info" : "warning",
         ruleId: "no-primary-key",
         message: `${e.name} has no primary key.`,
         suggestion:
-          family === "fabric" || family === "redshift"
-            ? `Declare the key (informational in ${family === "fabric" ? "Fabric" : "Redshift"}) so semantic models and pipelines know the grain.`
+          informationalKeys(family)
+            ? `Declare the key (informational in ${PLATFORM_NAME[family!]}) so semantic models and pipelines know the grain.`
             : "Add a primary key or a surrogate identity column.",
       });
     }
@@ -96,7 +106,7 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
           severity: "warning",
           ruleId: "money-as-float",
           message: `${e.name}.${a.name} looks monetary but uses ${a.dataType}, which loses precision.`,
-          suggestion: family === "fabric" || family === "redshift" ? "Use DECIMAL(19,4)." : "Use numeric(19,4).",
+          suggestion: informationalKeys(family) ? "Use DECIMAL(19,4)." : "Use numeric(19,4).",
         });
       }
       if (!physical) continue;
@@ -171,6 +181,32 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
             entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "redshift-naming",
             message: `${e.name}.${a.name} is not lowercase snake_case; Redshift folds names to lowercase unless quoted.`,
             suggestion: `Rename to ${a.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9_]+/g, "_").toLowerCase()}.`,
+          });
+        }
+      }
+
+      if (isS3Lake(family)) {
+        const t = a.dataType.trim();
+        if (!LAKE_NATIVE.test(t)) {
+          const to = family === "athena" ? toAthenaType(t, s3Options(e, []).format === "iceberg") : toEmrType(t);
+          issues.push({
+            entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "lake-type",
+            message: `${e.name}.${a.name} uses ${t}, which is not a ${family === "athena" ? "Athena" : "Spark"} type.`,
+            suggestion: `Use ${to}; the generated script translates it that way.`,
+          });
+        }
+        if (!/^[a-z_][a-z0-9_]*$/.test(a.name)) {
+          issues.push({
+            entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "lake-naming",
+            message: `${e.name}.${a.name} is not lowercase snake_case; the Glue catalog stores names in lowercase.`,
+            suggestion: `Rename to ${a.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9_]+/g, "_").toLowerCase()}.`,
+          });
+        }
+        if (family === "athena" && isAthenaReserved(a.name)) {
+          issues.push({
+            entityId: e.id, attributeId: a.id, severity: "info", ruleId: "athena-reserved",
+            message: `${e.name}.${a.name} is a reserved word in Athena; it needs backticks in DDL and double quotes in queries.`,
+            suggestion: `Rename it, e.g. ${a.name}_value or ${e.name}_${a.name}.`,
           });
         }
       }
@@ -300,6 +336,57 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
             suggestion: `Make ${dk.name} NOT NULL (with an Unknown member) or pick another distribution key.`,
           });
         }
+      }
+    }
+  }
+  if (physical && isS3Lake(family)) {
+    for (const e of entities) {
+      const cols = attributes.filter((a) => a.entityId === e.id);
+      const ies = constraints.filter((c) => c.entityId === e.id && c.kind === "ie");
+      if (ies.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "info", ruleId: "lake-no-indexes",
+          message: `${e.name} has ${ies.length} index(es); S3 tables have no indexes.`,
+          suggestion: "Partition (partitionBy), sort or bucket on these columns instead.",
+        });
+      }
+      const checks = [
+        ...constraints.filter((c) => c.entityId === e.id && c.kind === "check").map((c) => c.name),
+        ...cols.filter((a) => a.checkExpression || a.allowedValues?.length).map((a) => a.name),
+      ];
+      if (checks.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "info", ruleId: "lake-no-check",
+          message: `${e.name} has check constraints (${checks.join(", ")}), which ${family === "athena" ? "Athena" : "Spark on S3"} does not enforce.`,
+          suggestion: "Enforce these rules in the load or as data quality tests; the scripts list them as comments.",
+        });
+      }
+      const so = s3Options(e, cols.map((a) => a.name));
+      if (so.notes.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "lake-options",
+          message: `${e.name}: ${so.notes.join("; ")}.`,
+          suggestion: "Fix the table format, partitioning or location in Properties; the generated scripts leave out options they cannot use.",
+        });
+      }
+      if (!/^[a-z_][a-z0-9_]*$/.test(e.name) || (e.schemaName && !/^[a-z_][a-z0-9_]*$/.test(e.schemaName))) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "lake-naming",
+          message: `Table ${e.schemaName ? `${e.schemaName}.` : ""}${e.name} is not lowercase snake_case; the Glue catalog stores names in lowercase.`,
+          suggestion: `Rename to ${snake(e.name)}.`,
+        });
+      }
+      if ([...e.name].length > GLUE_NAME_CHARS) {
+        issues.push({ entityId: e.id, attributeId: null, severity: "warning", ruleId: "identifier-too-long", message: `Table name ${e.name} is longer than ${GLUE_NAME_CHARS} characters, the Glue catalog limit.`, suggestion: "Shorten it." });
+      }
+      const partCols = new Set(so.partitions.map((p) => p.column));
+      const pk = cols.filter((a) => a.isPrimaryKey);
+      if (pk.length && pk.some((a) => partCols.has(a.name)) && so.partitions.some((p) => !p.transform) && pk.every((a) => partCols.has(a.name))) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "lake-partition-by-key",
+          message: `${e.name} is partitioned by its primary key, which makes one partition per row.`,
+          suggestion: "Partition by a date or another low-cardinality column, or bucket the key (Iceberg bucket transform).",
+        });
       }
     }
   }
@@ -446,9 +533,9 @@ function structureIssues(g: Graph, ctx: LintContext): Issue[] {
       const cc = pairs.map((x) => attrsById.get(x.childAttributeId)!.name).join(", ");
       issues.push({
         entityId: c.id, attributeId: pairs.length === 1 ? pairs[0]!.childAttributeId : null,
-        severity: family === "fabric" || family === "redshift" || !physical ? "warning" : "critical", ruleId: "fk-target-not-key",
+        severity: informationalKeys(family) || !physical ? "warning" : "critical", ruleId: "fk-target-not-key",
         message: `Foreign key ${c.name} (${cc}) references ${p.name} (${pc}), which is neither its primary key nor a unique key.`,
-        suggestion: family === "fabric" || family === "redshift"
+        suggestion: informationalKeys(family)
           ? `Point it at the primary key of ${p.name}, or declare (${pc}) as an alternate key so the relationship's grain is clear.`
           : `Point it at the primary key of ${p.name}, or add an alternate key on ${p.name} (${pc}); PostgreSQL rejects the foreign key otherwise.`,
       });
