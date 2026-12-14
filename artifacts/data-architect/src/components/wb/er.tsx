@@ -224,6 +224,7 @@ function endMarks(p: Pt, u: Pt, kind: "zero-or-more" | "one-or-more" | "zero-or-
 export const RelEdge = memo(function RelEdge({ id, source, target, data, selected }: EdgeProps<RelEdgeT>) {
   const sn = useInternalNode(source);
   const tn = useInternalNode(target);
+  const detail = useDetail();
   if (!sn || !tn || !data) return null;
   const rel = data.rel;
   const a = rect(sn), b = rect(tn);
@@ -236,6 +237,17 @@ export const RelEdge = memo(function RelEdge({ id, source, target, data, selecte
   const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
   const p = borderPoint(a, bc); // parent end
   const c = borderPoint(b, ac); // child end
+  if (detail !== "full" && !selected) {
+    // Zoomed out, end marks and dashes are too small to read: a single thin solid path is much cheaper to paint
+    // (dashed lines alone made each drag frame on a 1,500-table diagram over ten times slower).
+    const dl = `M${p.x},${p.y}L${c.x},${c.y}`;
+    return (
+      <g data-testid={`edge-rel-${id}`} data-detail={detail}>
+        <path d={dl} fill="none" stroke="transparent" strokeWidth={16} />
+        <path d={dl} fill="none" stroke={stroke} strokeWidth={1} className="er-line" />
+      </g>
+    );
+  }
   const len = Math.hypot(c.x - p.x, c.y - p.y) || 1;
   const u = { x: (c.x - p.x) / len, y: (c.y - p.y) / len };
   const pm = endMarks(p, u, rel.parentOptional ? "zero-or-one" : "exactly-one");

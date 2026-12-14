@@ -1,16 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
-import {
-  ReactFlow,
-  ReactFlowProvider,
-  Background,
-  BackgroundVariant,
-  MiniMap,
-  useNodesState,
-  useReactFlow,
-  ConnectionMode,
-  SelectionMode,
-} from "@xyflow/react";
+import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import type { Node, OnConnectEnd, NodeMouseHandler, EdgeMouseHandler } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,7 +30,9 @@ import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveRe
 import type { Selection, WbCtx, DropKey } from "@/components/wb/ctx";
 import { buildManualMarks, EMPTY_MARKS } from "@/components/wb/manual-marks";
 import { useDrift } from "@/components/wb/drift";
-import { EntityNode, RelEdge, NODE_W, detailAt, fullHeight } from "@/components/wb/er";
+import { NODE_W, detailAt, fullHeight } from "@/components/wb/er";
+import { DiagramFlow } from "@/components/wb/diagram-flow";
+import type { SetNodes } from "@/components/wb/diagram-flow";
 import { CanvasStoreContext, CanvasActionsContext, createCanvasStore } from "@/components/wb/canvas-store";
 import type { CanvasActions } from "@/components/wb/canvas-store";
 import { layoutAsync } from "@/components/wb/layout-runner";
@@ -49,7 +41,7 @@ import type { RelMode, Rect, Pt } from "@/components/wb/gather";
 import { LAYOUT_KINDS } from "@/components/wb/layout";
 import type { LayoutKind, LayoutProcess } from "@/components/wb/layout";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
-import type { EntityNodeT, RelEdgeT } from "@/components/wb/er";
+import type { RelEdgeT } from "@/components/wb/er";
 import { Explorer } from "@/components/wb/explorer";
 import { SelectionBar, CopyDialog } from "@/components/wb/selection";
 import { Properties } from "@/components/wb/properties";
@@ -69,13 +61,8 @@ import { StyleBadge } from "@/components/model/design-style";
 
 import { ExportMenu } from "@/components/export-menu";
 
-const nodeTypes = { entity: EntityNode };
 /** Above this many tables on the canvas the overview map starts hidden (it redraws every table on each move). */
 const MINIMAP_MAX = 250;
-const minimapNodeColor = () => "hsl(222 47% 13% / 0.55)";
-const minimapStyle = { width: 160, height: 100, background: "hsl(42 40% 98%)" };
-const connectionLineStyle = { stroke: "hsl(11 88% 50%)", strokeWidth: 1.5, strokeDasharray: "4 3" };
-const proOptions = { hideAttribution: true };
 // The side panels skip re-rendering while the canvas changes (dragging, zooming) unless their own inputs change.
 const ExplorerM = memo(Explorer);
 const PropertiesM = memo(Properties);
@@ -122,7 +109,6 @@ function processesFor(design: DesignView | undefined, shown: Entity[], physical:
     factIds: shown.filter((e) => (physical ? e.sourceEntityId != null && p.logical.has(e.sourceEntityId) && (e.role === "fact" || /^fact_|^f_/i.test(e.name)) : p.logical.has(e.id))).map((e) => e.id),
   })).filter((p) => p.factIds.length);
 }
-const edgeTypes = { rel: RelEdge };
 
 function ToolBtn({ onClick, title, children, testId, disabled }: { onClick: () => void; title: string; children: React.ReactNode; testId: string; disabled?: boolean }) {
   return (
@@ -313,30 +299,16 @@ function Workbench() {
 
   // ---- nodes ----
   const localPos = useRef(new Map<number, { x: number; y: number }>());
-  const [nodes, setNodes, onNodesChange] = useNodesState<EntityNodeT>([]);
+  // The nodes live in the canvas component (so drags don't redraw the workbench); changes go through its setter.
+  const nodesApi = useRef<SetNodes | null>(null);
+  const setNodes: SetNodes = useCallback((u) => nodesApi.current?.(u), []);
   const fitted = useRef(false);
-  useEffect(() => {
-    // After a refetch only tables that changed get a new node; the rest keep their node (and are not redrawn).
-    setNodes((prev) => {
-      const byId = new Map(prev.map((n) => [n.id, n]));
-      return visibleEntities.map((e) => {
-        const id = String(e.id);
-        const old = byId.get(id);
-        const position = gather.current.pos.get(e.id) ?? localPos.current.get(e.id) ?? { x: e.x, y: e.y };
-        if (old && old.data.entity === e && old.position.x === position.x && old.position.y === position.y) return old;
-        if (old) return { ...old, position, data: { entity: e } };
-        return { id, type: "entity" as const, position, data: { entity: e }, selected: false };
-      });
-    });
-    if (!fitted.current && visibleEntities.length) {
-      fitted.current = true;
-      setTimeout(() => rf.fitView({ padding: 0.15, maxZoom: 1 }), 60);
-    }
-  }, [visibleEntities, setNodes, rf]);
+  // where a table is drawn before the server has its position: gathered next to the focus, or moved but not saved yet
+  const placedAt = useCallback((id: number) => gather.current.pos.get(id) ?? localPos.current.get(id), []);
 
   // One selection of tables, however it was made: canvas click or lasso, the explorer list, properties or findings links.
   // same list (by content) while the selection does not change, e.g. while tables are dragged
-  const selectedKey = nodes.filter((n) => n.selected).map((n) => n.id).join(",");
+  const [selectedKey, setSelectedKey] = useState("");
   const selectedIds = useMemo(() => (selectedKey ? selectedKey.split(",").map(Number) : []), [selectedKey]);
   const selEntityId = selection?.type === "entity" ? selection.id : selection?.type === "attribute" ? selection.entityId : null;
   const selectedTables = useMemo(
@@ -485,9 +457,15 @@ function Workbench() {
     }
     dragStart.current = new Map(moved.map((n) => [n.id, { ...n.position }]));
   }, [setNodes]);
-  const onNodeDrag = useCallback((ev: MouseEvent | TouchEvent) => setDropHover(dropTargetAt(ev)), []);
+  // only a change of drop target reaches the workbench; plain drag frames do not re-render it
+  const dropHoverRef = useRef<DropKey | null>(null);
+  const onNodeDrag = useCallback((ev: MouseEvent | TouchEvent) => {
+    const t = dropTargetAt(ev);
+    if (t !== dropHoverRef.current) { dropHoverRef.current = t; setDropHover(t); }
+  }, []);
   const dropRef = useRef<(t: DropKey, ids: number[]) => void>(() => {});
   const onNodeDragStop = useCallback((ev: MouseEvent | TouchEvent, __: Node, moved: Node[]) => {
+    dropHoverRef.current = null;
     setDropHover(null);
     const target = dropTargetAt(ev);
     if (target !== null) {
@@ -1137,13 +1115,14 @@ function Workbench() {
                           </div>
                         )}
                         {status === "failed" && <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 bg-destructive text-destructive-foreground text-[11.5px] px-3 py-1 rounded-sm">{d.diagram.statusMessage ?? "Conversion failed"}</div>}
-                        <ReactFlow
-                          nodes={nodes}
-                          onlyRenderVisibleElements
+                        <DiagramFlow
+                          visibleEntities={visibleEntities}
                           edges={edges}
-                          nodeTypes={nodeTypes}
-                          edgeTypes={edgeTypes}
-                          onNodesChange={onNodesChange}
+                          placedAt={placedAt}
+                          fitted={fitted}
+                          nodesApi={nodesApi}
+                          onSelectedKey={setSelectedKey}
+                          showMap={showMap}
                           onNodeDragStart={onNodeDragStart}
                           onNodeDrag={onNodeDrag}
                           onNodeDragStop={onNodeDragStop}
@@ -1152,20 +1131,7 @@ function Workbench() {
                           onPaneClick={onPaneClick}
                           onMoveEnd={computeInView}
                           onConnectEnd={onConnectEnd}
-                          connectionMode={ConnectionMode.Loose}
-                          connectionLineStyle={connectionLineStyle}
-                          deleteKeyCode={null}
-                          selectionKeyCode="Shift"
-                          selectionMode={SelectionMode.Partial}
-                          multiSelectionKeyCode={["Meta", "Control"]}
-                          minZoom={0.1}
-                          maxZoom={2.5}
-                          proOptions={proOptions}
-                          data-testid="canvas-diagram"
-                        >
-                          <Background variant={BackgroundVariant.Lines} gap={24} color="hsl(38 18% 88%)" />
-                          {showMap && <MiniMap pannable zoomable nodeColor={minimapNodeColor} nodeBorderRadius={0} maskColor="hsl(42 33% 95% / 0.7)" style={minimapStyle} data-testid="minimap" />}
-                        </ReactFlow>
+                        />
                         {activeSubmodel && visibleEntities.length === 0 && entities.length > 0 && (
                           <div className="absolute inset-0 grid place-items-center pointer-events-none">
                             <div className="text-center max-w-[300px]">
