@@ -73,6 +73,8 @@ export type WbCtx = {
   confirm: (message: string, action: () => void) => void;
   focusEntity: (id: number) => void;
   typeSuggestions: string[];
+  /** Platform family of a physical diagram's target (e.g. "postgres", "fabric", "redshift"); null for logical diagrams. */
+  targetFamily: string | null;
   modelId: number;
   domains: Domain[];
   submodels: Submodel[];

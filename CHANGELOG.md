@@ -3,6 +3,12 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.10.0 — 2026-12-14
+- Amazon Redshift is a new platform for "Generate physical model", with its own architect and an editable knowledge pack in Settings: naming, type mappings to Redshift types, distribution styles and keys, sort keys, column encoding, compact types and informational constraints, plus the Kimball implementation practices. The Redshift architect converts, chats, reviews, and pushes and pulls through Compare like the other platforms.
+- Redshift DDL output (download and export): CREATE SCHEMA and CREATE TABLE with DISTSTYLE, DISTKEY, compound or interleaved SORTKEY and ENCODE, informational primary, unique and foreign keys, and table and column comments. Types from other platforms are translated (text becomes VARCHAR(65535), uuid CHAR(36), json SUPER). Checks and indexes, which Redshift does not have, are listed as comments; a partitionBy option becomes the sort key.
+- On Redshift diagrams, Properties has a "Redshift distribution & sort" section to set the distribution style and key, sort key and style, and column encodings for a table.
+- Review flags Redshift problems: types Redshift lacks (TEXT cutting values at 256), reserved and mixed-case names, distribution or sort keys that name missing columns, indexes and check constraints.
+
 ## 1.9.0 — 2026-12-14
 - A "Lines" control in the diagram toolbar chooses which relationship lines show: all relationships, relationships between the tables in view, relationships of the selected tables only, or none. A relationship you pick in the explorer or properties always shows. The choice is remembered per diagram while the app is open.
 - Selecting a table anywhere (on the canvas, by lasso, in the model explorer, or from a properties or findings link) selects it everywhere: the canvas and the explorer highlight the same tables.

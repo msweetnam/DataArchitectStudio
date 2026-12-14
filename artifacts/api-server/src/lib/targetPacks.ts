@@ -13,6 +13,7 @@ export const FAMILY_FORMATS: Record<string, OutputFormatDef[]> = {
     { id: "fabric-lakehouse-pyspark", label: "Fabric Lakehouse - PySpark notebook", language: "python" },
     { id: "fabric-warehouse-tsql", label: "Fabric Warehouse - T-SQL DDL", language: "sql" },
   ],
+  redshift: [{ id: "redshift-ddl", label: "Amazon Redshift DDL", language: "sql" }],
 };
 
 type PracticeSeed = { title: string; category: string; content: string };
@@ -334,7 +335,91 @@ const ONELAKE: TargetSeed = {
   ],
 };
 
-export const SEED_TARGETS: TargetSeed[] = [PG, ONELAKE, KIMBALL_LOGICAL];
+const REDSHIFT: TargetSeed = {
+  id: "redshift",
+  name: "Amazon Redshift",
+  family: "redshift",
+  description:
+    "Analytical star schemas on Amazon Redshift (provisioned or Serverless). Produces Redshift DDL with distribution style and keys, sort keys, column encoding, informational constraints and comments.",
+  persona:
+    "You are a senior AWS data warehouse architect who has designed and tuned Amazon Redshift clusters and Serverless workgroups for years. You implement Kimball star schemas on Redshift's columnar, massively parallel engine: you choose distribution styles and keys so the biggest joins are co-located, sort keys so the common filters prune blocks, and compact column types and encodings so scans stay cheap. You remember that primary, unique and foreign keys in Redshift are informational only (the planner trusts them, nothing enforces them), that CHECK constraints and secondary indexes do not exist, and that TEXT silently becomes VARCHAR(256). You are direct and practical, and you push back on choices that will cause data skew, broadcast joins or oversized columns.",
+  namingConventions: `- snake_case, lowercase. Redshift folds unquoted identifiers to lowercase; never rely on quoted mixed case.
+- Schemas per layer or subject area (\`staging\`, \`dw\`, \`mart_sales\`); facts \`fact_<process>\`, dimensions \`dim_<thing>\`.
+- Surrogate keys: \`<dim>_key\` (BIGINT). Natural keys keep the business name with \`_id\` / \`_code\`.
+- Constraints: \`pk_<table>\`, \`fk_<child>_<parent>\`, \`uq_<table>_<cols>\`.
+- Avoid reserved words as identifiers (user, order, group, table, offset, partition, identity, encode).
+- Max identifier length 127 bytes.`,
+  typeMappings: [
+    { logicalType: "Integer", physicalType: "INTEGER" },
+    { logicalType: "BigInteger", physicalType: "BIGINT" },
+    { logicalType: "SmallInteger", physicalType: "SMALLINT" },
+    { logicalType: "Identifier / Surrogate key", physicalType: "BIGINT IDENTITY(1,1)", notes: "Values are unique but not consecutive; use pipeline keys when loads must control them" },
+    { logicalType: "String(n)", physicalType: "VARCHAR(n)", notes: "Length is in bytes: allow for multi-byte UTF-8 characters" },
+    { logicalType: "Text", physicalType: "VARCHAR(65535)", notes: "Never TEXT: it becomes VARCHAR(256)" },
+    { logicalType: "Decimal(p,s) / Money / Currency", physicalType: "DECIMAL(p,s)", notes: "Precision up to 38; DECIMAL(19,4) for money" },
+    { logicalType: "Float", physicalType: "DOUBLE PRECISION" },
+    { logicalType: "Boolean", physicalType: "BOOLEAN" },
+    { logicalType: "Date", physicalType: "DATE" },
+    { logicalType: "DateTime / Timestamp", physicalType: "TIMESTAMP", notes: "TIMESTAMPTZ when the source carries a zone; Redshift stores it in UTC" },
+    { logicalType: "Time", physicalType: "TIME" },
+    { logicalType: "UUID / GUID", physicalType: "CHAR(36)", notes: "No uuid type" },
+    { logicalType: "JSON / Document", physicalType: "SUPER" },
+    { logicalType: "Binary / Blob", physicalType: "VARBYTE(n)" },
+  ],
+  practices: [
+    {
+      title: "Distribution style per table",
+      category: "distribution",
+      content:
+        "Record the distribution in table options. `distStyle` is AUTO, EVEN, KEY or ALL. Large facts: KEY on the foreign key of the largest dimension they join (set `distKey` to that column, and distribute that dimension on its matching key) so the biggest join is co-located. Small dimensions (under a few million rows) that join to many facts: ALL. Tables with no dominant join: EVEN. When the size is unknown, AUTO. Never pick a distribution key with few distinct values or many NULLs (the Unknown member -1 is fine; a skewed status code is not).",
+    },
+    {
+      title: "Sort keys for the common filters",
+      category: "sort",
+      content:
+        "Set `sortKey` (comma-separated columns) on facts to the date key they are filtered by most, leading with it; add a second column only if queries filter on it after the date. `sortStyle` is compound (default) or interleaved; use interleaved only when several unrelated columns are filtered equally and the table is rarely loaded. Dimensions sort by their natural key or the attribute most used in filters. `sortKey` AUTO lets Redshift choose.",
+    },
+    {
+      title: "Column encoding",
+      category: "encoding",
+      content:
+        "Leave compression to Redshift with `encode` = AUTO (the default) unless there is a reason not to. To override, set `encode` to column=encoding pairs (e.g. `order_date_key=raw, comment=zstd`). Keep the leading sort key column RAW; use AZ64 for numbers, dates and timestamps and ZSTD or LZO for text.",
+    },
+    {
+      title: "Constraints are informational",
+      category: "keys",
+      content:
+        "Redshift accepts PRIMARY KEY, UNIQUE and FOREIGN KEY but never enforces them; the optimizer trusts them, so a wrong key gives wrong results. Declare them for the star joins and enforce uniqueness in the load. NOT NULL is enforced. There are no CHECK constraints: enforce allowed values and checks in the pipeline or as data tests.",
+    },
+    {
+      title: "No secondary indexes",
+      category: "performance",
+      content:
+        "Redshift has no indexes. Replace indexes from other platforms with sort keys (for range filters and joins) and distribution keys (for joins). Do not record indexes as keys on Redshift tables unless they explain a sort key.",
+    },
+    {
+      title: "Compact types",
+      category: "types",
+      content:
+        "Columnar scans read every byte, so size columns to the data: VARCHAR lengths are bytes (allow for multi-byte UTF-8), never TEXT (becomes VARCHAR(256)) and never VARCHAR(65535) for short codes. Use DECIMAL(p,s) for money, DATE for dates, TIMESTAMP or TIMESTAMPTZ for instants, BOOLEAN for flags, SUPER for semi-structured data and CHAR(36) for UUIDs.",
+    },
+    {
+      title: "Surrogate keys",
+      category: "keys",
+      content:
+        "`BIGINT IDENTITY(1,1)` gives unique but not consecutive keys and cannot be supplied on insert by COPY without EXPLICIT_IDS; generate keys in the pipeline (ROW_NUMBER over the current maximum) when loads need to control them. Keep the natural key with an informational unique key.",
+    },
+    {
+      title: "Schemas and comments",
+      category: "documentation",
+      content:
+        "Group tables in schemas per layer or subject area. Carry logical definitions into COMMENT ON TABLE / COLUMN so the catalog stays self-documenting.",
+    },
+    ...KIMBALL_IMPL,
+  ],
+};
+
+export const SEED_TARGETS: TargetSeed[] = [PG, ONELAKE, KIMBALL_LOGICAL, REDSHIFT];
 
 export async function seedTargets(): Promise<void> {
   for (const [i, t] of SEED_TARGETS.entries()) {

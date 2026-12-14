@@ -37,6 +37,8 @@ function sparkString(s: string) {
 /** Identifier limits: PostgreSQL truncates at 63 bytes; T-SQL allows 128 characters. */
 export const PG_NAME_BYTES = 63;
 export const TSQL_NAME_CHARS = 128;
+/** Redshift identifiers are at most 127 bytes. */
+export const REDSHIFT_NAME_BYTES = 127;
 
 function shortHash(s: string): string {
   let h = 0x811c9dc5;
@@ -446,6 +448,234 @@ function warehouseDdl(g: Graph, title: string, opts: GenerateOptions): string {
   ].join("\n");
 }
 
+// ---------------- Amazon Redshift ----------------
+
+/** Words Redshift reserves on top of the PostgreSQL ones (quoted when used as names). */
+const REDSHIFT_RESERVED = new Set([
+  ...PG_RESERVED,
+  "aes128", "aes256", "allowoverwrite", "authorization", "backup", "between", "binary", "blanksasnull", "bytedict",
+  "bzip2", "credentials", "cross", "current_user_id", "defrag", "deflate", "delta", "delta32k", "disable", "emptyasnull",
+  "enable", "encode", "encrypt", "encryption", "explicit", "freeze", "full", "globaldict256", "globaldict64k", "gzip",
+  "identity", "ignore", "ilike", "inner", "is", "isnull", "join", "language", "left", "like", "lun", "luns", "lzo",
+  "lzop", "minus", "mostly16", "mostly32", "mostly8", "natural", "new", "notnull", "nulls", "off", "offline", "oid",
+  "old", "open", "outer", "overlaps", "parallel", "partition", "percent", "permissions", "pivot", "raw", "readratio",
+  "recover", "respect", "rejectlog", "resort", "restore", "right", "similar", "snapshot", "sysdate", "system", "tag",
+  "tdes", "text255", "text32k", "timestamp", "top", "truncatecolumns", "unpivot", "verbose", "wallet", "without",
+]);
+
+export function isRedshiftReserved(name: string) {
+  return REDSHIFT_RESERVED.has(name.toLowerCase());
+}
+
+function rsIdent(name: string) {
+  return /^[a-z_][a-z0-9_$]*$/.test(name) && !REDSHIFT_RESERVED.has(name) ? name : `"${name.replace(/"/g, '""')}"`;
+}
+
+/** Translate a type from another platform (or a logical type) to Redshift; Redshift types pass through. */
+export function toRedshiftType(t: string): string {
+  const raw = t.trim();
+  const s = raw.toLowerCase().replace(/\s+/g, " ");
+  // arrays have no Redshift column type; SUPER holds them as JSON arrays
+  if (/\[\s*\d*\s*\]\s*$/.test(s) || /^array\s*</.test(s)) return "SUPER";
+  if (/generated (always|by default) as identity/.test(s) || /^(big)?serial\b/.test(s) || /\bidentity\s*\(/.test(s)) {
+    const base = /^(int|integer|int4|serial)\b/.test(s) ? "INTEGER" : "BIGINT";
+    const m = s.match(/identity\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)/);
+    return `${base} IDENTITY(${m ? `${m[1]},${m[2]}` : "1,1"})`;
+  }
+  const dec = s.match(/^(?:numeric|decimal|number)\s*\((\d+)\s*(?:,\s*(\d+))?\)/);
+  if (dec) return `DECIMAL(${Math.min(38, Number(dec[1]))},${dec[2] ?? 0})`;
+  if (/^(numeric|decimal|number|money|smallmoney|currency)\b/.test(s)) return "DECIMAL(19,4)";
+  if (/^(bigint|int8|long|biginteger)\b/.test(s)) return "BIGINT";
+  if (/^(smallint|int2|tinyint|byte|smallinteger)\b/.test(s)) return "SMALLINT";
+  if (/^(int|integer|int4)\b/.test(s)) return "INTEGER";
+  if (/^(double|float8|float\b|float$)/.test(s)) return "DOUBLE PRECISION";
+  if (/^(real|float4)\b/.test(s)) return "REAL";
+  if (/^(bool|boolean|bit$)/.test(s)) return "BOOLEAN";
+  if (/^date$/.test(s)) return "DATE";
+  if (/^(timestamptz|timestamp\s*(\(\d+\))? with time zone|datetimeoffset)\b/.test(s)) return "TIMESTAMPTZ";
+  if (/^(timestamp|datetime2?|smalldatetime|timestamp_ntz)\b/.test(s)) return "TIMESTAMP";
+  if (/^(timetz|time\s*(\(\d+\))? with time zone)\b/.test(s)) return "TIMETZ";
+  if (/^time\b/.test(s)) return "TIME";
+  if (/^(uuid|uniqueidentifier|guid)\b/.test(s)) return "CHAR(36)";
+  if (/^(json|jsonb|super|variant|document|xml)\b/.test(s)) return "SUPER";
+  if (/^(geometry|geography|hllsketch)\b/.test(s)) return s.toUpperCase();
+  const bin = s.match(/^(?:varbinary|varbyte|binary varying|binary)\s*\((\d+)\)/);
+  if (bin) return `VARBYTE(${bin[1]})`;
+  if (/^(bytea|binary|varbinary|varbyte|blob|image)\b/.test(s)) return "VARBYTE(65535)";
+  const vc = s.match(/^(?:n?varchar|character varying|varchar2|string|nvarchar2)\s*\((\d+|max)\)/);
+  if (vc) return vc[1] === "max" ? "VARCHAR(65535)" : `VARCHAR(${Math.min(65535, Number(vc[1]))})`;
+  const ch = s.match(/^(?:n?char|character|bpchar)\s*\((\d+)\)/);
+  if (ch) return `CHAR(${Math.min(4096, Number(ch[1]))})`;
+  if (/^(text|ntext|string|varchar|nvarchar|character varying|clob)\b/.test(s)) return "VARCHAR(65535)";
+  if (/^(char|nchar|character|bpchar)$/.test(s)) return "CHAR(1)";
+  return raw.toUpperCase();
+}
+
+export type RedshiftOptions = {
+  distStyle: "AUTO" | "EVEN" | "KEY" | "ALL";
+  distKey: string | null;
+  sortKey: string[] | "AUTO";
+  sortStyle: "COMPOUND" | "INTERLEAVED";
+  /** Table-level ENCODE AUTO, or per-column encodings. */
+  encodeAuto: boolean;
+  columnEncodings: Map<string, string>;
+  /** Why options were ignored or derived, for comments and lint. */
+  notes: string[];
+};
+
+const RS_ENCODINGS = new Set(["raw", "az64", "bytedict", "delta", "delta32k", "lzo", "mostly8", "mostly16", "mostly32", "runlength", "text255", "text32k", "zstd"]);
+
+/** Read the Redshift table options (distStyle, distKey, sortKey, sortStyle, encode) against the table's columns. */
+export function redshiftOptions(options: Record<string, string> | null | undefined, columns: string[]): RedshiftOptions {
+  const o = options ?? {};
+  const get = (...keys: string[]) => {
+    for (const k of keys) for (const [key, v] of Object.entries(o)) if (key.toLowerCase() === k.toLowerCase() && v?.trim()) return v.trim();
+    return "";
+  };
+  const notes: string[] = [];
+  const byLower = new Map(columns.map((c) => [c.toLowerCase(), c]));
+  const col = (x: string) => byLower.get(x.trim().replace(/^"(.*)"$/, "$1").toLowerCase()) ?? null;
+
+  let distKey: string | null = null;
+  const dk = get("distKey");
+  if (dk) {
+    distKey = col(dk);
+    if (!distKey) notes.push(`distKey ${dk} is not a column of the table`);
+  }
+  let style = get("distStyle", "distribution").toUpperCase();
+  if (!["AUTO", "EVEN", "KEY", "ALL"].includes(style)) {
+    if (style) notes.push(`distStyle ${style} is not AUTO, EVEN, KEY or ALL`);
+    style = distKey ? "KEY" : "AUTO";
+  }
+  if (style === "KEY" && !distKey) {
+    if (!dk) notes.push("distStyle KEY needs a distKey column");
+    style = "AUTO";
+  }
+  if (style !== "KEY" && distKey) {
+    notes.push(`distKey ${distKey} is ignored because distStyle is ${style}`);
+    distKey = null;
+  }
+
+  let sortKey: string[] | "AUTO" = [];
+  const sk = get("sortKey");
+  if (sk.toUpperCase() === "AUTO") sortKey = "AUTO";
+  else if (sk) {
+    for (const x of partitionColumns(sk.replace(/^(compound|interleaved)\s+/i, ""))) {
+      const c = col(x);
+      if (c) (sortKey as string[]).push(c);
+      else notes.push(`sortKey column ${x} is not a column of the table`);
+    }
+  } else {
+    // Other platforms partition by date; on Redshift the same column is the natural sort key.
+    const part = partitionColumns(get("partitionBy")).map(col).filter((c): c is string => !!c);
+    if (part.length) {
+      sortKey = part;
+      notes.push(`sort key taken from partitionBy (${part.join(", ")}); Redshift has no partitions`);
+    }
+  }
+  let sortStyle: RedshiftOptions["sortStyle"] = /^interleaved\b/i.test(sk) || get("sortStyle").toUpperCase() === "INTERLEAVED" ? "INTERLEAVED" : "COMPOUND";
+  if (sortStyle === "INTERLEAVED" && Array.isArray(sortKey) && sortKey.length > 8) {
+    notes.push("an interleaved sort key takes at most 8 columns; using the first 8");
+    sortKey = sortKey.slice(0, 8);
+  }
+  if (sortStyle === "INTERLEAVED" && !Array.isArray(sortKey)) sortStyle = "COMPOUND";
+
+  const enc = get("encode", "encoding");
+  const columnEncodings = new Map<string, string>();
+  let encodeAuto = !enc || enc.toUpperCase() === "AUTO";
+  if (!encodeAuto) {
+    for (const part of enc.split(",")) {
+      const m = part.trim().match(/^"?([^"=:\s]+)"?\s*[=:\s]\s*([A-Za-z0-9]+)$/);
+      const c = m ? col(m[1]!) : null;
+      const e = m?.[2]?.toLowerCase();
+      if (c && e && RS_ENCODINGS.has(e)) columnEncodings.set(c, e.toUpperCase());
+      else notes.push(`encode entry "${part.trim()}" is not column=encoding with a known encoding`);
+    }
+    if (!columnEncodings.size) encodeAuto = true;
+  }
+  return { distStyle: style as RedshiftOptions["distStyle"], distKey, sortKey, sortStyle, encodeAuto, columnEncodings, notes };
+}
+
+function redshiftDdl(g: Graph, title: string, opts: GenerateOptions): string {
+  const { ents, attrs } = byId(g);
+  const names = new NameRegistry(REDSHIFT_NAME_BYTES, "bytes");
+  for (const e of g.entities) names.reserve(e.name);
+  const q = (e: EntityRow) => (e.schemaName ? `${rsIdent(e.schemaName)}.${rsIdent(e.name)}` : rsIdent(e.name));
+  const body: string[] = [];
+  const schemas = [...new Set(g.entities.map((e) => e.schemaName).filter((s): s is string => !!s && s !== "public"))];
+  for (const s of schemas) body.push(`CREATE SCHEMA IF NOT EXISTS ${rsIdent(s)};`);
+  if (schemas.length) body.push("");
+  const unsupported: string[] = [];
+  const oneLine = (x: string) => x.replace(/\s+/g, " ");
+
+  for (const e of sortedEntities(g)) {
+    const cols = attrsOf(g, e);
+    const ro = redshiftOptions(e.options, cols.map((a) => a.name));
+    const lines = cols.map((a) => {
+      const type = toRedshiftType(a.dataType);
+      let l = `    ${rsIdent(a.name)} ${type}`;
+      if (!a.nullable) l += " NOT NULL";
+      if (a.defaultValue && !/identity/i.test(type)) l += ` DEFAULT ${a.defaultValue}`;
+      const enc = ro.columnEncodings.get(a.name);
+      if (enc) l += ` ENCODE ${enc}`;
+      return l;
+    });
+    const pk = cols.filter((a) => a.isPrimaryKey);
+    if (pk.length) lines.push(`    CONSTRAINT ${rsIdent(names.take(`pk_${e.name}`))} PRIMARY KEY (${pk.map((a) => rsIdent(a.name)).join(", ")})`);
+    for (const u of cols.filter((a) => a.isUnique && !a.isPrimaryKey)) {
+      lines.push(`    CONSTRAINT ${rsIdent(names.take(`uq_${e.name}_${u.name}`))} UNIQUE (${rsIdent(u.name)})`);
+    }
+    for (const k of consOf(g, e, "ak")) {
+      const cn = colNames(g, k);
+      if (cn.length) lines.push(`    CONSTRAINT ${rsIdent(names.take(k.name, `${k.name}_${e.name}`))} UNIQUE (${cn.map(rsIdent).join(", ")})`);
+    }
+    let stmt = `CREATE TABLE IF NOT EXISTS ${q(e)} (\n${lines.join(",\n")}\n)\nDISTSTYLE ${ro.distStyle}`;
+    if (ro.distKey) stmt += `\nDISTKEY (${rsIdent(ro.distKey)})`;
+    if (ro.sortKey === "AUTO") stmt += "\nSORTKEY AUTO";
+    else if (ro.sortKey.length) stmt += `\n${ro.sortStyle === "INTERLEAVED" ? "INTERLEAVED " : "COMPOUND "}SORTKEY (${ro.sortKey.map(rsIdent).join(", ")})`;
+    if (ro.encodeAuto) stmt += "\nENCODE AUTO";
+    const head = ro.notes.map((n) => `-- ${e.name}: ${oneLine(n)}`);
+    if (e.options?.["scdType"]) head.push(`-- ${e.name}: SCD type ${oneLine(e.options["scdType"])}`);
+    body.push(...head, stmt + ";");
+    if (e.definition) body.push(`COMMENT ON TABLE ${q(e)} IS ${sqlString(e.definition)};`);
+    for (const a of cols) {
+      if (a.definition) body.push(`COMMENT ON COLUMN ${q(e)}.${rsIdent(a.name)} IS ${sqlString(a.definition)};`);
+    }
+    body.push("");
+    for (const a of cols) {
+      const ck = columnCheck(a, rsIdent);
+      if (ck) unsupported.push(`-- CHECK on ${e.name}.${a.name}: ${oneLine(ck)}`);
+    }
+    for (const k of consOf(g, e, "check")) if (k.expression) unsupported.push(`-- CHECK ${k.name} on ${e.name}: ${oneLine(k.expression)}`);
+    for (const k of consOf(g, e, "ie")) {
+      unsupported.push(`-- Index ${k.name} on ${e.name} (${colNames(g, k).join(", ")}): Redshift has no indexes; use a sort key or distribution key on these columns.`);
+    }
+  }
+
+  const fks: string[] = [];
+  for (const r of g.relationships) {
+    const p = ents.get(r.parentEntityId);
+    const c = ents.get(r.childEntityId);
+    const pairs = (r.columnPairs ?? []).filter((x) => attrs.has(x.parentAttributeId) && attrs.has(x.childAttributeId));
+    if (!p || !c || !pairs.length) continue;
+    const childCols = pairs.map((x) => attrs.get(x.childAttributeId)!.name);
+    fks.push(
+      `ALTER TABLE ${q(c)} ADD CONSTRAINT ${rsIdent(names.take(fkBaseName(g, r, c, p, childCols)))} FOREIGN KEY (${childCols.map(rsIdent).join(", ")}) REFERENCES ${q(p)} (${pairs.map((x) => rsIdent(attrs.get(x.parentAttributeId)!.name)).join(", ")});`,
+    );
+  }
+  if (fks.length) body.push("-- Foreign keys (informational: Redshift does not enforce them, the planner trusts them)", ...fks, "");
+  if (unsupported.length) body.push("-- Not supported by Redshift (enforce in the load or with data tests)", ...unsupported, "");
+  return [
+    `-- ${oneLine(title)}`,
+    "-- Generated by Data Architect Studio for Amazon Redshift",
+    "-- PRIMARY KEY, UNIQUE and FOREIGN KEY constraints are informational in Redshift; only NOT NULL is enforced.",
+    "",
+    ...warningLines("--", opts.criticalFindings),
+    ...renameLines("--", names),
+    ...body,
+  ].join("\n");
+}
+
 // ---------------- Generic ----------------
 
 function genericDdl(g: Graph, title: string, opts: GenerateOptions): string {
@@ -493,6 +723,8 @@ export function generate(format: string, g: Graph, title: string, opts: Generate
       return { content: pysparkNotebook(g, title, opts), ext: "py" };
     case "fabric-warehouse-tsql":
       return { content: warehouseDdl(g, title, opts), ext: "sql" };
+    case "redshift-ddl":
+      return { content: redshiftDdl(g, title, opts), ext: "sql" };
     default:
       return { content: genericDdl(g, title, opts), ext: "sql" };
   }

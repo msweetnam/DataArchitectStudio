@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db, findingsTable, domainsTable, type DiagramRow, type FindingRow } from "@workspace/db";
 import { loadDiagramGraph } from "./modelStore";
-import { isPgReserved, toSparkType, partitionColumns, PG_NAME_BYTES, TSQL_NAME_CHARS, type Graph } from "./generators";
+import { isPgReserved, isRedshiftReserved, toSparkType, toRedshiftType, redshiftOptions, partitionColumns, PG_NAME_BYTES, TSQL_NAME_CHARS, REDSHIFT_NAME_BYTES, type Graph } from "./generators";
 import type { DomainRow } from "@workspace/db";
 import { layerOf, listTransformations } from "./medallion";
 
@@ -16,6 +16,8 @@ type Issue = {
 
 const MONEY = /(amount|price|cost|total|balance|salary|fee|revenue|tax|discount|payment|charge)/i;
 const FLOATY = /^(real|float|float4|float8|double|double precision)\b/i;
+/** Types Redshift lacks or changes silently; the generated script translates them, but the model should say what runs. */
+const REDSHIFT_FOREIGN = /^(text|ntext|uuid|uniqueidentifier|jsonb?|xml|bytea|blob|image|money|smallmoney|(big)?serial|nvarchar|nchar|datetime2?|smalldatetime|datetimeoffset|tinyint|string)\b|generated\s+(always|by default)\s+as\s+identity|\[\]$/i;
 const WAREHOUSE_UNSUPPORTED = /^(nvarchar|nchar|datetime$|datetime\b(?!2)|smalldatetime|datetimeoffset|money|smallmoney|text|ntext|image|xml|sql_variant|tinyint|geography|geometry|hierarchyid)/i;
 
 export async function computeIssues(d: DiagramRow, family: string | null): Promise<Issue[]> {
@@ -45,12 +47,12 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
       issues.push({
         entityId: e.id,
         attributeId: null,
-        severity: physical && family === "fabric" ? "info" : "warning",
+        severity: physical && (family === "fabric" || family === "redshift") ? "info" : "warning",
         ruleId: "no-primary-key",
         message: `${e.name} has no primary key.`,
         suggestion:
-          family === "fabric"
-            ? "Declare the key (informational in Fabric) so semantic models and pipelines know the grain."
+          family === "fabric" || family === "redshift"
+            ? `Declare the key (informational in ${family === "fabric" ? "Fabric" : "Redshift"}) so semantic models and pipelines know the grain.`
             : "Add a primary key or a surrogate identity column.",
       });
     }
@@ -88,7 +90,7 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
           severity: "warning",
           ruleId: "money-as-float",
           message: `${e.name}.${a.name} looks monetary but uses ${a.dataType}, which loses precision.`,
-          suggestion: family === "fabric" ? "Use DECIMAL(19,4)." : "Use numeric(19,4).",
+          suggestion: family === "fabric" || family === "redshift" ? "Use DECIMAL(19,4)." : "Use numeric(19,4).",
         });
       }
       if (!physical) continue;
@@ -135,6 +137,34 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
             entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "pg-reserved",
             message: `${e.name}.${a.name} is a reserved word in PostgreSQL.`,
             suggestion: "Rename it to avoid quoting.",
+          });
+        }
+      }
+
+      if (family === "redshift") {
+        const t = a.dataType.trim();
+        if (REDSHIFT_FOREIGN.test(t)) {
+          const to = toRedshiftType(t);
+          issues.push({
+            entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "redshift-type",
+            message: /^text\b/i.test(t)
+              ? `${e.name}.${a.name} is ${t}; Redshift turns TEXT into VARCHAR(256), which cuts longer values.`
+              : `${e.name}.${a.name} uses ${t}, which is not a Redshift type.`,
+            suggestion: `Use ${to}${/^text\b/i.test(t) ? " or a VARCHAR sized to the data" : ""}.`,
+          });
+        }
+        if (isRedshiftReserved(a.name)) {
+          issues.push({
+            entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "redshift-reserved",
+            message: `${e.name}.${a.name} is a reserved word in Redshift.`,
+            suggestion: "Rename it to avoid quoting.",
+          });
+        }
+        if (!/^[a-z_][a-z0-9_]*$/.test(a.name)) {
+          issues.push({
+            entityId: e.id, attributeId: a.id, severity: "warning", ruleId: "redshift-naming",
+            message: `${e.name}.${a.name} is not lowercase snake_case; Redshift folds names to lowercase unless quoted.`,
+            suggestion: `Rename to ${a.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9_]+/g, "_").toLowerCase()}.`,
           });
         }
       }
@@ -224,6 +254,49 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
       }
     }
   }
+  if (physical && family === "redshift") {
+    for (const e of entities) {
+      const cols = attributes.filter((a) => a.entityId === e.id);
+      const ies = constraints.filter((c) => c.entityId === e.id && c.kind === "ie");
+      if (ies.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "info", ruleId: "redshift-no-indexes",
+          message: `${e.name} has ${ies.length} index(es); Redshift has no indexes.`,
+          suggestion: "Use a sort key (sortKey option) or a distribution key (distKey option) on these columns instead.",
+        });
+      }
+      const checks = [
+        ...constraints.filter((c) => c.entityId === e.id && c.kind === "check").map((c) => c.name),
+        ...cols.filter((a) => a.checkExpression || a.allowedValues?.length).map((a) => a.name),
+      ];
+      if (checks.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "redshift-no-check",
+          message: `${e.name} has check constraints (${checks.join(", ")}), which Redshift does not support.`,
+          suggestion: "Enforce these rules in the load or as data quality tests.",
+        });
+      }
+      const ro = redshiftOptions(e.options, cols.map((a) => a.name));
+      const problems = ro.notes.filter((n) => !n.startsWith("sort key taken from partitionBy"));
+      if (problems.length) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "redshift-options",
+          message: `${e.name}: ${problems.join("; ")}.`,
+          suggestion: "Fix the Redshift options in Properties; the generated script falls back to the defaults (DISTSTYLE AUTO, no sort key, ENCODE AUTO) for options it cannot use.",
+        });
+      }
+      if (ro.distKey) {
+        const dk = cols.find((a) => a.name === ro.distKey);
+        if (dk?.nullable) {
+          issues.push({
+            entityId: e.id, attributeId: dk.id, severity: "info", ruleId: "redshift-distkey-nullable",
+            message: `${e.name} is distributed on ${dk.name}, which allows NULL; all NULL rows land on one slice.`,
+            suggestion: `Make ${dk.name} NOT NULL (with an Unknown member) or pick another distribution key.`,
+          });
+        }
+      }
+    }
+  }
   if (physical && family === "fabric" && warehouse) {
     for (const e of entities) {
       const names = [
@@ -245,7 +318,7 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
       const pa = attrsById.get(p.parentAttributeId);
       const ca = attrsById.get(p.childAttributeId);
       if (!pa || !ca) continue;
-      const norm = (t: string) => t.toLowerCase().replace(/\s+generated.*$/, "").replace(/\s+/g, "").replace(/^serial$/, "integer").replace(/^bigserial$/, "bigint");
+      const norm = (t: string) => t.toLowerCase().replace(/\s+generated.*$/, "").replace(/\s+identity\s*(\([^)]*\))?.*$/, "").replace(/\s+/g, "").replace(/^serial$/, "integer").replace(/^bigserial$/, "bigint");
       if (norm(pa.dataType) !== norm(ca.dataType)) {
         issues.push({
           entityId: ca.entityId,
@@ -253,7 +326,7 @@ export function graphIssues(g: Graph, ctx: LintContext): Issue[] {
           severity: "warning",
           ruleId: "fk-type-mismatch",
           message: `Foreign key ${ca.name} (${ca.dataType}) does not match its parent key ${pa.name} (${pa.dataType}).`,
-          suggestion: `Change ${ca.name} to ${pa.dataType.replace(/\s+generated.*$/i, "")}.`,
+          suggestion: `Change ${ca.name} to ${pa.dataType.replace(/\s+generated.*$/i, "").replace(/\s+identity\s*(\([^)]*\))?.*$/i, "")}.`,
         });
       }
     }
@@ -272,6 +345,7 @@ function structureIssues(g: Graph, ctx: LintContext): Issue[] {
   const { physical, family } = ctx;
   const postgres = physical && family === "postgres";
   const warehouse = physical && ctx.outputFormat === "fabric-warehouse-tsql";
+  const redshift = physical && family === "redshift";
   const attrsById = new Map(attributes.map((a) => [a.id, a]));
   const entsById = new Map(entities.map((e) => [e.id, e]));
   const colsOf = (id: number) => attributes.filter((a) => a.entityId === id);
@@ -311,11 +385,30 @@ function structureIssues(g: Graph, ctx: LintContext): Issue[] {
     }
   }
 
+  if (redshift) {
+    for (const e of entities) {
+      if (!/^[a-z_][a-z0-9_]*$/.test(e.name)) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "redshift-naming",
+          message: `Table ${e.name} is not lowercase snake_case; Redshift folds names to lowercase unless quoted.`,
+          suggestion: `Rename to ${snake(e.name)}.`,
+        });
+      }
+      if (isRedshiftReserved(e.name)) {
+        issues.push({
+          entityId: e.id, attributeId: null, severity: "warning", ruleId: "redshift-reserved",
+          message: `Table ${e.name} is a reserved word in Redshift.`,
+          suggestion: `Rename it, e.g. ${e.name}s or ${e.name}_record, to avoid quoting.`,
+        });
+      }
+    }
+  }
+
   // Identifiers longer than the platform limit.
-  if (postgres || warehouse) {
-    const tooLong = (n: string) => (postgres ? Buffer.byteLength(n, "utf8") > PG_NAME_BYTES : [...n].length > TSQL_NAME_CHARS);
-    const limit = postgres ? `${PG_NAME_BYTES} bytes in PostgreSQL` : `${TSQL_NAME_CHARS} characters in Fabric Warehouse`;
-    const fix = postgres ? "PostgreSQL silently truncates it, which can make two names collide." : "The CREATE statement fails.";
+  if (postgres || warehouse || redshift) {
+    const tooLong = (n: string) => (postgres ? Buffer.byteLength(n, "utf8") > PG_NAME_BYTES : redshift ? Buffer.byteLength(n, "utf8") > REDSHIFT_NAME_BYTES : [...n].length > TSQL_NAME_CHARS);
+    const limit = postgres ? `${PG_NAME_BYTES} bytes in PostgreSQL` : redshift ? `${REDSHIFT_NAME_BYTES} bytes in Redshift` : `${TSQL_NAME_CHARS} characters in Fabric Warehouse`;
+    const fix = postgres ? "PostgreSQL silently truncates it, which can make two names collide." : redshift ? "Redshift rejects it." : "The CREATE statement fails.";
     for (const e of entities) {
       if (tooLong(e.name))
         issues.push({ entityId: e.id, attributeId: null, severity: "warning", ruleId: "identifier-too-long", message: `Table name ${e.name} is longer than ${limit}.`, suggestion: `Shorten it. ${fix}` });
@@ -347,9 +440,9 @@ function structureIssues(g: Graph, ctx: LintContext): Issue[] {
       const cc = pairs.map((x) => attrsById.get(x.childAttributeId)!.name).join(", ");
       issues.push({
         entityId: c.id, attributeId: pairs.length === 1 ? pairs[0]!.childAttributeId : null,
-        severity: family === "fabric" || !physical ? "warning" : "critical", ruleId: "fk-target-not-key",
+        severity: family === "fabric" || family === "redshift" || !physical ? "warning" : "critical", ruleId: "fk-target-not-key",
         message: `Foreign key ${c.name} (${cc}) references ${p.name} (${pc}), which is neither its primary key nor a unique key.`,
-        suggestion: family === "fabric"
+        suggestion: family === "fabric" || family === "redshift"
           ? `Point it at the primary key of ${p.name}, or declare (${pc}) as an alternate key so the relationship's grain is clear.`
           : `Point it at the primary key of ${p.name}, or add an alternate key on ${p.name} (${pc}); PostgreSQL rejects the foreign key otherwise.`,
       });

@@ -717,6 +717,8 @@ function Workbench() {
     return Array.from(new Set([...(isPhysical ? fromTarget : logical), ...fromModel])).slice(0, 80);
   }, [targetQ.data, entities, isPhysical]);
 
+  const targetFamily = isPhysical ? (targetQ.data?.family ?? null) : null;
+
   const drift = useDrift(d?.diagram, modelQ.data?.diagrams ?? NO_DIAGRAMS, diagramQ.dataUpdatedAt);
   const openCompare = useCallback(
     (physicalDiagramId: number, entityId: number) => nav(`/models/${modelId}/compare/${physicalDiagramId}?${isPhysical ? "pe" : "le"}=${entityId}`),
@@ -724,8 +726,8 @@ function Workbench() {
   );
 
   const ctx: WbCtx = useMemo(
-    () => ({ deleteSelected: deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare }),
-    [deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, architectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, drift, openCompare],
+    () => ({ deleteSelected: deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, copyToDiagram: setCopyIds, dropHover, askArchitect, architectBusy, setArchitectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, targetFamily, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain: setDomainEdit, drift, openCompare }),
+    [deleteSelection, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, architectBusy, diagramId, isPhysical, selection, select, findingsByEntity, findingsByAttr, manual, ops, confirm, focusEntity, typeSuggestions, targetFamily, modelId, domains, submodels, activeSubmodel, setActiveSubmodel, drift, openCompare],
   );
   const selectedCount = selectedIds.length;
 

@@ -128,10 +128,10 @@ export function typeClass(raw: string): TypeClass {
   if (/^date$/.test(base)) return { cls: "date", size: 0, params };
   if (/^(timestamp|timestamptz|datetime|datetime2|datetimeoffset|smalldatetime|timestamp with time zone|timestamp without time zone)$/.test(base))
     return { cls: "datetime", size: 0, params: [] };
-  if (/^time$/.test(base)) return { cls: "time", size: 0, params };
+  if (/^(time|timetz|time with time zone)$/.test(base)) return { cls: "time", size: 0, params };
   if (/^(uuid|guid|uniqueidentifier)$/.test(base)) return { cls: "uuid", size: 0, params };
-  if (/^(json|jsonb|document|variant)$/.test(base)) return { cls: "json", size: 0, params };
-  if (/^(binary|varbinary|bytea|blob|image)$/.test(base)) return { cls: "binary", size: 0, params };
+  if (/^(json|jsonb|document|variant|super)$/.test(base)) return { cls: "json", size: 0, params };
+  if (/^(binary|varbinary|varbyte|binary varying|bytea|blob|image)$/.test(base)) return { cls: "binary", size: 0, params };
   return { cls: base, size: 0, params };
 }
 
@@ -146,6 +146,7 @@ export function typesCompatible(logical: string, physical: string): boolean {
     return true;
   }
   if (l.cls === "string" && p.cls === "text") return true; // unbounded string (Postgres text, Spark STRING)
+  if (l.cls === "text" && p.cls === "string" && (p.params[0] ?? 0) >= 65535) return true; // Redshift's longest VARCHAR
   if (l.cls === "uuid" && (p.cls === "text" || p.cls === "string")) return true;
   if (l.cls === "int" && p.cls === "decimal" && (p.params[1] ?? 0) === 0) return true;
   return false;
@@ -592,6 +593,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
   const pRel = new Map(P.relationships.map((r) => [r.id, r]));
   const ignored = new Set(ctx.state.ignored ?? []);
   const fabric = ctx.family === "fabric";
+  const redshift = ctx.family === "redshift";
   const lCount = new Map<number, number>();
   for (const a of L.attributes) lCount.set(a.entityId, (lCount.get(a.entityId) ?? 0) + 1);
   const pCount = new Map<number, number>();
@@ -706,7 +708,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
   }
 
   // ---- attributes ----
-  const checksExpected = fabric && ctx.warehouse;
+  const checksExpected = (fabric && ctx.warehouse) || redshift;
   for (const m of mt.attributes) {
     const l = lAttr.get(m.L)!;
     const p = pAttr.get(m.P)!;
@@ -836,7 +838,7 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
     const le = lEnt.get(l.entityId)!;
     const created = anyChange(ctx, "L", "constraint", l.id);
     const physDeleted = !created && deletedSource("constraint", l.id);
-    const platform = fabric && (l.kind === "ie" || (l.kind === "check" && ctx.warehouse));
+    const platform = (fabric && (l.kind === "ie" || (l.kind === "check" && ctx.warehouse))) || (redshift && (l.kind === "ie" || l.kind === "check"));
     push({
       kind: "constraint",
       status: "only_logical",
@@ -850,8 +852,8 @@ function buildItems(ctx: CompareContext, mt: Matching): DiffItem[] {
       expected: platform || (!created && !physDeleted),
       expectedReason: platform
         ? l.kind === "ie"
-          ? "Fabric has no user-defined indexes"
-          : "Fabric Warehouse does not enforce check constraints"
+          ? redshift ? "Redshift has no indexes" : "Fabric has no user-defined indexes"
+          : redshift ? "Redshift does not support check constraints" : "Fabric Warehouse does not enforce check constraints"
         : "Not carried into the physical model at conversion",
     });
   }

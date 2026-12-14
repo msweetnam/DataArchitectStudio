@@ -40,12 +40,53 @@ function Seg<T extends string>({ value, options, onChange, testId }: { value: T;
   );
 }
 
+/** Table options the Redshift generator reads; shown as their own section on Redshift diagrams. */
+const REDSHIFT_KEYS = ["distStyle", "distKey", "sortKey", "sortStyle", "encode"];
+const DIST_STYLES = ["AUTO", "EVEN", "KEY", "ALL"];
+
+function RedshiftOptions({ e, opts, setOpt }: { e: Entity; opts: Record<string, string>; setOpt: (next: Record<string, string>) => void }) {
+  const set = (patch: Record<string, string>) => {
+    const n = { ...opts };
+    for (const [key, val] of Object.entries(patch)) {
+      if (val.trim()) n[key] = val.trim();
+      else delete n[key];
+    }
+    setOpt(n);
+  };
+  const style = (opts["distStyle"] ?? "").toUpperCase() || (opts["distKey"] ? "KEY" : "AUTO");
+  const sortStyle = (opts["sortStyle"] ?? "").toLowerCase() === "interleaved" ? "interleaved" : "compound";
+  const sel = "w-full h-6 bg-card border rounded-[2px] text-[12px] px-1 font-mono";
+  return (
+    <div className="pt-2 space-y-1" data-testid="section-redshift-options">
+      <div className="eyebrow mb-1">Redshift distribution &amp; sort</div>
+      <Field label="Dist style">
+        <select data-testid="select-redshift-diststyle" value={style} className={sel} onChange={(x) => set(x.target.value === "KEY" ? { distStyle: "KEY" } : { distStyle: x.target.value, distKey: "" })}>
+          {DIST_STYLES.map((d) => <option key={d} value={d}>{d}</option>)}
+        </select>
+      </Field>
+      <Field label="Dist key">
+        <select data-testid="select-redshift-distkey" value={opts["distKey"] ?? ""} className={sel} onChange={(x) => set(x.target.value ? { distStyle: "KEY", distKey: x.target.value } : { distKey: "", distStyle: style === "KEY" ? "AUTO" : style })}>
+          <option value="">(none)</option>
+          {opts["distKey"] && !e.attributes.some((a) => a.name === opts["distKey"]) && <option value={opts["distKey"]}>{opts["distKey"]} (not a column)</option>}
+          {e.attributes.map((a) => <option key={a.id} value={a.name}>{a.name}</option>)}
+        </select>
+      </Field>
+      <Field label="Sort key"><Commit key={`sk${e.id}${opts["sortKey"] ?? ""}`} value={opts["sortKey"] ?? ""} mono list={`rs-cols-${e.id}`} testId="input-redshift-sortkey" placeholder="col1, col2 or AUTO" onCommit={(x) => set({ sortKey: x })} /></Field>
+      <datalist id={`rs-cols-${e.id}`}>{["AUTO", ...e.attributes.map((a) => a.name)].map((n) => <option key={n} value={n} />)}</datalist>
+      <Field label="Sort style"><Seg value={sortStyle} options={["compound", "interleaved"]} testId="seg-redshift-sortstyle" onChange={(v) => set({ sortStyle: v === "interleaved" ? "interleaved" : "" })} /></Field>
+      <Field label="Encoding"><Commit key={`enc${e.id}${opts["encode"] ?? ""}`} value={opts["encode"] ?? ""} mono testId="input-redshift-encode" placeholder="AUTO, or col=zstd, col2=az64" onCommit={(x) => set({ encode: x.trim().toUpperCase() === "AUTO" ? "" : x })} /></Field>
+    </div>
+  );
+}
+
 function EntityProps({ e }: { e: Entity }) {
-  const { ops, confirm, select, findingsByEntity, isPhysical, modelId } = useWb();
+  const { ops, confirm, select, findingsByEntity, isPhysical, modelId, targetFamily } = useWb();
   const [k, setK] = useState("");
   const [v, setV] = useState("");
   const opts = e.options ?? {};
   const setOpt = (next: Record<string, string>) => ops.updateEntity(e.id, { options: next });
+  const redshift = isPhysical && targetFamily === "redshift";
+  const listed = Object.entries(opts).filter(([key]) => !(redshift && REDSHIFT_KEYS.includes(key)));
   const fs = findingsByEntity.get(e.id) ?? [];
   return (
     <div className="space-y-1">
@@ -56,7 +97,7 @@ function EntityProps({ e }: { e: Entity }) {
       <div className="pt-2">
         <div className="eyebrow mb-1">Physical options</div>
         <div className="border rounded-[2px] bg-card">
-          {Object.entries(opts).map(([key, val]) => (
+          {listed.map(([key, val]) => (
             <div key={key} className="grid grid-cols-[1fr_1.3fr_18px] gap-1 items-center px-1 border-b last:border-0 h-6">
               <span className="font-mono text-[11px] truncate">{key}</span>
               <Commit key={`o${key}${val}`} value={val} mono testId={`input-prop-option-${key}`} onCommit={(x) => setOpt({ ...opts, [key]: x })} />
@@ -68,9 +109,10 @@ function EntityProps({ e }: { e: Entity }) {
             <input value={v} onChange={(x) => setV(x.target.value)} placeholder="value" className="h-5 bg-transparent font-mono text-[11px] outline-none" data-testid="input-new-option-value" />
             <button type="submit" className="text-muted-foreground hover:text-primary" data-testid="button-add-option"><Plus className="w-3 h-3" /></button>
           </form>
-          <datalist id="opt-keys">{["partitionBy", "clusterBy", "distribution", "tablespace", "scdType", "fillfactor", "zorderBy", "storage"].map((o) => <option key={o} value={o} />)}</datalist>
+          <datalist id="opt-keys">{(redshift ? ["scdType"] : ["partitionBy", "clusterBy", "distribution", "tablespace", "scdType", "fillfactor", "zorderBy", "storage"]).map((o) => <option key={o} value={o} />)}</datalist>
         </div>
       </div>
+      {redshift && <RedshiftOptions e={e} opts={opts} setOpt={setOpt} />}
       {!isPhysical && <ManualChangesSection entityId={e.id} label={e.name} />}
       {!isPhysical && <EntitySourcesSection modelId={modelId} entityId={e.id} />}
       <KeysSection e={e} />
