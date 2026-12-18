@@ -3,6 +3,10 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.19.0 — 2026-12-18
+- Restored Processes in logical and physical diagrams. Search and combine bus-matrix processes within the current diagram, view, submodel or layer. Sort by name, table count or demand served.
+- Focus opens a temporary constellation. Show all discards moves and layout changes, Keep layout saves positions in the current scope, and Save as view creates a separate arrangement.
+
 ## 1.18.0 — 2026-12-14
 - Three new design styles for the logical model, each with its own architect (persona, naming conventions and practices editable under Architects):
   - Time series: measurement tables keyed by series and time, with tags (low-cardinality series identifiers) kept apart from fields (the measured values), retention and downsampling notes, rollups at the intervals the demand reads, and series tables for descriptive data.

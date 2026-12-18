@@ -6,7 +6,7 @@ import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, Undo2, Trash2, Wand2, AlertOctagon, Eye, Layers, X, ArrowLeftRight, Map as MapIcon, Loader2, Link2, ArrowLeftToLine, Check, Spline, ChevronDown, History as HistoryIcon } from "lucide-react";
 import {
-  useGetDiagram,
+  useGetDiagram, useGetDesign, getGetDesignQueryKey, createView, saveDiagramLayout, getListModelViewsQueryKey,
   getGetDiagramQueryKey,
   useCancelConversion,
   useGetModel,
@@ -25,7 +25,7 @@ import {
   getListDiagramJobsQueryKey,
   getGetDesignQueryOptions,
 } from "@workspace/api-client-react";
-import type { Finding, Cardinality, Entity, DiagramSummary, DesignView } from "@workspace/api-client-react";
+import type { Finding, Cardinality, Entity, DiagramSummary } from "@workspace/api-client-react";
 import { WorkbenchContext, useWb, useDiagramOps, useInvalidateDiagram, useLiveReview } from "@/components/wb/ctx";
 import type { Selection, WbCtx, DropKey } from "@/components/wb/ctx";
 import { buildManualMarks, EMPTY_MARKS } from "@/components/wb/manual-marks";
@@ -42,6 +42,8 @@ import { LAYOUT_KINDS } from "@/components/wb/layout";
 import type { LayoutKind, LayoutProcess } from "@/components/wb/layout";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import type { RelEdgeT } from "@/components/wb/er";
+import { ProcessPanel } from "@/components/wb/process-panel";
+import { processesFor } from "@/components/wb/processes";
 import { Explorer } from "@/components/wb/explorer";
 import { SelectionBar, CopyDialog } from "@/components/wb/selection";
 import { Properties } from "@/components/wb/properties";
@@ -89,25 +91,6 @@ function storedLayout(): LayoutKind {
   } catch {
     return "constellation";
   }
-}
-
-/**
- * Business processes from the bus matrix, as tables on this diagram: the logical facts directly, physical facts
- * through the logical table they came from. Facts sharing a process name are one process.
- */
-function processesFor(design: DesignView | undefined, shown: Entity[], physical: boolean): LayoutProcess[] {
-  const byName = new Map<string, { name: string; logical: Set<number> }>();
-  for (const r of design?.busMatrix.rows ?? []) {
-    const k = r.process.trim().toLowerCase() || `#${r.factEntityId}`;
-    const p = byName.get(k) ?? { name: r.process, logical: new Set<number>() };
-    p.logical.add(r.factEntityId);
-    byName.set(k, p);
-  }
-  return [...byName.values()].map((p) => ({
-    name: p.name,
-    // a physical table belongs to its logical fact's process only if it is a fact itself (not a bronze/silver copy)
-    factIds: shown.filter((e) => (physical ? e.sourceEntityId != null && p.logical.has(e.sourceEntityId) && (e.role === "fact" || /^fact_|^f_/i.test(e.name)) : p.logical.has(e.id))).map((e) => e.id),
-  })).filter((p) => p.factIds.length);
 }
 
 function ToolBtn({ onClick, title, children, testId, disabled }: { onClick: () => void; title: string; children: React.ReactNode; testId: string; disabled?: boolean }) {
@@ -218,6 +201,7 @@ function Workbench() {
 
   // reset when switching diagrams
   useEffect(() => {
+    setProcessKeys([]); setPanelOpen(false);
     setSelection(null); setActiveSubId(null); setActiveViewId(null); localPos.current.clear(); fitted.current = false;
     canvas.set({ expanded: new Set() });
     layoutRun.current = 0; setLayoutBusy(false);
@@ -264,7 +248,7 @@ function Workbench() {
   // The canvas shows either the whole diagram or one submodel, each with its own layout.
   // tables placed at their submodel position keep their identity while neither table nor position changes
   const subPlaced = useRef(new Map<number, { src: Entity; e: Entity }>());
-  const visibleEntities = useMemo(() => {
+  const scopedEntities = useMemo(() => {
     if (!scope) { subPlaced.current.clear(); return entities; }
     const pos = new Map(scope.members.map((m) => [m.entityId, m]));
     const next = new Map<number, { src: Entity; e: Entity }>();
@@ -278,11 +262,29 @@ function Workbench() {
     subPlaced.current = next;
     return out;
   }, [entities, scope]);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [processKeys, setProcessKeys] = useState<string[]>([]);
+  const [savingFocus, setSavingFocus] = useState(false);
+  const design = useGetDesign(modelId, { query: {
+    queryKey: getGetDesignQueryKey(modelId), enabled: panelOpen || !!processKeys.length, staleTime: 30_000, retry: false,
+  }});
+  const processes = useMemo(() => panelOpen || processKeys.length ? processesFor(design.data, scopedEntities, isPhysical, relationships) : [],
+    [panelOpen, processKeys.length, design.data, scopedEntities, isPhysical, relationships]);
+  const selectedProcesses = useMemo(() => processes.filter(p => processKeys.includes(p.key)), [processes, processKeys]);
+  const focused = selectedProcesses.length > 0;
+  const visibleEntities = useMemo(() => {
+    if (!focused) return scopedEntities;
+    const members = new Set(selectedProcesses.flatMap(p => [...p.members]));
+    return scopedEntities.filter(e => members.has(e.id));
+  }, [focused, scopedEntities, selectedProcesses]);
+  // The transient overlay never enters localPos, pending saves, or relationship gathering.
+  const focusPos = useRef(new Map<number, Pt>());
+  const focusKey = focused ? JSON.stringify([diagramId, scopeKey, processKeys, visibleEntities.map(e => e.id)]) : '';
   const visibleRels = useMemo(() => {
-    if (!scope) return relationships;
+    if (!scope && !focused) return relationships;
     const ids = new Set(visibleEntities.map((e) => e.id));
     return relationships.filter((r) => ids.has(r.parentEntityId) && ids.has(r.childEntityId));
-  }, [relationships, visibleEntities, scope]);
+  }, [relationships, visibleEntities, scope, focused]);
 
   const findingsByEntity = useMemo(() => {
     const m = new Map<number, Finding[]>();
@@ -304,7 +306,7 @@ function Workbench() {
   const setNodes: SetNodes = useCallback((u) => nodesApi.current?.(u), []);
   const fitted = useRef(false);
   // where a table is drawn before the server has its position: gathered next to the focus, or moved but not saved yet
-  const placedAt = useCallback((id: number) => gather.current.pos.get(id) ?? localPos.current.get(id), []);
+  const placedAt = useCallback((id: number) => focused ? focusPos.current.get(id) : gather.current.pos.get(id) ?? localPos.current.get(id), [focused]);
 
   // One selection of tables, however it was made: canvas click or lasso, the explorer list, properties or findings links.
   // same list (by content) while the selection does not change, e.g. while tables are dragged
@@ -414,6 +416,7 @@ function Workbench() {
     localPos.current.clear();
     gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0); stopAnim(); keptFor.current = null;
     fitted.current = false;
+    setProcessKeys([]);
     setActiveSubId(sub);
     setActiveViewId(view);
     setSelection(null);
@@ -434,7 +437,7 @@ function Workbench() {
     const data = key.startsWith("v") ? { positions, viewId: Number(key.slice(1)) } : key.startsWith("s") ? { positions, submodelId: Number(key.slice(1)) } : { positions };
     await saveLayoutAsync.current({ diagramId, data });
   }, [diagramId]);
-  const afterRestore = useCallback(() => { if (saveTimer.current) clearTimeout(saveTimer.current); pending.current.clear(); localPos.current.clear(); invalidate(); }, [invalidate]);
+  const afterRestore = useCallback(() => { if (saveTimer.current) clearTimeout(saveTimer.current); pending.current.clear(); localPos.current.clear(); setProcessKeys([]); invalidate(); }, [invalidate]);
 
   // Dragging tables off the canvas onto a submodel row in the explorer drops them there (and snaps them back on the canvas).
   const dragStart = useRef(new Map<string, { x: number; y: number }>());
@@ -474,22 +477,27 @@ function Workbench() {
       dropRef.current(target, moved.map((n) => Number(n.id)));
       return;
     }
+    if (focused) {
+      moved.forEach(n => focusPos.current.set(Number(n.id), { ...n.position }));
+      computeInView();
+      return;
+    }
     const g = gather.current;
     let left = false;
     moved.forEach((n) => { const id = Number(n.id); if (g.pos.delete(id)) { g.orig.delete(id); left = true; } });
     if (left) setGatheredCount(g.pos.size);
     queuePositions(moved.map((n) => ({ id: Number(n.id), x: n.position.x, y: n.position.y })));
     computeInView();
-  }, [queuePositions, setNodes, computeInView]);
+  }, [queuePositions, setNodes, computeInView, focused]);
 
   // Auto layout runs off the page's main work (in a worker on large diagrams) and can't be started twice.
   const [layoutBusy, setLayoutBusy] = useState(false);
   const layoutRun = useRef(0);
   const [layoutKind, setLayoutKind] = useState<LayoutKind>(storedLayout);
-  const runAutoLayout = useCallback((choice?: LayoutKind) => {
+  const runAutoLayout = useCallback((choice?: LayoutKind, initialFocus = false) => {
     if (layoutRun.current) return;
     const kind = choice ?? layoutKind;
-    if (choice) {
+    if (choice && !initialFocus) {
       setLayoutKind(choice);
       try { localStorage.setItem(LAYOUT_KEY, choice); } catch { /* private mode: remembered for this page only */ }
     }
@@ -510,12 +518,12 @@ function Workbench() {
     const shown = visibleEntities;
     // the bus matrix is only needed for the constellation; without it the processes are worked out from the facts
     const processes: Promise<LayoutProcess[]> = kind === "constellation"
-      ? qc.fetchQuery({ ...getGetDesignQueryOptions(modelId), staleTime: 30_000 }).then((dv) => processesFor(dv, shown, isPhysical), () => [])
+      ? focused ? Promise.resolve(selectedProcesses.map(({ name, factIds }) => ({ name, factIds }))) : qc.fetchQuery({ ...getGetDesignQueryOptions(modelId), staleTime: 30_000 }).then((dv) => processesFor(dv, shown, isPhysical).map(({ name, factIds }) => ({ name, factIds })), () => [])
       : Promise.resolve([]);
     processes
       .then((procs) => layoutAsync({
         kind,
-        entities: shown.map((e) => { const p = localPos.current.get(e.id); return { id: e.id, name: e.name, role: e.role, x: p?.x ?? e.x, y: p?.y ?? e.y }; }),
+        entities: shown.map((e) => { const p = focused ? focusPos.current.get(e.id) : localPos.current.get(e.id); return { id: e.id, name: e.name, role: e.role, x: p?.x ?? e.x, y: p?.y ?? e.y }; }),
         rels: visibleRels.map((r) => ({ parentEntityId: r.parentEntityId, childEntityId: r.childEntityId })),
         sizes,
         processes: procs,
@@ -525,14 +533,69 @@ function Workbench() {
         if (layoutRun.current !== run || subIdRef.current !== forSub) return;
         const pos = new Map(result);
         setNodes((ns) => ns.map((n) => { const p = pos.get(Number(n.id)); return p && (p.x !== n.position.x || p.y !== n.position.y) ? { ...n, position: p } : n; }));
-        queuePositions(result.map(([id, p]) => ({ id, ...p })));
-        setTimeout(() => rf.fitView({ padding: 0.12, duration: 300 }), 50);
+        if (focused) focusPos.current = pos;
+        else queuePositions(result.map(([id, p]) => ({ id, ...p })));
+        setTimeout(() => { if (layoutSeq.current === run) rf.fitView({ padding: 0.12, duration: focused ? 0 : 300 }); }, 50);
       })
       .catch((e) => toast({ title: "Layout failed", description: e instanceof Error ? e.message : String(e), variant: "destructive" }))
       .finally(() => {
         if (layoutRun.current === run) { layoutRun.current = 0; setLayoutBusy(false); }
       });
-  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, scopeKey, toast, layoutKind, qc, modelId, isPhysical]);
+  }, [visibleEntities, visibleRels, rf, setNodes, queuePositions, scopeKey, toast, layoutKind, qc, modelId, isPhysical, focused, selectedProcesses]);
+
+  // Only membership changes restart layout, never a refetch or a drag.
+  const lastFocus = useRef('');
+  useLayoutEffect(() => {
+    if (lastFocus.current === focusKey) return;
+    lastFocus.current = focusKey;
+    ++layoutSeq.current;
+    layoutRun.current = 0;
+    setLayoutBusy(false);
+    focusPos.current.clear();
+    stopAnim();
+    gather.current = { orig: new Map(), pos: new Map() };
+    setGatheredCount(0);
+    keptFor.current = null;
+    setSelection(null);
+    setSelectedKey('');
+    setNodes(ns => withSelected(ns, new Set()));
+    fitted.current = focused;
+    if (focused) runAutoLayout('constellation', true);
+    else setProcessKeys([]);
+  }, [focusKey, focused, runAutoLayout, setNodes]);
+
+  const saveFocus = async (name?: string) => {
+    if (!focused || savingFocus || layoutBusy) return false;
+    const positions = visibleEntities.map(e => {
+      const p = focusPos.current.get(e.id) ?? e;
+      return { entityId: e.id, x: Math.round(p.x), y: Math.round(p.y) };
+    });
+    setSavingFocus(true);
+    let created: number | undefined;
+    try {
+      if (name) {
+        const view = await createView(diagramId, { name, entityIds: positions.map(p => p.entityId) });
+        created = view.id;
+        await saveDiagramLayout(diagramId, { viewId: view.id, positions });
+      } else {
+        await flushLayoutNow();
+        await saveDiagramLayout(diagramId, { positions, ...(viewId ? {viewId} : subId ? {submodelId: subId} : {}) });
+        if (lastFocus.current === focusKey) {
+          positions.forEach(({entityId, x, y}) => localPos.current.set(entityId, {x,y}));
+          setProcessKeys([]);
+        }
+      }
+      toast({ title: name ? `View saved: ${name}` : 'Layout kept', description: name ? 'Open it under Views in the explorer.' : 'Saved the focused positions in this scope.' });
+      return true;
+    } catch (error) {
+      toast({ title: created ? 'View created, but its layout could not be saved' : 'Could not save layout', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
+      return false;
+    } finally {
+      setSavingFocus(false);
+      qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
+      if (created) qc.invalidateQueries({ queryKey: getListModelViewsQueryKey(modelId) });
+    }
+  };
 
   // ---- "selected only": related tables gather around the selection (temporary, not saved unless kept) ----
   const animateTo = useCallback((targets: Map<number, Pt>) => {
@@ -585,7 +648,7 @@ function Workbench() {
     const sel = new Set(selectedTablesKey ? selectedTablesKey.split(",").map(Number) : []);
     const gatherKey = `${subId}|${selectedTablesKey}`;
     if (keptFor.current !== null && keptFor.current !== gatherKey) keptFor.current = null;
-    if (relMode !== "selected" || !sel.size || layoutBusy || keptFor.current === gatherKey) {
+    if (focused || relMode !== "selected" || !sel.size || layoutBusy || keptFor.current === gatherKey) {
       if (relMode !== "selected") keptFor.current = null;
       // leaving the mode (or clearing the selection) puts tables back where they were
       if (g.orig.size) {
@@ -628,7 +691,7 @@ function Workbench() {
     gather.current = { orig, pos };
     setGatheredCount(pos.size);
     animateTo(targets);
-  }, [relMode, selectedTablesKey, relatedKey, subId, layoutBusy, rf, canvas, animateTo]);
+  }, [relMode, selectedTablesKey, relatedKey, subId, layoutBusy, rf, canvas, animateTo, focused]);
 
   /** Save the gathered arrangement as the diagram's layout. */
   const keepArrangement = useCallback(() => {
@@ -990,14 +1053,14 @@ function Workbench() {
             targetId={d.diagram.targetId}
             designStyle={d.diagram.designStyle}
             disabled={!entities.length || status === "converting"}
-            scope={activeView ? { label: `View ${activeView.name} (${visibleEntities.length} ${isPhysical ? "tables" : "entities"})`, viewId: activeView.id } : activeSubmodel ? { label: `${activeSubmodel.layer ? "Layer" : "Submodel"} ${activeSubmodel.name} (${visibleEntities.length} ${isPhysical ? "tables" : "entities"})`, submodelId: activeSubmodel.id } : { label: `Whole diagram (${entities.length} ${isPhysical ? "tables" : "entities"})` }}
+            scope={activeView ? { label: `View ${activeView.name} (${scopedEntities.length} ${isPhysical ? "tables" : "entities"})`, viewId: activeView.id } : activeSubmodel ? { label: `${activeSubmodel.layer ? "Layer" : "Submodel"} ${activeSubmodel.name} (${scopedEntities.length} ${isPhysical ? "tables" : "entities"})`, submodelId: activeSubmodel.id } : { label: `Whole diagram (${entities.length} ${isPhysical ? "tables" : "entities"})` }}
           />
           {!isPhysical && <ToolBtn onClick={() => setGenOpen(true)} title="Generate physical model" testId="button-toolbar-generate"><Wand2 className="w-3.5 h-3.5 text-primary" />Generate physical</ToolBtn>}
           <div className="ml-auto flex items-center gap-3 font-mono text-[10.5px] text-muted-foreground">
             {ops.pending && <span className="pulse-dot">saving</span>}
             <span>{isPhysical ? `${d.diagram.targetName ?? "physical"}` : "logical"}</span>
             {!isPhysical && <StyleBadge style={d.diagram.designStyle} />}
-            <span>{scope ? `${visibleEntities.length}/${entities.length}` : entities.length} {isPhysical ? "tables" : "entities"}</span>
+            <span>{scope || focused ? `${visibleEntities.length}/${entities.length}` : entities.length} {isPhysical ? "tables" : "entities"}</span>
             <span>{relationships.length} rels</span>
             <span className={openFindings ? "text-primary" : ""}>{openFindings} findings</span>
           </div>
@@ -1005,8 +1068,13 @@ function Workbench() {
 
         <div className="flex-1 min-h-0">
           <ResizablePanelGroup direction="horizontal" autoSaveId="da-wb-h">
-            <ResizablePanel defaultSize={17} minSize={11} className="border-r">
-              <ExplorerM entities={entities} relationships={relationships} onAddEntity={addEntity} onNewSubmodel={newSubmodel} />
+            <ResizablePanel defaultSize={17} minSize={11} className="border-r flex flex-col">
+              <ProcessPanel key={`${diagramId}:${scopeKey}`} open={panelOpen} toggle={() => setPanelOpen(v => !v)}
+                loading={design.isLoading} error={design.isError} retry={() => design.refetch()}
+                empty={!design.data?.busMatrix.rows.length ? 'No bus matrix is available for this model.' : scope ? 'No matching facts in this scope. Open the whole diagram or another scope.' : 'No facts match the logical bus matrix.'}
+                processes={processes} selected={selectedProcesses} change={setProcessKeys} count={visibleEntities.length}
+                busy={layoutBusy || savingFocus} save={saveFocus} />
+              <div className="flex-1 min-h-0"><ExplorerM entities={entities} relationships={relationships} onAddEntity={addEntity} onNewSubmodel={newSubmodel} /></div>
             </ResizablePanel>
             <ResizableHandle />
             <ResizablePanel defaultSize={56} minSize={30}>
@@ -1159,7 +1227,7 @@ function Workbench() {
                           </div>
                         )}
                         {selectedCount > 1 && <SelectionBar ids={selectedIds} />}
-                        {relMode === "selected" && (gatheredCount > 0 || !selectedTables.length) && (
+                        {!focused && relMode === "selected" && (gatheredCount > 0 || !selectedTables.length) && (
                           <div className="absolute top-2 right-2 z-10 flex items-center gap-2 bg-card border border-foreground/30 rounded-sm pl-2.5 pr-1 h-7 text-[11.5px] shadow-sm" data-testid="bar-gathered">
                             {!selectedTables.length ? (
                               <span className="text-muted-foreground pr-1.5">Select tables to see their relationships</span>
