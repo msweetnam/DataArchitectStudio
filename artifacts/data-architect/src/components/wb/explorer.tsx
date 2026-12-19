@@ -25,7 +25,7 @@ function Rename({ value, onCommit, onDone, testId }: { value: string; onCommit: 
 
 const DRAG_TYPE = "application/x-da-entities";
 
-export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }: { entities: Entity[]; relationships: Relationship[]; onAddEntity: () => void; onNewSubmodel: (parentId: number | null) => void }) {
+export function Explorer({ entities, relationships, onNewSubmodel }: { entities: Entity[]; relationships: Relationship[]; onNewSubmodel: (parentId: number | null) => void }) {
   const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, copyToDiagram, manual, views, activeView, setActiveView, modelLabel, addToView, newView, expandView, medallion } = useWb();
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [viewCollapsed, setViewCollapsed] = useState<Set<number>>(new Set());
@@ -118,10 +118,6 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
 
   return (
     <div className="h-full flex flex-col bg-card/50 text-[12px]">
-      <div className="flex items-center justify-between px-2 h-7 border-b">
-        <span className="eyebrow">Model explorer</span>
-        <button onClick={onAddEntity} className="text-muted-foreground hover:text-primary" title="New entity (N)" data-testid="button-explorer-add-entity"><Plus className="w-3.5 h-3.5" /></button>
-      </div>
       <div className="px-2 py-1 border-b flex items-center gap-1">
         <Search className="w-3 h-3 text-muted-foreground" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="flex-1 bg-transparent outline-none text-[12px] h-5" data-testid="input-explorer-filter" />

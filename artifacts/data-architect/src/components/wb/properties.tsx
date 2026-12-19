@@ -262,20 +262,19 @@ export function Properties({ entities, relationships }: { entities: Entity[]; re
       </div>
     </div>
   );
-  let title = "Properties";
   if (selection?.type === "entity") {
     const e = entities.find((x) => x.id === selection.id);
-    if (e) { title = "Entity"; body = <EntityProps key={e.id} e={e} />; }
+    if (e) { body = <EntityProps key={e.id} e={e} />; }
   } else if (selection?.type === "attribute") {
     const e = entities.find((x) => x.id === selection.entityId);
-    if (e) { title = "Attribute"; body = <AttrProps key={selection.id} e={e} id={selection.id} />; }
+    if (e) { body = <AttrProps key={selection.id} e={e} id={selection.id} />; }
   } else if (selection?.type === "relationship") {
     const r = relationships.find((x) => x.id === selection.id);
-    if (r) { title = "Relationship"; body = <RelProps key={r.id} r={r} entities={entities} />; }
+    if (r) { body = <RelProps key={r.id} r={r} entities={entities} />; }
   }
   return (
     <div className="h-full flex flex-col">
-      <div className="h-7 px-2 border-b flex items-center"><span className="eyebrow">{title}</span></div>
+
       <div className="flex-1 overflow-y-auto scroll-thin p-2">{body}</div>
     </div>
   );

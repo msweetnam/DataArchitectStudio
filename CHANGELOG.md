@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.21.0 — 2026-12-18
+- Side panes can be hidden, collapsed, maximized, resized, floated and docked. AI chat and Decisions open independently. Use Panes to restore a drawer or reset the layout.
+
 ## 1.20.0 — 2026-12-18
 - Collapse and expand Tables or Entities in the explorer. In Processes, select all, only search matches, or none. None hides all tables; Show all tables restores the current scope and saved layout.
 

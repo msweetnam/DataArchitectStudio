@@ -49,7 +49,8 @@ import { SelectionBar, CopyDialog } from "@/components/wb/selection";
 import { Properties } from "@/components/wb/properties";
 import { DomainDialog } from "@/components/wb/domains";
 import { VersionsDialog } from "@/components/wb/versions";
-import { ArchitectPanel } from "@/components/wb/chat";
+import { usePanes, PaneMenu, PaneWorkspace } from "@/components/wb/panes";
+import { ArchitectPanel, Decisions } from "@/components/wb/chat";
 import { BottomPanel } from "@/components/wb/bottom";
 import { GenerateDialog } from "@/components/model/generate-physical";
 import { JobPanel, JobRunning, useJobs, useJobActions } from "@/components/jobs/job-progress";
@@ -201,7 +202,7 @@ function Workbench() {
 
   // reset when switching diagrams
   useEffect(() => {
-    setProcessKeys(null); setPanelOpen(false);
+    setProcessKeys(null);
     setSelection(null); setActiveSubId(null); setActiveViewId(null); localPos.current.clear(); fitted.current = false;
     canvas.set({ expanded: new Set() });
     layoutRun.current = 0; setLayoutBusy(false);
@@ -262,7 +263,8 @@ function Workbench() {
     subPlaced.current = next;
     return out;
   }, [entities, scope]);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const panes = usePanes();
+  const panelOpen = panes.open("processes");
   // null restores the saved scope; [] is an explicit empty selection.
   const [processKeys, setProcessKeys] = useState<string[] | null>(null);
   const [savingFocus, setSavingFocus] = useState(false);
@@ -972,7 +974,9 @@ function Workbench() {
             })}
             <button onClick={() => setGenOpen(true)} className="h-7 px-2 text-muted-foreground hover:text-primary" title="Generate physical model" data-testid="button-tab-generate"><Plus className="w-3.5 h-3.5" /></button>
           </div>
-          <div className="ml-auto flex items-center gap-2 px-3">
+          <div className="ml-auto flex items-center gap-2 px-3 shrink-0">
+            {focused && !panelOpen && <button className="text-xs text-primary hover:underline" onClick={() => setProcessKeys(null)}>Show all tables</button>}
+            <PaneMenu panes={panes} />
             {(review.armed || review.reviewing) && (
               <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground" data-testid="status-reviewing">
                 <Eye className={`w-3.5 h-3.5 ${review.reviewing ? "text-primary pulse-dot" : ""}`} />
@@ -1070,18 +1074,26 @@ function Workbench() {
           </div>
         </div>
 
-        <div className="flex-1 min-h-0">
-          <ResizablePanelGroup direction="horizontal" autoSaveId="da-wb-h">
-            <ResizablePanel defaultSize={17} minSize={11} className="border-r flex flex-col">
-              <ProcessPanel key={`${diagramId}:${scopeKey}`} open={panelOpen} toggle={() => setPanelOpen(v => !v)}
+        <PaneWorkspace panes={panes}
+          titles={{
+            processes: focused ? `Processes (${selectedProcesses.length})` : 'Processes',
+            properties: selection?.type === 'entity' ? 'Entity' : selection?.type === 'attribute' ? 'Attribute' : selection?.type === 'relationship' ? 'Relationship' : 'Properties',
+            chat: `AI chat · ${d.diagram.targetName?.split(' (')[0] ?? 'Modeling'} architect`,
+          }}
+          add={<button onClick={addEntity} className="p-1 hover:text-primary" title="New entity (N)" data-testid="button-explorer-add-entity"><Plus size={14} /></button>}
+          content={{
+            processes: (
+              <ProcessPanel key={`${diagramId}:${scopeKey}`}
                 loading={design.isLoading} error={design.isError} retry={() => design.refetch()}
                 empty={!design.data?.busMatrix.rows.length ? 'No bus matrix is available for this model.' : scope ? 'No matching facts in this scope. Open the whole diagram or another scope.' : 'No facts match the logical bus matrix.'}
                 processes={processes} selected={selectedProcesses} focused={focused} change={setProcessKeys} count={visibleEntities.length}
                 busy={layoutBusy || savingFocus} save={saveFocus} />
-              <div className="flex-1 min-h-0"><ExplorerM entities={entities} relationships={relationships} onAddEntity={addEntity} onNewSubmodel={newSubmodel} /></div>
-            </ResizablePanel>
-            <ResizableHandle />
-            <ResizablePanel defaultSize={56} minSize={30}>
+            ),
+            explorer: <ExplorerM entities={entities} relationships={relationships} onNewSubmodel={newSubmodel} />,
+            properties: <PropertiesM entities={entities} relationships={relationships} />,
+            chat: <ArchitectPanelM visible={panes.open('chat')} reveal={() => panes.show('chat')} entities={entities} reviewing={review.reviewing} onApplied={invalidate} />,
+            decisions: <Decisions visible={panes.open('decisions')} />,
+          }}>
               <ResizablePanelGroup direction="vertical" autoSaveId="da-wb-v">
                 <ResizablePanel defaultSize={70} minSize={25}>
                   <div className="relative h-full" style={{ background: "hsl(42 30% 96%)" }}>
@@ -1260,21 +1272,7 @@ function Workbench() {
                   <BottomPanelM ready={status === "ready"} onUndo={doUndo} undoing={undo.isPending} medallion={medallion} entities={entities} />
                 </ResizablePanel>
               </ResizablePanelGroup>
-            </ResizablePanel>
-            <ResizableHandle />
-            <ResizablePanel defaultSize={27} minSize={18} className="border-l">
-              <ResizablePanelGroup direction="vertical" autoSaveId="da-wb-r">
-                <ResizablePanel defaultSize={42} minSize={15}>
-                  <PropertiesM entities={entities} relationships={relationships} />
-                </ResizablePanel>
-                <ResizableHandle />
-                <ResizablePanel defaultSize={58} minSize={20} className="border-t">
-                  <ArchitectPanelM targetName={d.diagram.targetName ?? "Modeling"} entities={entities} reviewing={review.reviewing} onApplied={invalidate} />
-                </ResizablePanel>
-              </ResizablePanelGroup>
-            </ResizablePanel>
-          </ResizablePanelGroup>
-        </div>
+        </PaneWorkspace>
       </div>
 
       {relDialog && <RelationshipDialog open={relDialog} onOpenChange={setRelDialog} entities={entities} />}
