@@ -29,6 +29,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
   const { selection, select, ops, confirm, focusEntity, findingsByEntity, isPhysical, domains, submodels, activeSubmodel, setActiveSubmodel, openDomain, selectedIds, selectedTables, selectNodes, dropOnSubmodel, dropHover, copyToDiagram, manual, views, activeView, setActiveView, modelLabel, addToView, newView, expandView, medallion } = useWb();
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [viewCollapsed, setViewCollapsed] = useState<Set<number>>(new Set());
+  const [tablesOpen, setTablesOpen] = useState(true);
   const [viewOpen, setViewOpen] = useState(true);
   const [viewMenu, setViewMenu] = useState<{ x: number; y: number; id: number } | null>(null);
   const [dragOver, setDragOver] = useState<DropKey | null>(null);
@@ -220,8 +221,12 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
             </DropdownMenu>
           );
         })()}
-        <div className="eyebrow px-2 pt-3 pb-1">{isPhysical ? "Tables" : "Entities"} · {list.length}{(activeSubmodel ?? activeView) && <span className="normal-case tracking-normal"> in {(activeSubmodel ?? activeView)!.name}</span>}</div>
-        {list.slice(0, shown).map((e) => {
+        <button onClick={() => setTablesOpen(v => !v)} aria-expanded={tablesOpen} data-testid="button-toggle-tables"
+          className="eyebrow px-2 pt-3 pb-1 flex items-center gap-1 w-full text-left hover:text-primary">
+          <ChevronRight className={`w-3 h-3 shrink-0 ${tablesOpen ? "rotate-90" : ""}`} />
+          <span className="truncate">{isPhysical ? "Tables" : "Entities"} · {list.length}{(activeSubmodel ?? activeView) && <span className="normal-case tracking-normal"> in {(activeSubmodel ?? activeView)!.name}</span>}</span>
+        </button>
+        {tablesOpen && list.slice(0, shown).map((e) => {
           const isOpen = open.has(e.id) || (!!ql && list.length <= 60);
           const sel = picked.has(e.id);
           const fc = findingsByEntity.get(e.id)?.length;
@@ -292,7 +297,7 @@ export function Explorer({ entities, relationships, onAddEntity, onNewSubmodel }
             </div>
           );
         })}
-        {shown < list.length && (
+        {tablesOpen && shown < list.length && (
           <button className="pl-6 h-[22px] text-[11px] text-muted-foreground hover:text-primary" onClick={() => setShown((n) => n + PAGE * 4)} data-testid="button-explorer-more">
             {list.length - shown} more… (scroll or click)
           </button>

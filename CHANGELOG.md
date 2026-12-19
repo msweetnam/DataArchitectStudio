@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.20.0 — 2026-12-18
+- Collapse and expand Tables or Entities in the explorer. In Processes, select all, only search matches, or none. None hides all tables; Show all tables restores the current scope and saved layout.
+
 ## 1.19.0 — 2026-12-18
 - Restored Processes in logical and physical diagrams. Search and combine bus-matrix processes within the current diagram, view, submodel or layer. Sort by name, table count or demand served.
 - Focus opens a temporary constellation. Show all discards moves and layout changes, Keep layout saves positions in the current scope, and Save as view creates a separate arrangement.

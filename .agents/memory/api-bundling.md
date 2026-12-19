@@ -15,3 +15,7 @@ Values the AI writes into typed maps (e.g. table `options`, a string→string ma
 ## ResizeObserver loop errors ("crash" in preview)
 Panel resizing in the workbench makes React Flow trigger "ResizeObserver loop" error events (error object null). Replit's preview console capture registers before any app code and reports it as a crash, so filtering the event (even inline in index.html) is not enough. The fix is an inline script at the top of index.html that wraps window.ResizeObserver to deliver callbacks on the next animation frame.
 **Why:** filtering attempts failed twice; only removing the loop stopped the crash reports.
+
+## Workspace declarations after merges
+**Why:** The isolated web typecheck can report missing API fields even though the generated client source already contains them, because compiled library declarations are stale.
+**How to apply:** Run the root typecheck to rebuild library declarations before considering regeneration.

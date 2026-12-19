@@ -11,6 +11,7 @@ export function ProcessPanel({
   empty,
   processes,
   selected,
+  focused,
   change,
   count,
   busy,
@@ -24,7 +25,8 @@ export function ProcessPanel({
   empty: string;
   processes: Process[];
   selected: Process[];
-  change: (keys: string[]) => void;
+  focused: boolean;
+  change: (keys: string[] | null) => void;
   count: number;
   busy: boolean;
   save: (name?: string) => Promise<boolean>;
@@ -33,6 +35,11 @@ export function ProcessPanel({
   const [sort, setSort] = useState("name");
   const [name, setName] = useState<string | null>(null);
   const keys = selected.map((p) => p.key);
+  const checked = new Set(keys);
+  const select = (next: string[] | null) => {
+    setName(null);
+    change(next);
+  };
   const rows = processes
     .filter((p) => p.name.toLowerCase().includes(search.trim().toLowerCase()))
     .sort(
@@ -49,7 +56,7 @@ export function ProcessPanel({
         onClick={toggle}
         data-testid="button-processes"
       >
-        <Network className="w-3.5 h-3.5" /> Processes {keys.length > 0 && <span className="text-primary">({keys.length})</span>}
+        <Network className="w-3.5 h-3.5" /> Processes {focused && <span className="text-primary">({keys.length})</span>}
         <ChevronDown className={`ml-auto w-3 h-3 ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
@@ -88,6 +95,16 @@ export function ProcessPanel({
                     <option value="demand">Demand served</option>
                   </select>
                 </label>
+                <div className="flex flex-wrap gap-1">
+                  <button className={action} onClick={() => select(processes.map(p => p.key))}>Select all</button>
+                  {search.trim() && (
+                    <button className={action} disabled={!rows.length} onClick={() => select(rows.map(p => p.key))}
+                      title="Replace the selection with just the search results">
+                      Only matches ({rows.length})
+                    </button>
+                  )}
+                  <button className={action} onClick={() => select([])}>None</button>
+                </div>
               </div>
               {!rows.length && <p className="p-2">No matches.</p>}
               {rows.map((p) => (
@@ -98,10 +115,9 @@ export function ProcessPanel({
                   <input
                     type="checkbox"
                     className="mt-0.5 accent-primary"
-                    checked={keys.includes(p.key)}
+                    checked={checked.has(p.key)}
                     onChange={(e) => {
-                      setName(null);
-                      change(e.target.checked ? [...keys, p.key] : keys.filter((k) => k !== p.key));
+                      select(e.target.checked ? [...keys, p.key] : keys.filter((k) => k !== p.key));
                     }}
                   />
                   <span className="break-words min-w-0">
@@ -118,21 +134,18 @@ export function ProcessPanel({
           )}
         </div>
       )}
-      {!!keys.length && (
+      {focused && (
         <div className="border-t px-2 py-2 space-y-1.5 overflow-auto">
           <div className="flex items-center justify-between gap-1 flex-wrap">
-            <span>{count} tables · temporary</span>
+            <span role="status">{count ? `${count} tables · temporary` : "No processes selected"}</span>
             <button
               className="text-primary underline"
-              onClick={() => {
-                setName(null);
-                change([]);
-              }}
+              onClick={() => select(null)}
             >
-              Show all
+              Show all tables
             </button>
           </div>
-          {name == null ? (
+          {!count ? null : name == null ? (
             <div className="flex flex-wrap gap-1">
               <button
                 className={action}

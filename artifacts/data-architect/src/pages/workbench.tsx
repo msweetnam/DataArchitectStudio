@@ -201,7 +201,7 @@ function Workbench() {
 
   // reset when switching diagrams
   useEffect(() => {
-    setProcessKeys([]); setPanelOpen(false);
+    setProcessKeys(null); setPanelOpen(false);
     setSelection(null); setActiveSubId(null); setActiveViewId(null); localPos.current.clear(); fitted.current = false;
     canvas.set({ expanded: new Set() });
     layoutRun.current = 0; setLayoutBusy(false);
@@ -263,15 +263,19 @@ function Workbench() {
     return out;
   }, [entities, scope]);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [processKeys, setProcessKeys] = useState<string[]>([]);
+  // null restores the saved scope; [] is an explicit empty selection.
+  const [processKeys, setProcessKeys] = useState<string[] | null>(null);
   const [savingFocus, setSavingFocus] = useState(false);
   const design = useGetDesign(modelId, { query: {
-    queryKey: getGetDesignQueryKey(modelId), enabled: panelOpen || !!processKeys.length, staleTime: 30_000, retry: false,
+    queryKey: getGetDesignQueryKey(modelId), enabled: panelOpen || !!processKeys?.length, staleTime: 30_000, retry: false,
   }});
-  const processes = useMemo(() => panelOpen || processKeys.length ? processesFor(design.data, scopedEntities, isPhysical, relationships) : [],
-    [panelOpen, processKeys.length, design.data, scopedEntities, isPhysical, relationships]);
-  const selectedProcesses = useMemo(() => processes.filter(p => processKeys.includes(p.key)), [processes, processKeys]);
-  const focused = selectedProcesses.length > 0;
+  const processes = useMemo(() => panelOpen || processKeys?.length ? processesFor(design.data, scopedEntities, isPhysical, relationships) : [],
+    [panelOpen, processKeys?.length, design.data, scopedEntities, isPhysical, relationships]);
+  const selectedProcesses = useMemo(() => {
+    const keys = new Set(processKeys);
+    return processes.filter(p => keys.has(p.key));
+  }, [processes, processKeys]);
+  const focused = processKeys?.length === 0 || selectedProcesses.length > 0;
   const visibleEntities = useMemo(() => {
     if (!focused) return scopedEntities;
     const members = new Set(selectedProcesses.flatMap(p => [...p.members]));
@@ -416,7 +420,7 @@ function Workbench() {
     localPos.current.clear();
     gather.current = { orig: new Map(), pos: new Map() }; setGatheredCount(0); stopAnim(); keptFor.current = null;
     fitted.current = false;
-    setProcessKeys([]);
+    setProcessKeys(null);
     setActiveSubId(sub);
     setActiveViewId(view);
     setSelection(null);
@@ -437,7 +441,7 @@ function Workbench() {
     const data = key.startsWith("v") ? { positions, viewId: Number(key.slice(1)) } : key.startsWith("s") ? { positions, submodelId: Number(key.slice(1)) } : { positions };
     await saveLayoutAsync.current({ diagramId, data });
   }, [diagramId]);
-  const afterRestore = useCallback(() => { if (saveTimer.current) clearTimeout(saveTimer.current); pending.current.clear(); localPos.current.clear(); setProcessKeys([]); invalidate(); }, [invalidate]);
+  const afterRestore = useCallback(() => { if (saveTimer.current) clearTimeout(saveTimer.current); pending.current.clear(); localPos.current.clear(); setProcessKeys(null); invalidate(); }, [invalidate]);
 
   // Dragging tables off the canvas onto a submodel row in the explorer drops them there (and snaps them back on the canvas).
   const dragStart = useRef(new Map<string, { x: number; y: number }>());
@@ -495,7 +499,7 @@ function Workbench() {
   const layoutRun = useRef(0);
   const [layoutKind, setLayoutKind] = useState<LayoutKind>(storedLayout);
   const runAutoLayout = useCallback((choice?: LayoutKind, initialFocus = false) => {
-    if (layoutRun.current) return;
+    if (layoutRun.current || !visibleEntities.length) return;
     const kind = choice ?? layoutKind;
     if (choice && !initialFocus) {
       setLayoutKind(choice);
@@ -561,11 +565,11 @@ function Workbench() {
     setNodes(ns => withSelected(ns, new Set()));
     fitted.current = focused;
     if (focused) runAutoLayout('constellation', true);
-    else setProcessKeys([]);
+    else setProcessKeys(null);
   }, [focusKey, focused, runAutoLayout, setNodes]);
 
   const saveFocus = async (name?: string) => {
-    if (!focused || savingFocus || layoutBusy) return false;
+    if (!focused || !visibleEntities.length || savingFocus || layoutBusy) return false;
     const positions = visibleEntities.map(e => {
       const p = focusPos.current.get(e.id) ?? e;
       return { entityId: e.id, x: Math.round(p.x), y: Math.round(p.y) };
@@ -582,7 +586,7 @@ function Workbench() {
         await saveDiagramLayout(diagramId, { positions, ...(viewId ? {viewId} : subId ? {submodelId: subId} : {}) });
         if (lastFocus.current === focusKey) {
           positions.forEach(({entityId, x, y}) => localPos.current.set(entityId, {x,y}));
-          setProcessKeys([]);
+          setProcessKeys(null);
         }
       }
       toast({ title: name ? `View saved: ${name}` : 'Layout kept', description: name ? 'Open it under Views in the explorer.' : 'Saved the focused positions in this scope.' });
@@ -1072,7 +1076,7 @@ function Workbench() {
               <ProcessPanel key={`${diagramId}:${scopeKey}`} open={panelOpen} toggle={() => setPanelOpen(v => !v)}
                 loading={design.isLoading} error={design.isError} retry={() => design.refetch()}
                 empty={!design.data?.busMatrix.rows.length ? 'No bus matrix is available for this model.' : scope ? 'No matching facts in this scope. Open the whole diagram or another scope.' : 'No facts match the logical bus matrix.'}
-                processes={processes} selected={selectedProcesses} change={setProcessKeys} count={visibleEntities.length}
+                processes={processes} selected={selectedProcesses} focused={focused} change={setProcessKeys} count={visibleEntities.length}
                 busy={layoutBusy || savingFocus} save={saveFocus} />
               <div className="flex-1 min-h-0"><ExplorerM entities={entities} relationships={relationships} onAddEntity={addEntity} onNewSubmodel={newSubmodel} /></div>
             </ResizablePanel>
@@ -1201,7 +1205,7 @@ function Workbench() {
                           onMoveEnd={computeInView}
                           onConnectEnd={onConnectEnd}
                         />
-                        {activeSubmodel && visibleEntities.length === 0 && entities.length > 0 && (
+                        {!focused && activeSubmodel && visibleEntities.length === 0 && entities.length > 0 && (
                           <div className="absolute inset-0 grid place-items-center pointer-events-none">
                             <div className="text-center max-w-[300px]">
                               <div className="font-cond text-[18px] font-semibold">Empty submodel</div>
@@ -1209,7 +1213,7 @@ function Workbench() {
                             </div>
                           </div>
                         )}
-                        {activeView && visibleEntities.length === 0 && entities.length > 0 && (
+                        {!focused && activeView && visibleEntities.length === 0 && entities.length > 0 && (
                           <div className="absolute inset-0 grid place-items-center pointer-events-none">
                             <div className="text-center max-w-[320px]">
                               <div className="font-cond text-[18px] font-semibold">Empty view</div>
