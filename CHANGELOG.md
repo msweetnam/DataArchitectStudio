@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.22.0 — 2026-12-18
+- Search and filter Submodels, Views, Tables / Entities, Relationships and Domains independently. Jump to any search, see matching counts and clear all explorer filters without changing the diagram.
+
 ## 1.21.0 — 2026-12-18
 - Side panes can be hidden, collapsed, maximized, resized, floated and docked. AI chat and Decisions open independently. Use Panes to restore a drawer or reset the layout.
 
