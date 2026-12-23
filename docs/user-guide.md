@@ -11,3 +11,7 @@ Open the physical diagram to inspect those tables and see which ones have not ye
 On the model page under **Sources**, turn **Keep sample values** on to see a few examples per field in the Sources list and let the app compare values when suggesting links. **Samples are never sent to AI**, whether the switch is on or off.
 
 Confirming **Off** clears this model’s saved samples and keeps no new ones. You can still see counts and get link suggestions based on field names and types. Turning it back on does not restore cleared samples. Re-read a file to collect examples again.
+
+## After a server restart
+
+A running physical build or update continues automatically. The model stays marked **Converting** or **Updating** while it waits for its next step. If the job stopped instead, open the diagram and choose **Continue** for any remaining saved steps. Completed work stays in the model.

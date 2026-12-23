@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.22.3 — 2026-12-22
+- Physical builds and updates stay marked as running across a server restart, including while waiting for the next step. Stopped work no longer suggests deleting or regenerating the diagram.
+
 ## 1.22.2 — 2026-12-22
 - Clarified sample retention on the model and Sources pages: samples help display values and suggest links, never go to AI, and are cleared when switched off.
 

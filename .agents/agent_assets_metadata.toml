@@ -42,3 +42,17 @@ mtime_ms = 1797989907694
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/cdf0d519-7c23-4b72-8e0b-3ae66abda071/1372a2e4-cc2d-4f69-b0e8-b3721360bd85"
 storage_version_token = "1797989942885492"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "QcOpMLJCmBNBEssLYuClV"
+uri = "file://generated-artifacts/restart-status.jpg"
+type = "image"
+title = "Restart recovery: Converting and Updating"
+description = "Running app displaying the two synthetic API results captured while resumed steps waited for capacity."
+logical_id = "46d738ba-b84e-4727-ab14-6e98e7ab7fc9"
+content_hash = "sha256:59e113a548b97ea39bfc5c565f6398d16e1db5640f04e323df60fc6c62775bad"
+size = 57770
+mtime_ms = 1797990492905
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/46d738ba-b84e-4727-ab14-6e98e7ab7fc9/a434d055-6bb3-4f15-b580-43058ded6c0b"
+storage_version_token = "1797990519716687"
+content_type = "image/jpeg"

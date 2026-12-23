@@ -7,3 +7,7 @@ The model page and workbench use one Stop confirmation and send the same diagram
 ## Source samples and AI requests
 
 With retention enabled, Sources displays a few samples per field and link suggestions compare value fingerprints locally. Disabling retention clears saved samples, fingerprints and value ranges, including those of removed files, and recalculates suggestions. Structure and counts remain available. Demand matching sends source field names, not samples. Logical design, lookup, revision and update requests use source metadata, not samples. The privacy regression test inspects serialized provider requests for synthetic source markers in both settings.
+
+## Physical job recovery
+
+Startup preserves converting and updating status when the diagram has a matching running job. This keeps polling active even if the next step is waiting for provider capacity. Recovery queues unfinished steps after seeding and lineage backfill. A stale busy flag without a running job is cleared without deleting tables or saved steps. A stopped job remains available for manual continuation when steps remain.

@@ -1,5 +1,5 @@
-import { eq, sql } from "drizzle-orm";
-import { db, modelsTable, diagramsTable } from "@workspace/db";
+import { and, eq, notExists, sql } from "drizzle-orm";
+import { db, modelsTable, diagramsTable, architectJobsTable, entitiesTable } from "@workspace/db";
 import { seedTargets } from "./targetPacks";
 import { readSource, chunksOf } from "./sources/read";
 import { addSource } from "./sources/store";
@@ -69,16 +69,24 @@ COMMENT ON TABLE OrderLine IS 'One product on an order';
 export async function seed(): Promise<void> {
   await seedTargets();
 
-  // Conversions run in-process; any left "converting" were interrupted by a restart.
-  await db
-    .update(diagramsTable)
-    .set({ status: "failed", statusMessage: "The conversion was interrupted by a server restart. Delete this diagram and try again." })
-    .where(eq(diagramsTable.status, "converting"));
-  // An update from the logical model left mid-way: the diagram itself is intact, so it goes back to ready.
-  await db
-    .update(diagramsTable)
-    .set({ status: "ready", statusMessage: "The update from the logical model was interrupted by a server restart. Generate the physical model again to finish it." })
-    .where(eq(diagramsTable.status, "updating"));
+  // The job runner resumes after seeding. A queued step may wait for provider
+  // capacity, so its diagram must stay busy even before the first step starts.
+  const noRunner = (kind: "conversion" | "update") => notExists(
+    db.select({ id: architectJobsTable.id }).from(architectJobsTable).where(and(
+      eq(architectJobsTable.diagramId, diagramsTable.id),
+      eq(architectJobsTable.kind, kind),
+      eq(architectJobsTable.status, "running"),
+    )),
+  );
+  // A restart between the diagram status write and job creation leaves no
+  // runner. Preserve any existing tables and leave saved job steps available.
+  await db.update(diagramsTable).set({
+    status: sql`case when exists (select 1 from ${entitiesTable} where ${entitiesTable.diagramId} = ${diagramsTable.id}) then 'ready' else 'cancelled' end`,
+    statusMessage: "The build stopped during a server restart. Any completed tables are still in the diagram.",
+  }).where(and(eq(diagramsTable.status, "converting"), noRunner("conversion")));
+  await db.update(diagramsTable).set({
+    status: "ready", statusMessage: "The update stopped during a server restart. Changes not yet applied remain out of sync.",
+  }).where(and(eq(diagramsTable.status, "updating"), noRunner("update")));
 
   const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(modelsTable);
   await seedSourcesSample();
