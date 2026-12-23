@@ -12,7 +12,7 @@ import {
   getSources,
   rereadSource,
   correctField,
-  setLinkStatus,
+  setLinkStatus, deleteUserLink,
   removePreview,
   removeSource,
   restoreSource,
@@ -297,6 +297,18 @@ describe("CSV types", () => {
 });
 
 describe("links", () => {
+  test("suggested and declared links can be confirmed or rejected but never deleted", async () => {
+    for (const origin of ["suggested", "declared"]) {
+      const model = await newModel(origin);
+      for (const name of origin === "suggested" ? ["customers.csv", "orders.csv"] : ["pg_dump.sql"]) await add(model, name);
+      const link = (await getSources(model)).links.find(l => l.origin === origin)!;
+      for (const status of ["rejected", "confirmed"] as const) {
+        await setLinkStatus(link.id, status);
+        await assert.rejects(deleteUserLink(link.id), /Only links you added/);
+        assert.equal((await getSources(model)).links.find(l => l.id === link.id)?.status, status);
+      }
+    }
+  });
   test("orders.customer_id gets a suggested link to customers.id, with the evidence", async () => {
     const m = await newModel("links");
     await add(m, "customers.csv");

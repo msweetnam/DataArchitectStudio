@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Check, X, Undo2 } from "lucide-react";
+import { Loader2, Check, X, Trash2 } from "lucide-react";
 import {
   useCorrectSourceField,
   useCorrectSourceTable,
-  useSetSourceLinkStatus,
+  useSetSourceLinkStatus, useDeleteSourceLink,
   useGetSourceRemovePreview,
   getGetSourceRemovePreviewQueryKey,
   useRemoveSource,
@@ -120,23 +120,29 @@ export function LinkPanel({ modelId, link, view }: { modelId: number; link: Sour
   const refresh = useRefreshSources(modelId);
   const set = useSetSourceLinkStatus();
   const fieldName = (id: number) => view.tables.flatMap((t) => t.fields).find((f) => f.id === id)?.name ?? "?";
-  const decide = (status: "confirmed" | "rejected" | "suggested") => set.mutate({ linkId: link.id, data: { status } }, { onSuccess: refresh });
-  const canDecide = link.origin === "suggested";
+  const decide = (status: "confirmed" | "rejected") => set.mutate({ linkId: link.id, data: { status } }, { onSuccess: refresh });
+  const canDecide = link.origin === "suggested" || link.origin === "declared";
+  const remove = useDeleteSourceLink();
   return (
     <div className="space-y-2" data-testid={`panel-link-${link.id}`}>
-      <div className="flex items-center justify-between gap-2">
-        <div className="font-mono text-[12px]">
-          {link.childTableName}.{link.childFieldIds.map(fieldName).join(", ")} <span className="text-muted-foreground">→</span> {link.parentTableName}.{link.parentFieldIds.map(fieldName).join(", ")}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="font-mono text-[12px] break-all">
+          {link.childFieldIds.length ? link.childFieldIds.map((id, i) => (
+            <div key={id}>{link.childTableName}.{fieldName(id)} <span className="text-muted-foreground">→</span> {link.parentTableName}.{fieldName(link.parentFieldIds[i]!)}</div>
+          )) : `${link.childTableName} → ${link.parentTableName}`}
         </div>
         <LinkStatusPill l={link} />
       </div>
       {link.origin === "suggested" && <div className="text-[11px] text-muted-foreground">Suggested by the app · score {Math.round(link.score * 100)}%</div>}
       <ul className="text-[12px] space-y-0.5 list-disc pl-4">{link.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>
+      {link.origin === "user" && <Btn variant="outline" className="text-destructive h-7" disabled={remove.isPending} data-testid="delete-link" onClick={() => {
+        if (window.confirm("Delete this link? Logical tables that use it will be flagged for review.")) remove.mutate({linkId: link.id}, {onSuccess: refresh});
+      }}><Trash2 className="w-3.5 h-3.5" /> Delete link</Btn>}
+      {remove.isError && <div role="alert" className="text-destructive text-xs">{apiError(remove.error)}</div>}
       {canDecide && (
         <div className="flex gap-1.5 pt-1">
           {link.status !== "confirmed" && <Btn variant="outline" className="h-7" disabled={set.isPending} onClick={() => decide("confirmed")} data-testid={`button-confirm-link-${link.id}`}><Check className="w-3.5 h-3.5" /> Confirm</Btn>}
           {link.status !== "rejected" && <Btn variant="outline" className="h-7" disabled={set.isPending} onClick={() => decide("rejected")} data-testid={`button-reject-link-${link.id}`}><X className="w-3.5 h-3.5" /> Reject</Btn>}
-          {link.status !== "suggested" && <Btn variant="ghost" className="h-7" disabled={set.isPending} onClick={() => decide("suggested")} data-testid={`button-undecide-link-${link.id}`}><Undo2 className="w-3.5 h-3.5" /> Leave undecided</Btn>}
         </div>
       )}
       {set.isError && <div className="text-destructive text-[12px]">{apiError(set.error)}</div>}

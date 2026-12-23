@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { getListSourcesQueryKey, getGetModelQueryKey, restoreSource } from "@workspace/api-client-react";
+import { getListSourcesQueryKey, getGetModelQueryKey, getGetDesignQueryKey, restoreSource } from "@workspace/api-client-react";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 import { uploadSource } from "./upload";
@@ -36,6 +36,7 @@ export function useRefreshSources(modelId: number) {
   const qc = useQueryClient();
   return useCallback(() => {
     qc.invalidateQueries({ queryKey: getListSourcesQueryKey(modelId) });
+    qc.invalidateQueries({ queryKey: getGetDesignQueryKey(modelId) });
     qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
   }, [modelId, qc]);
 }

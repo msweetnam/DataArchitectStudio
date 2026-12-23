@@ -164,8 +164,11 @@ export class Resolver {
   /** The link a join rests on: the one named, or the one joining the same fields (either way round). */
   linkFor(left: number[], right: number[], named: number | null): number | null {
     if (named) return named;
-    const same = (a: number[], b: number[]) => a.length === b.length && a.every((x) => b.includes(x));
-    const l = this.inp.links.find((x) => (same(x.childFieldIds, left) && same(x.parentFieldIds, right)) || (same(x.childFieldIds, right) && same(x.parentFieldIds, left)));
+    const same = (link: SourceLinkRow, a: number[], b: number[]) =>
+      a.length === link.childFieldIds.length && b.length === link.parentFieldIds.length && a.length === b.length &&
+      a.every((id, i) => link.parentFieldIds[link.childFieldIds.indexOf(id)] === b[i]);
+    const matches = this.inp.links.filter(x => same(x, left, right) || same(x, right, left));
+    const l = matches.find(x => x.status === "confirmed") ?? matches[0];
     return l?.id ?? null;
   }
 

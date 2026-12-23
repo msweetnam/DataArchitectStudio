@@ -655,20 +655,27 @@ export async function restoreSource(fileId: number) {
 export async function setLinkStatus(id: number, status: "suggested" | "confirmed" | "rejected") {
   const [l] = await db.select().from(sourceLinksTable).where(eq(sourceLinksTable.id, id));
   if (!l) throw new SourceError(404, "Link not found");
-  await db.update(sourceLinksTable).set({ status, decidedBy: status === "suggested" ? "app" : "user" }).where(eq(sourceLinksTable.id, id));
+  if (l.origin === "user" || status === "suggested") throw new SourceError(400, "Confirm or reject an existing source link, or delete a link you added");
+  await db.update(sourceLinksTable).set({ status, decidedBy: "user" }).where(eq(sourceLinksTable.id, id));
   return l.modelId;
 }
 
 export async function createUserLink(modelId: number, childFieldIds: number[], parentFieldIds: number[]) {
   if (!childFieldIds.length || childFieldIds.length !== parentFieldIds.length) throw new SourceError(400, "Pick the same number of fields on each side");
-  const fs = await db.select().from(sourceFieldsTable).where(inArray(sourceFieldsTable.id, [...childFieldIds, ...parentFieldIds]));
+  const view = await getSources(modelId);
   const tableOf = (ids: number[]) => {
-    const t = new Set(ids.map((i) => fs.find((f) => f.id === i)?.sourceTableId));
-    if (t.size !== 1 || t.has(undefined)) throw new SourceError(400, "All fields on one side must belong to one table");
-    return [...t][0]!;
+    if (new Set(ids).size !== ids.length) throw new SourceError(400, "Use each field only once per link");
+    const table = view.tables.find(t => ids.every(id => t.fields.some(f => f.id === id)));
+    if (!table) throw new SourceError(400, "Choose fields from one active table in this model on each side");
+    return table.id;
   };
   const childTableId = tableOf(childFieldIds);
   const parentTableId = tableOf(parentFieldIds);
+  if (childTableId === parentTableId) throw new SourceError(400, "Choose two different tables");
+  if (view.links.some(l => l.status !== "rejected" && l.childFieldIds.length === childFieldIds.length &&
+    childFieldIds.every((id, i) => l.parentFieldIds[l.childFieldIds.indexOf(id)] === parentFieldIds[i]))) {
+    throw new SourceError(409, "These fields are already linked. Select the existing link to review it.");
+  }
   const [row] = await db
     .insert(sourceLinksTable)
     .values({ modelId, childTableId, parentTableId, childFieldIds, parentFieldIds, origin: "user", status: "confirmed", decidedBy: "user", score: 1, evidence: ["Added by you"] })

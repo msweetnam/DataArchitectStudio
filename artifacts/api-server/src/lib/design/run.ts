@@ -1,3 +1,4 @@
+import { applyManualLinks } from "./manualLinks";
 /**
  * The architect designs the logical target from all sources and all demand, revises it when the user reverses an
  * assumption, and proposes (never applies) changes when sources or demand change later.
@@ -140,7 +141,7 @@ export async function startDesign(modelId: number, opts: { instructions?: string
     throw new DesignError(409, `The logical model is a ${styleDef(design.style).label} design. Redesign it from scratch to change it to ${styleDef(style).label}.`);
   // Update: a design exists, so only what is new in the sources and demand is worked in (flagged for review).
   if (opts.update && !opts.replace && design.designedAt && g.entities.length) {
-    const r = await proposeForChanges(modelId, { ai: true });
+    const r = await proposeForChanges(modelId, { ai: true, manualLinks: true });
     if (!r.updates && !r.pendingAi) await setStatus(modelId, "ready", "The logical model is up to date: nothing in the sources or demand is new since it was designed.");
     else if (!r.pendingAi) await setStatus(modelId, "ready", `Worked in ${r.updates} update${r.updates === 1 ? "" : "s"} from the sources. Review them under Changes.`);
     return;
@@ -397,17 +398,18 @@ async function placeNew(diagramId: number) {
  * target table is built from is added to that table; other new fields and new demand items go to the architect (when
  * asked). Every update flags what it touched so the user can accept or undo it.
  */
-export async function proposeForChanges(modelId: number, opts: { ai?: boolean } = {}) {
+export async function proposeForChanges(modelId: number, opts: { ai?: boolean; manualLinks?: boolean } = {}) {
   const [design] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
   if (!design?.designedAt || !design.diagramId || BUSY.includes(design.status)) return { updates: 0 };
   // real files that took over tables built from demand: move the lineage over first (or back when a takeover ended)
-  const swapped = await syncSourceSwaps(modelId, design.diagramId);
+  let swapped = await syncSourceSwaps(modelId, design.diagramId);
   if (swapped) {
     const [fresh] = await db.select().from(designsTable).where(eq(designsTable.modelId, modelId));
     if (fresh) design.knownFieldIds = fresh.knownFieldIds;
   }
   const extras = await swapExtras(modelId);
   const inp = await loadDesignInputs(modelId);
+  if (opts.manualLinks) swapped += await applyManualLinks(inp, design.diagramId);
   const knownF = new Set(design.knownFieldIds);
   const knownI = new Set(design.knownItemIds);
   const newFields = [...inp.idx.fields.values()].filter((f) => f.active && !knownF.has(f.id));

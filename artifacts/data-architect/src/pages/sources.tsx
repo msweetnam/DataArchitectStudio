@@ -1,3 +1,4 @@
+import { AddLink } from "@/components/sources/add-link";
 import { sampleStatus } from "@/components/sources/sample-policy";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
@@ -61,7 +62,7 @@ function TableBlock({ t, view, onField, onRename, onLink }: { t: SourceTable; vi
   const [open, setOpen] = useState(true);
   const parent = t.parentTableId ? view.tables.find((x) => x.id === t.parentTableId) : null;
   const links = view.links.filter((l) => l.childTableId === t.id && l.status !== "rejected");
-  const linkFor = (fid: number) => links.find((l) => l.childFieldIds.includes(fid));
+  const linkFor = (fid: number) => links.filter((l) => l.childFieldIds.includes(fid));
   return (
     <div className="border-b last:border-0" data-testid={`table-source-${t.id}`}>
       <div className="flex items-center gap-2 px-3 py-1.5 hover:bg-secondary/40">
@@ -82,7 +83,7 @@ function TableBlock({ t, view, onField, onRename, onLink }: { t: SourceTable; vi
             <span>Field</span><span>Source type</span><span>Logical type</span><span>Empty</span><span>Key</span><span>Sure</span><span title={sampleStatus(view.keepSampleValues)}>{view.keepSampleValues ? "Samples" : "Distinct count"}</span><span>Links to</span>
           </div>
           {t.fields.map((f) => {
-            const l = linkFor(f.id);
+            const matches = linkFor(f.id);
             const s = f.stats;
             return (
               <div key={f.id} onClick={() => onField(f.id)} className="grid grid-cols-[minmax(120px,1.2fr)_minmax(90px,1fr)_minmax(90px,1fr)_50px_40px_80px_minmax(120px,1.5fr)_minmax(110px,1fr)] gap-2 items-center px-3 pl-9 py-[3px] text-[12px] hover:bg-secondary/60 cursor-pointer" data-testid={`row-source-field-${f.id}`}>
@@ -95,12 +96,12 @@ function TableBlock({ t, view, onField, onRename, onLink }: { t: SourceTable; vi
                 <span className="font-mono text-[10.5px] text-muted-foreground truncate" title={s ? `${s.values} values · ${s.empty} empty · ${s.distinct}${s.distinctCapped ? "+" : ""} distinct` : undefined}>
                   {f.samples.length ? f.samples.slice(0, 3).map((v) => (v === "" ? "∅" : v)).join(" · ") : s ? `${s.distinct}${s.distinctCapped ? "+" : ""} distinct` : ""}
                 </span>
-                <span className="truncate">
-                  {l && (
-                    <button onClick={(e) => { e.stopPropagation(); onLink(l.id); }} className="inline-flex items-center gap-1.5 hover:underline" data-testid={`button-field-link-${l.id}`}>
-                      <span className="font-mono text-[11px]">{l.parentTableName}</span><LinkStatusPill l={l} />
+                <span className="flex flex-col items-start gap-1">
+                  {matches.map(l => (
+                    <button key={l.id} onClick={(e) => { e.stopPropagation(); onLink(l.id); }} className="flex flex-wrap items-center gap-1 text-left break-all hover:underline" data-testid={`button-field-link-${l.id}`}>
+                      <span className="font-mono text-[11px]">{l.parentTableName}</span><LinkStatusPill l={l} />{l.origin === "user" && <span className="text-[11px]">Added by you</span>}
                     </button>
-                  )}
+                  ))}
                 </span>
               </div>
             );
@@ -121,6 +122,7 @@ export default function SourcesPage() {
   const [tab, setTab] = useState<"list" | "diagram">("list");
   const [fieldSel, setFieldSel] = useState<{ tableId: number; fieldId: number } | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
   const [linkSel, setLinkSel] = useState<number | null>(null);
   const [rereading, setRereading] = useState<number | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
@@ -150,6 +152,7 @@ export default function SourcesPage() {
         <Tabs value={tab} onValueChange={(t) => setTab(t as "list" | "diagram")}>
           <TabsList className="h-8"><TabsTrigger value="list" data-testid="tab-sources-list">List</TabsTrigger><TabsTrigger value="diagram" data-testid="tab-sources-diagram">Diagram</TabsTrigger></TabsList>
         </Tabs>
+        <Btn variant="outline" className="h-8" data-testid="add-link" disabled={busy || v.tables.filter(t => t.fields.length).length < 2} onClick={() => setAdding(true)}>Add link</Btn>
         <Btn variant="primary" className="h-8" disabled={busy} onClick={() => input.current?.click()} data-testid="button-add-sources-page">
           {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileUp className="w-3.5 h-3.5" />} Add files
         </Btn>
@@ -196,10 +199,11 @@ export default function SourcesPage() {
         {selLink && (
           <aside className="w-[340px] shrink-0 border-l bg-card p-4 overflow-y-auto scroll-thin">
             <div className="flex items-center justify-between mb-2"><h3 className="eyebrow">Link</h3><button onClick={() => setLinkSel(null)}><X className="w-3.5 h-3.5" /></button></div>
-            <LinkPanel modelId={id} link={selLink} view={v} />
+            <LinkPanel key={selLink.id} modelId={id} link={selLink} view={v} />
           </aside>
         )}
       </div>
+      {adding && <AddLink view={v} close={linkId => { setAdding(false); if (linkId) setLinkSel(linkId); }} />}
       {selTable && <FieldDialog modelId={id} table={selTable} field={selField} onClose={() => setFieldSel(null)} />}
       <TableRenameDialog modelId={id} table={v.tables.find((t) => t.id === renaming) ?? null} onClose={() => setRenaming(null)} />
       <RereadDialog modelId={id} file={v.files.find((f) => f.id === rereading) ?? null} onClose={() => setRereading(null)} />

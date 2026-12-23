@@ -23,3 +23,9 @@ Tests compare both picker extension lists against the source and demand readers 
 ## Empty Workspace
 
 An empty model list shows the same New model route as the Workspace header. Loading and request errors are separate states.
+
+## Manual source links
+
+Source link creation validates ordered pairs of distinct fields on two active tables in one model. Only links with user origin can be deleted. User decisions on suggested or declared links do not change their origin. Both Sources tabs read the same query.
+
+The architect reads confirmed manual links alongside other confirmed links. Explicit logical updates also check for new links when no fields or demand items changed. They attach matching joins or create missing inner joins for logical tables using both sources, keeping alternative joins and respecting locked changes. Updates use the usual change history and review flow. Deletion preserves logical joins and flags their missing link through lineage findings.

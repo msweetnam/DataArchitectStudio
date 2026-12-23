@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.23.0 — 2026-12-22
+- Create confirmed, single-field or composite links on Sources. Review and delete your links on List or Diagram. Update logical model uses the link, and deleting it flags dependent joins.
+
 ## 1.22.6 — 2026-12-22
 - The empty Workspace explains all four ways to start a model and links to New model.
 

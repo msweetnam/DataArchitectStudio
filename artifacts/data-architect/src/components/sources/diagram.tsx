@@ -57,7 +57,7 @@ const nodeTypes = { table: TableNode, file: FileNode };
 
 function layout(view: SourcesView, onField: (t: number, f: number) => void) {
   const g = new dagre.graphlib.Graph({ compound: true });
-  g.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 80, marginx: 20, marginy: 20 });
+  g.setGraph({ rankdir: "LR", nodesep: 28, ranksep: view.links.some(l => l.origin === "user") ? 190 : 80, marginx: 20, marginy: 20 });
   g.setDefaultEdgeLabel(() => ({}));
   const h = (t: SourceTable) => HEAD + Math.max(1, t.fields.length) * ROW + 2;
   for (const f of view.files) g.setNode(`f${f.id}`, { paddingTop: LABEL + PAD, paddingLeft: PAD, paddingRight: PAD, paddingBottom: PAD });
@@ -116,7 +116,7 @@ function edgeOf(l: SourceLink, selected: boolean): Edge {
     type: "smoothstep",
     data: { linkId: l.id },
     selected,
-    label: suggested ? "unconfirmed" : undefined,
+    label: l.origin === "user" ? "Confirmed · Added by you" : suggested ? "unconfirmed" : undefined,
     labelStyle: { fontFamily: "var(--font-mono, monospace)", fontSize: 10, fill: color },
     labelBgStyle: { fill: "hsl(var(--background))" },
     style: { stroke: color, strokeWidth: selected ? 2.25 : 1.5, strokeDasharray: suggested ? "6 4" : undefined },

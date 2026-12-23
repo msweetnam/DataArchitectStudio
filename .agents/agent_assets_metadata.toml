@@ -98,3 +98,17 @@ mtime_ms = 1797992094133
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/3f458a6b-b6b1-4a1a-8f90-37e1da2ca365/6f046dd0-126a-4b44-8f4b-d49130d12425"
 storage_version_token = "1797992115326550"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "WkDKrh5Wv_tF2b5rSFy-H"
+uri = "file://generated-artifacts/source-link-checks.html"
+type = "html"
+title = "Source links: screenshots and database test results"
+description = "Synthetic examples of field pairing, List, Diagram, suggested links, and checks for dependent logical tables."
+logical_id = "66173fc7-f1f4-4f76-a797-a4014d5ec5b3"
+content_hash = "sha256:ab284fd5d435b5cdc701a2c085bf2dd656381cf6974aeebbd04012f775cd0f35"
+size = 288220
+mtime_ms = 1797992849177
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/66173fc7-f1f4-4f76-a797-a4014d5ec5b3/e990f02c-c142-43bf-ad2b-a3d87def4b17"
+storage_version_token = "1797992858754307"
+content_type = "text/html"

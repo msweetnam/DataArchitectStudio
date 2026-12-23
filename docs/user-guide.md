@@ -27,3 +27,11 @@ Use **Demand** on New model, the model page or the Demand page to select `.sql`,
 ## Create your first model
 
 From an empty Workspace, select **Create first model** to open **New model**. Enter a name and add source files, demand files or both, then choose **Create and read files**. To create a blank logical model without files, choose **Start blank instead**.
+
+## Link source fields yourself
+
+On **Sources**, choose **Add link** from List or Diagram. Pick two different tables, then match a field in the first table to its counterpart in the second. For a composite link, use **Add field pair** for each additional match. Select **Create link**. The link appears as **Confirmed · Added by you**. Select it to see each pair.
+
+Choose **Update logical model** to use the link where a logical table already uses both sources. Check **Design → Changes** to review or undo the update. An existing join on different fields is not overwritten.
+
+Select your link and choose **Delete link** to remove it. Logical tables that relied on it are flagged in Design and findings. For suggested and file-declared links, confirm or reject the link instead of deleting it.
