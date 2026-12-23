@@ -1,3 +1,4 @@
+import { StopConversion } from "@/components/jobs/stop-conversion";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
@@ -8,7 +9,6 @@ import { ChevronRight, Plus, GitBranch, LayoutGrid, Maximize, ZoomIn, ZoomOut, U
 import {
   useGetDiagram, useGetDesign, getGetDesignQueryKey, createView, saveDiagramLayout, getListModelViewsQueryKey,
   getGetDiagramQueryKey,
-  useCancelConversion,
   useGetModel,
   getGetModelQueryKey,
   useGetTarget,
@@ -148,21 +148,6 @@ function Workbench() {
     // a job that ended (or continued) changes the diagram status
     qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
   }, [lastJob?.id, lastJob?.status, qc, diagramId]);
-
-  const cancelConv = useCancelConversion();
-  const [confirmCancel, setConfirmCancel] = useState(false);
-  const doCancel = () =>
-    cancelConv.mutate(
-      { diagramId },
-      {
-        onSuccess: () => {
-          setConfirmCancel(false);
-          qc.invalidateQueries({ queryKey: getGetDiagramQueryKey(diagramId) });
-          qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) });
-        },
-        onError: () => toast({ title: "Could not cancel", description: "Try again in a moment.", variant: "destructive" }),
-      },
-    );
 
   const invalidate = useInvalidateDiagram(diagramId, modelId);
   const review = useLiveReview(diagramId, status === "ready");
@@ -1131,29 +1116,8 @@ function Workbench() {
                           ) : (
                             <ConversionProgress startedAt={d.diagram.createdAt} message={d.diagram.statusMessage} />
                           )}
-                          <button
-                            className="mt-4 h-7 px-3 rounded-sm border text-[12px] hover:border-destructive hover:text-destructive disabled:opacity-50"
-                            onClick={() => setConfirmCancel(true)}
-                            disabled={cancelConv.isPending}
-                            data-testid="button-cancel-conversion"
-                          >
-                            Stop
-                          </button>
+                          <StopConversion diagramId={diagramId} modelId={modelId} />
                         </div>
-                        <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Stop the architect?</AlertDialogTitle>
-                            </AlertDialogHeader>
-                            <p className="text-[13px] text-muted-foreground">Steps that already finished are kept and put into the physical model; the rest is listed as not converted yet. You can continue later from where it stopped.</p>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel data-testid="button-cancel-keep">Keep designing</AlertDialogCancel>
-                              <AlertDialogAction onClick={(e) => { e.preventDefault(); doCancel(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" data-testid="button-cancel-confirm">
-                                Stop and keep what is done
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
                       </div>
                     ) : (status === "failed" || status === "cancelled") && entities.length === 0 ? (
                       <div className="absolute inset-0 grid place-items-center" data-testid={`status-${status}`}>

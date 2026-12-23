@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.22.1 — 2026-12-22
+- The model page and diagram now share the same Stop confirmation. Finished steps are kept in the physical model and the remaining steps can be continued later.
+
 ## 1.22.0 — 2026-12-18
 - Search and filter Submodels, Views, Tables / Entities, Relationships and Domains independently. Jump to any search, see matching counts and clear all explorer filters without changing the diagram.
 

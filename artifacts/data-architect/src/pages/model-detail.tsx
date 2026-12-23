@@ -1,3 +1,4 @@
+import { StopConversion } from "@/components/jobs/stop-conversion";
 import { useState } from "react";
 import { styleShort } from "@/components/model/design-style";
 import { Link, useLocation, useParams } from "wouter";
@@ -6,7 +7,6 @@ import { Pencil, Trash2, Wand2, ArrowRight, Loader2, RefreshCw } from "lucide-re
 import {
   useGetModel,
   getGetModelQueryKey,
-  useCancelConversion,
   useUpdateModel,
   useDeleteModel,
   useGetDesign,
@@ -39,27 +39,6 @@ export function StatusPill({ status }: { status: string }) {
       {(status === "converting" || status === "updating") && <span className="w-1.5 h-1.5 rounded-full bg-current pulse-dot" />}
       {status}
     </span>
-  );
-}
-
-function CancelConversionButton({ d, modelId }: { d: DiagramSummary; modelId: number }) {
-  const qc = useQueryClient();
-  const cancel = useCancelConversion();
-  return (
-    <button
-      title="Stop the architect"
-      className="font-mono text-[9.5px] uppercase tracking-wider border rounded-[2px] px-1.5 hover:border-destructive hover:text-destructive disabled:opacity-50"
-      disabled={cancel.isPending}
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!window.confirm(`Stop the architect designing "${d.name}"? Nothing it drafted so far is kept.`)) return;
-        cancel.mutate({ diagramId: d.id }, { onSuccess: () => qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) }) });
-      }}
-      data-testid={`button-cancel-conversion-${d.id}`}
-    >
-      Cancel
-    </button>
   );
 }
 
@@ -110,7 +89,7 @@ function DiagramRow({ d, modelId, onMessage }: { d: DiagramSummary; modelId: num
         {d.kind === "physical" && d.outOfSyncCount != null ? d.outOfSyncCount : "—"}
       </span>
       <span className="text-right flex items-center justify-end gap-1.5">
-        {d.status === "converting" && <CancelConversionButton d={d} modelId={modelId} />}
+        {d.status === "converting" && <StopConversion diagramId={d.id} modelId={modelId} compact />}
         {d.kind === "physical" && d.entityCount > 0 && d.status !== "converting" && <ExportMenu diagramId={d.id} kind={d.kind} targetId={d.targetId} variant="row" />}
         {d.kind === "physical" && d.status === "ready" && onMessage && <UpdatePhysicalButton d={d} modelId={modelId} onError={onMessage} />}
         <StatusPill status={d.status} />

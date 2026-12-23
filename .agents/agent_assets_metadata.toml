@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "kGeZTK8Sy1lOXFtULSN3d"
+uri = "file://generated-artifacts/stop-physical-build.jpg"
+type = "image"
+title = "Stop a physical build — model page"
+description = "Running app with a synthetic retail model. The confirmation now explains what is kept and how to continue."
+logical_id = "1349b108-b107-4e5b-98f6-2b288f7062dd"
+content_hash = "sha256:73582de65f1a286ca860eff19502956e5fb7c6e2965639e82e4a161652aa54a6"
+size = 45230
+mtime_ms = 1797989349094
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/1349b108-b107-4e5b-98f6-2b288f7062dd/1d83f4ff-bacf-4c8a-ae70-8d2add575c54"
+storage_version_token = "1797989393502079"
+content_type = "image/jpeg"
