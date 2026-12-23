@@ -14,3 +14,31 @@ mtime_ms = 1797989349094
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/1349b108-b107-4e5b-98f6-2b288f7062dd/1d83f4ff-bacf-4c8a-ae70-8d2add575c54"
 storage_version_token = "1797989393502079"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "xc2jEK-2S7TlP0XS-Qd1V"
+uri = "file://generated-artifacts/samples-on.jpg"
+type = "image"
+title = "Keep sample values: on"
+description = "Running model page with synthetic data. The switch and explanation show the retention setting."
+logical_id = "00c30bc4-3cfe-4daa-b870-4dda881805a5"
+content_hash = "sha256:4360288f25ec9f5b2dfba9f006df9bb79cf7202b0851ddd12186e82e4a8235cf"
+size = 31259
+mtime_ms = 1797989915550
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/00c30bc4-3cfe-4daa-b870-4dda881805a5/ea720d1e-22cf-4b4a-b6f7-205c808cffe9"
+storage_version_token = "1797989942485361"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "x004XO32Z_Baw401pnxpf"
+uri = "file://generated-artifacts/samples-off.jpg"
+type = "image"
+title = "Keep sample values: off"
+description = "Running model page with synthetic data. The switch and explanation show the retention setting."
+logical_id = "cdf0d519-7c23-4b72-8e0b-3ae66abda071"
+content_hash = "sha256:8597012c40465d0a7bb510e88ac59885f2aab613385dc39e9d69da74993f113a"
+size = 29777
+mtime_ms = 1797989907694
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/cdf0d519-7c23-4b72-8e0b-3ae66abda071/1372a2e4-cc2d-4f69-b0e8-b3721360bd85"
+storage_version_token = "1797989942885492"
+content_type = "image/jpeg"

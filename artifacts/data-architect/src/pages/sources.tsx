@@ -1,3 +1,4 @@
+import { sampleStatus } from "@/components/sources/sample-policy";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearch } from "wouter";
 import { ArrowLeft, FileCode, FileUp, Loader2, RefreshCw, Trash2, AlertTriangle, Pencil, ChevronDown, ChevronRight, X } from "lucide-react";
@@ -78,7 +79,7 @@ function TableBlock({ t, view, onField, onRename, onLink }: { t: SourceTable; vi
       {open && (
         <div className="pb-1.5">
           <div className="grid grid-cols-[minmax(120px,1.2fr)_minmax(90px,1fr)_minmax(90px,1fr)_50px_40px_80px_minmax(120px,1.5fr)_minmax(110px,1fr)] gap-2 px-3 pl-9 py-1 eyebrow text-[9px]">
-            <span>Field</span><span>Source type</span><span>Logical type</span><span>Empty</span><span>Key</span><span>Sure</span><span>Samples</span><span>Links to</span>
+            <span>Field</span><span>Source type</span><span>Logical type</span><span>Empty</span><span>Key</span><span>Sure</span><span title={sampleStatus(view.keepSampleValues)}>{view.keepSampleValues ? "Samples" : "Distinct count"}</span><span>Links to</span>
           </div>
           {t.fields.map((f) => {
             const l = linkFor(f.id);
@@ -154,6 +155,7 @@ export default function SourcesPage() {
         </Btn>
         <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
       </PageHeader>
+      <p className="border-b px-6 py-2 text-xs text-muted-foreground">{sampleStatus(v.keepSampleValues)}</p>
       {(pending.length > 0 || drop.over) && (
         <div className="border-b bg-card px-6 py-2 space-y-1 text-[12px]">
           {drop.over && <div className="text-primary">Drop to add as sources</div>}

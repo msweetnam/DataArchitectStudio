@@ -1,3 +1,4 @@
+import { sampleStatus, sampleTooltip, clearSamplesQuestion } from "./sample-policy";
 import { useRef } from "react";
 import { Link } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
@@ -22,7 +23,7 @@ export function SourcesSection({ modelId }: { modelId: number }) {
   const input = useRef<HTMLInputElement>(null);
   const v = q.data;
   const setKeep = (keep: boolean) => {
-    if (!keep && !window.confirm("Turn sample values off? The ones already kept for this model's sources are cleared, and none are kept or sent to the AI from now on.")) return;
+    if (!keep && !window.confirm(clearSamplesQuestion)) return;
     update.mutate({ modelId, data: { keepSampleValues: keep } }, { onSuccess: () => { qc.invalidateQueries({ queryKey: getListSourcesQueryKey(modelId) }); qc.invalidateQueries({ queryKey: getGetModelQueryKey(modelId) }); } });
   };
 
@@ -31,9 +32,9 @@ export function SourcesSection({ modelId }: { modelId: number }) {
       <div className="flex items-baseline justify-between mb-2">
         <h2 className="eyebrow">Sources</h2>
         <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-[11.5px] text-muted-foreground" title="Off: only structure and counts are kept; no values from your files are stored or sent to the AI">
-            Keep sample values
-            <Switch checked={v?.keepSampleValues ?? true} onCheckedChange={setKeep} disabled={!v || update.isPending} data-testid="switch-keep-samples" />
+          <label className="flex items-center gap-2 text-[11.5px] text-muted-foreground" title={sampleTooltip}>
+            Keep sample values · never sent to AI
+            <Switch aria-describedby="sample-policy" checked={v?.keepSampleValues ?? true} onCheckedChange={setKeep} disabled={!v || update.isPending} data-testid="switch-keep-samples" />
           </label>
           {!!v?.files.length && (
             <Link href={`/models/${modelId}/sources`} className="text-[12px] text-primary inline-flex items-center gap-1 hover:underline" data-testid="link-open-sources">
@@ -42,6 +43,8 @@ export function SourcesSection({ modelId }: { modelId: number }) {
           )}
         </div>
       </div>
+      <p id="sample-policy" className="text-[12px] text-muted-foreground mb-2">{v ? sampleStatus(v.keepSampleValues) : sampleTooltip}</p>
+      {update.isError && <p role="alert" className="text-destructive text-xs mb-2">Could not save the sample setting. Refresh to check it before adding files.</p>}
       <div {...drop.props} className={`border bg-card rounded-sm ${drop.over ? "outline outline-2 outline-dashed outline-primary" : ""}`} data-testid="dropzone-sources">
         {q.isLoading && <Skeleton className="h-16 m-3" />}
         {!!v?.files.length && (
@@ -67,7 +70,7 @@ export function SourcesSection({ modelId }: { modelId: number }) {
           </div>
         ))}
         <div className="flex items-center justify-between gap-3 px-3 py-3 text-[12px] text-muted-foreground">
-          <span>Drop files here, or browse. CSV and other delimited text, Excel (.xlsx), DDL scripts, JSON and XML. Only structure, counts{v?.keepSampleValues === false ? "" : " and a few sample values"} are kept.</span>
+          <span>Drop files here, or browse. CSV and other delimited text, Excel (.xlsx), DDL scripts, JSON and XML.</span>
           <Btn variant="outline" className="h-7 shrink-0" disabled={busy} onClick={() => input.current?.click()} data-testid="button-add-sources">
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileUp className="w-3.5 h-3.5" />} Add files
           </Btn>

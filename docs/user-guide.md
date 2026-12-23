@@ -5,3 +5,9 @@
 Under **Physical models** on the model page or in the diagram, select **Stop**. Choose **Keep designing** to leave the build running, or **Stop and keep what is done** to keep tables from finished steps.
 
 Open the physical diagram to inspect those tables and see which ones have not yet been converted. Choose **Continue the remaining steps** in the conversion panel to finish the build. The button shows the number of steps left.
+
+## Keep sample values
+
+On the model page under **Sources**, turn **Keep sample values** on to see a few examples per field in the Sources list and let the app compare values when suggesting links. **Samples are never sent to AI**, whether the switch is on or off.
+
+Confirming **Off** clears this model’s saved samples and keeps no new ones. You can still see counts and get link suggestions based on field names and types. Turning it back on does not restore cleared samples. Re-read a file to collect examples again.

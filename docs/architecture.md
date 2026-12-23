@@ -3,3 +3,7 @@
 ## Stopping physical conversions
 
 The model page and workbench use one Stop confirmation and send the same diagram cancellation request. The server requests a stop asynchronously, interrupts in-flight work and assembles completed steps into the physical diagram. The job records the remaining tables as not converted yet. The diagram can be ready for inspection while the conversion job is stopped. Continue resumes the same job without rerunning finished steps.
+
+## Source samples and AI requests
+
+With retention enabled, Sources displays a few samples per field and link suggestions compare value fingerprints locally. Disabling retention clears saved samples, fingerprints and value ranges, including those of removed files, and recalculates suggestions. Structure and counts remain available. Demand matching sends source field names, not samples. Logical design, lookup, revision and update requests use source metadata, not samples. The privacy regression test inspects serialized provider requests for synthetic source markers in both settings.
