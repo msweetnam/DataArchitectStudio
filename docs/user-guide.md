@@ -15,3 +15,7 @@ Confirming **Off** clears this model’s saved samples and keeps no new ones. Yo
 ## After a server restart
 
 A running physical build or update continues automatically. The model stays marked **Converting** or **Updating** while it waits for its next step. If the job stopped instead, open the diagram and choose **Continue** for any remaining saved steps. Completed work stays in the model.
+
+## Use a private AWS Bedrock endpoint
+
+In **Settings → AWS Bedrock**, enter the trusted runtime endpoint in **Base URL**. Do not append the model or operation path. Leave it blank to use the normal regional endpoint. Choose **Save**, then **Test connection**. Both the test and model requests use the saved address.

@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.22.4 — 2026-12-22
+- AWS Bedrock now uses the saved Base URL for model requests and Test connection. Leave it blank for the regional default.
+
 ## 1.22.3 — 2026-12-22
 - Physical builds and updates stay marked as running across a server restart, including while waiting for the next step. Stopped work no longer suggests deleting or regenerating the diagram.
 

@@ -56,3 +56,17 @@ mtime_ms = 1797990492905
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/46d738ba-b84e-4727-ab14-6e98e7ab7fc9/a434d055-6bb3-4f15-b580-43058ded6c0b"
 storage_version_token = "1797990519716687"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "8WyUAxoLZUVtv2QfcjWUv"
+uri = "file://generated-artifacts/bedrock-url.jpg"
+type = "image"
+title = "Bedrock Test connection using a custom address"
+description = "Settings displaying the saved synthetic configuration and the response from the local stand-in, not a live AWS account."
+logical_id = "8e63a907-5080-40f1-a72e-74ca91ce3d83"
+content_hash = "sha256:b0d6ad5e771b97694bb217dadcab99b4c5840a37ff89438eb121a29de21c9f65"
+size = 56924
+mtime_ms = 1797991034986
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/8e63a907-5080-40f1-a72e-74ca91ce3d83/29ae62ac-62ef-4d09-b673-607b0d9efdcb"
+storage_version_token = "1797991042719628"
+content_type = "image/jpeg"

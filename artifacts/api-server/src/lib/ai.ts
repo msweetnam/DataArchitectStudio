@@ -109,6 +109,7 @@ export async function getLanguageModel(): Promise<LanguageModel> {
     case "bedrock":
       return createAmazonBedrock({
         region: row!.awsRegion!,
+        ...(row!.baseUrl?.trim() ? { baseURL: row!.baseUrl.trim() } : {}),
         accessKeyId: decryptSecret(row!.awsAccessKeyIdEnc!),
         secretAccessKey: decryptSecret(row!.awsSecretAccessKeyEnc!),
       })(model);

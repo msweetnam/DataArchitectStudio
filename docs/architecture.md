@@ -11,3 +11,7 @@ With retention enabled, Sources displays a few samples per field and link sugges
 ## Physical job recovery
 
 Startup preserves converting and updating status when the diagram has a matching running job. This keeps polling active even if the next step is waiting for provider capacity. Recovery queues unfinished steps after seeding and lineage backfill. A stale busy flag without a running job is cleared without deleting tables or saved steps. A stopped job remains available for manual continuation when steps remain.
+
+## Bedrock endpoint selection
+
+The shared Bedrock client uses the saved, trimmed Base URL for both streaming and non-streaming requests, including Test connection. When the setting is empty, the SDK selects its normal endpoint for the configured region.
