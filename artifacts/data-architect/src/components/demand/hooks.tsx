@@ -5,7 +5,7 @@ import type { DemandAddResult } from "@workspace/api-client-react";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 
-export const DEMAND_ACCEPT = ".sql,.hql,.twb,.twbx,.pbit,.pbix,.bim,.pdf,.png,.jpg,.jpeg,.gif,.webp,.xlsx,.xlsm,.docx,.pptx,.txt,.md";
+export const DEMAND_ACCEPT = ".sql,.hql,.pgsql,.tsql,.twb,.twbx,.pbit,.pbix,.bim,.pdf,.png,.jpg,.jpeg,.gif,.webp,.xlsx,.xlsm,.docx,.pptx,.txt,.md";
 const AI_READ = /\.(pdf|png|jpe?g|gif|webp|xlsx|xlsm|docx|pptx|txt|md)$/i;
 
 export const readByAi = (name: string) => AI_READ.test(name);

@@ -15,3 +15,7 @@ Startup preserves converting and updating status when the diagram has a matching
 ## Bedrock endpoint selection
 
 The shared Bedrock client uses the saved, trimmed Base URL for both streaming and non-streaming requests, including Test connection. When the setting is empty, the SDK selects its normal endpoint for the configured region.
+
+## Upload filters
+
+Tests compare both picker extension lists against the source and demand readers and check the bindings on New model, both model sections, the dedicated pages and source Re-read. Legacy .xls is intentionally offered for conversion guidance.

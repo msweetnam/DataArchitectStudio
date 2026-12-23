@@ -5,14 +5,18 @@ import { readJsonText } from "./json";
 import { readXmlText } from "./xml";
 import { Problems, SCAN_BYTES, WHOLE_LIMIT, type ReadInput, type ReadResult, type SourceKind } from "./types";
 
+const extensionsByKind: Record<SourceKind, string[]> = {
+  csv: ["csv", "tsv", "txt", "psv", "dat", "tab"],
+  excel: ["xlsx", "xlsm", "xls"],
+  ddl: ["sql", "ddl"],
+  json: ["json", "jsonl", "ndjson"],
+  xml: ["xml", "xsd"],
+};
+export const SOURCE_EXTENSIONS = Object.values(extensionsByKind).flat();
+
 export function kindFromName(fileName: string): SourceKind | null {
   const ext = fileName.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
-  if (["csv", "tsv", "txt", "psv", "dat", "tab"].includes(ext)) return "csv";
-  if (["xlsx", "xlsm", "xls"].includes(ext)) return "excel";
-  if (["sql", "ddl"].includes(ext)) return "ddl";
-  if (["json", "jsonl", "ndjson"].includes(ext)) return "json";
-  if (["xml", "xsd"].includes(ext)) return "xml";
-  return null;
+  return (Object.keys(extensionsByKind) as SourceKind[]).find(kind => extensionsByKind[kind].includes(ext)) ?? null;
 }
 
 /** Read up to `limit` bytes into memory and count (but drop) the rest. */

@@ -3,6 +3,9 @@
 The version shows in the browser title bar and at the bottom of the sidebar (`artifacts/data-architect/src/version.ts`).
 New functionality bumps the minor number; fixes bump the patch number.
 
+## 1.22.5 — 2026-12-22
+- Every demand file picker now offers .pgsql and .tsql alongside .sql and .hql.
+
 ## 1.22.4 — 2026-12-22
 - AWS Bedrock now uses the saved Base URL for model requests and Test connection. Leave it blank for the regional default.
 

@@ -19,3 +19,7 @@ A running physical build or update continues automatically. The model stays mark
 ## Use a private AWS Bedrock endpoint
 
 In **Settings → AWS Bedrock**, enter the trusted runtime endpoint in **Base URL**. Do not append the model or operation path. Leave it blank to use the normal regional endpoint. Choose **Save**, then **Test connection**. Both the test and model requests use the saved address.
+
+## Choose SQL demand files
+
+Use **Demand** on New model, the model page or the Demand page to select `.sql`, `.hql`, `.pgsql` and `.tsql` queries. For source workbooks, save older `.xls` files as `.xlsx` before importing.

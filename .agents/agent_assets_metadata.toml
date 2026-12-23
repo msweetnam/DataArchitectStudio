@@ -70,3 +70,17 @@ mtime_ms = 1797991034986
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/8e63a907-5080-40f1-a72e-74ca91ce3d83/29ae62ac-62ef-4d09-b673-607b0d9efdcb"
 storage_version_token = "1797991042719628"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "BW8fOR3Kx-4ftXwEQHY6o"
+uri = "file://generated-artifacts/demand-picker.jpg"
+type = "image"
+title = "New model with both SQL file types selected"
+description = "The running app shows synthetic .pgsql and .tsql files selected through the Demand input."
+logical_id = "8f670633-5468-450b-80b0-acc1dcb99093"
+content_hash = "sha256:b6aca3c9fe439d078b28b06329c66c3c659047d79008d3c4ca9660538ca5b18c"
+size = 64688
+mtime_ms = 1797991565577
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/8f670633-5468-450b-80b0-acc1dcb99093/96e98288-c304-4f98-9dad-164e7b5a4639"
+storage_version_token = "1797991577403514"
+content_type = "image/jpeg"
