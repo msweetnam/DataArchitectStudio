@@ -80,8 +80,8 @@ export default function Home() {
             )}
             {models.data?.length === 0 && (
               <div className="p-10 text-center">
-                <div className="font-cond text-lg font-semibold">An empty table.</div>
-                <p className="text-muted-foreground text-[12.5px] mt-1 mb-4">Paste DDL, upload a spreadsheet of entities, or start from a blank logical model.</p>
+                <div className="font-cond text-lg font-semibold">No models yet</div>
+                <p className="text-muted-foreground text-[12.5px] mt-1 mb-4">Start with source files, demand files, or both. You can also start blank and add files later.</p>
                 <Link href="/models/new" className="inline-flex items-center gap-1.5 h-8 px-3 rounded-sm border text-[12px] hover:bg-secondary" data-testid="link-empty-new-model"><Plus className="w-3.5 h-3.5" /> Create first model</Link>
               </div>
             )}

@@ -19,3 +19,7 @@ The shared Bedrock client uses the saved, trimmed Base URL for both streaming an
 ## Upload filters
 
 Tests compare both picker extension lists against the source and demand readers and check the bindings on New model, both model sections, the dedicated pages and source Re-read. Legacy .xls is intentionally offered for conversion guidance.
+
+## Empty Workspace
+
+An empty model list shows the same New model route as the Workspace header. Loading and request errors are separate states.

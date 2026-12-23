@@ -84,3 +84,17 @@ mtime_ms = 1797991565577
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/8f670633-5468-450b-80b0-acc1dcb99093/96e98288-c304-4f98-9dad-164e7b5a4639"
 storage_version_token = "1797991577403514"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "u4t8TScHUn-Q0l7EasXA5"
+uri = "file://generated-artifacts/empty-workspace.jpg"
+type = "image"
+title = "Empty Workspace"
+description = "Running app with an empty model list supplied for the preview only."
+logical_id = "3f458a6b-b6b1-4a1a-8f90-37e1da2ca365"
+content_hash = "sha256:9a1bb940fb38fcf4d145d5e6b92d045a97456ca4fe52c5f91d13f538490d2992"
+size = 34694
+mtime_ms = 1797992094133
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:1f9cd750-0e23-436b-8a5e-7a9d82a3b0a7/3f458a6b-b6b1-4a1a-8f90-37e1da2ca365/6f046dd0-126a-4b44-8f4b-d49130d12425"
+storage_version_token = "1797992115326550"
+content_type = "image/jpeg"

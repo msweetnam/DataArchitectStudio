@@ -23,3 +23,7 @@ In **Settings → AWS Bedrock**, enter the trusted runtime endpoint in **Base UR
 ## Choose SQL demand files
 
 Use **Demand** on New model, the model page or the Demand page to select `.sql`, `.hql`, `.pgsql` and `.tsql` queries. For source workbooks, save older `.xls` files as `.xlsx` before importing.
+
+## Create your first model
+
+From an empty Workspace, select **Create first model** to open **New model**. Enter a name and add source files, demand files or both, then choose **Create and read files**. To create a blank logical model without files, choose **Start blank instead**.
